@@ -282,15 +282,16 @@ func DecodeToolResultParts(kind model.Format, content any) ([]model.Part, error)
 func EncodePart(part model.Part, item *model.Item, context PartContext, path string) (any, []model.Loss, error) {
 	var encoded map[string]any
 	var losses []model.Loss
+	var textLosses []model.Loss
 	switch part.Kind {
 	case model.PartText:
-		encoded = encodeTextPart(part, context)
+		encoded, textLosses = encodeTextPart(part, context)
 	case model.PartRefusal:
 		if context.Target == model.Responses && context.Output {
 			encoded = map[string]any{"type": "refusal", "refusal": part.Text}
 			break
 		}
-		encoded = encodeTextPart(model.Part{Kind: model.PartText, Text: part.Text, Citations: part.Citations}, context)
+		encoded, textLosses = encodeTextPart(model.Part{Kind: model.PartText, Text: part.Text, Citations: part.Citations}, context)
 	case model.PartReasoningText, model.PartReasoningSummary:
 		encoded = encodeReasoningPart(part, item, context)
 	case model.PartRedactedReasoning:
@@ -314,6 +315,7 @@ func EncodePart(part model.Part, item *model.Item, context PartContext, path str
 	default:
 		return nil, nil, errors.New(path + ": unsupported part kind " + string(part.Kind))
 	}
+	losses = append(losses, textLosses...)
 	if encoded == nil {
 		return nil, losses, nil
 	}
@@ -340,8 +342,9 @@ func EncodePart(part model.Part, item *model.Item, context PartContext, path str
 	return encoded, losses, nil
 }
 
-func encodeTextPart(part model.Part, context PartContext) map[string]any {
+func encodeTextPart(part model.Part, context PartContext) (map[string]any, []model.Loss) {
 	var encoded map[string]any
+	var losses []model.Loss
 	switch context.Target {
 	case model.Gemini:
 		encoded = map[string]any{"text": part.Text}
@@ -352,21 +355,23 @@ func encodeTextPart(part model.Part, context PartContext) map[string]any {
 		}
 		encoded = map[string]any{"type": kind, "text": part.Text}
 		if context.Output && len(part.Citations) > 0 {
-			annotations, _ := encodeCitations(part.Citations, context.Target)
+			annotations, nested := encodeCitations(part.Citations, context.Target)
+			losses = append(losses, nested...)
 			encoded["annotations"] = annotations
 		} else if context.Output {
 			encoded["annotations"] = []any{}
 		}
 	case model.Messages:
 		encoded = map[string]any{"type": "text", "text": part.Text}
+		if len(part.Citations) > 0 {
+			citations, nested := encodeCitations(part.Citations, context.Target)
+			losses = append(losses, nested...)
+			encoded["citations"] = citations
+		}
 	default:
 		encoded = map[string]any{"type": "text", "text": part.Text}
 	}
-	if len(part.Citations) > 0 && context.Target == model.Messages {
-		citations, _ := encodeCitations(part.Citations, context.Target)
-		encoded["citations"] = citations
-	}
-	return encoded
+	return encoded, losses
 }
 
 func encodeReasoningPart(part model.Part, item *model.Item, context PartContext) map[string]any {

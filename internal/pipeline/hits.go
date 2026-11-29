@@ -12,12 +12,13 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
-// replacedHits counts only hits that actually rewrote content. An alert-only hit and a hit
-// relocated back to an ancestor do not make the raw request or response unsafe to pass through.
-func replacedHits(hits []trajectory.RedactionHit) int {
+// replacedHits counts every hit that rewrote content, including a hit relocated onto an ancestor
+// item. The raw byte path forwards the client's original body, so any replacement anywhere in the
+// request makes the raw body unsafe even when the hit is stored on an earlier call.
+func replacedHits(hits []redact.Hit) int {
 	count := 0
 	for _, hit := range hits {
-		if hit.Action == string(redact.ActionReplace) {
+		if hit.Action == redact.ActionReplace {
 			count++
 		}
 	}

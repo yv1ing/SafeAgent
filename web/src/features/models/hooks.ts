@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import {
   createModel,
   createModelBatch,
-  getDeleteModelUrl,
+  deleteModel,
   getListModelsQueryKey,
-  getListModelsUrl,
+  listModels,
   restoreModel,
   updateModel,
 } from '../../api/generated/models/models';
@@ -17,13 +17,13 @@ import type {
   ConsoleImpactView,
   ConsoleUpdateCatalogModelInput,
 } from '../../api/generated/models';
-import { request } from '../../api/client';
 import { useLocale } from '../../i18n';
-import { useConsoleMutation } from '../../lib/mutation';
+import { keyPattern, useConsoleMutation } from '../../lib/mutation';
 import { manualAliases, rewireTargets } from '../routes/targets';
 import { modelInput } from './models';
 
-const projectKeys = ['/console/api/projects'];
+const projectKeys = keyPattern(/^\/console\/api\/projects(?:\/[^/]+)?$/);
+const routeKeys = keyPattern(/^\/console\/api\/projects\/[^/]+\/routes(?:\/[^/]+)?$/);
 
 function modelInvalidations() {
   return [getListModelsQueryKey(), projectKeys, getGetConfigurationHealthQueryKey()];
@@ -36,17 +36,14 @@ export interface ModelQueryFilter {
 }
 
 export function useModels(filter: ModelQueryFilter) {
-  const params = new URLSearchParams();
-  if (filter.providerId) params.set('provider_id', filter.providerId);
-  if (filter.unassociated) params.set('unassociated', 'true');
-  if (filter.includeDeleted) params.set('include_deleted', 'true');
-  const query = params.toString();
+  const params = {
+    provider_id: filter.providerId,
+    unassociated: filter.unassociated || undefined,
+    include_deleted: filter.includeDeleted || undefined,
+  };
   return useQuery<ConsoleCatalogModelView[]>({
-    queryKey: [...getListModelsQueryKey(), { ...filter }],
-    queryFn: () =>
-      request<ConsoleCatalogModelView[]>(
-        query ? `${getListModelsUrl()}?${query}` : getListModelsUrl(),
-      ),
+    queryKey: getListModelsQueryKey(params),
+    queryFn: () => listModels(params),
   });
 }
 
@@ -95,12 +92,13 @@ export interface DeleteModelVariables {
   model: ConsoleCatalogModelView;
   impact: ConsoleImpactView;
   replacementId?: string;
+  replacementFormats?: string[];
 }
 
 export function useDeleteModel() {
   const { t } = useLocale();
   return useConsoleMutation<DeleteModelVariables, void>({
-    mutationFn: async ({ model, impact, replacementId }) => {
+    mutationFn: async ({ model, impact, replacementId, replacementFormats }) => {
       if (replacementId) {
         for (const reference of impact.routes) {
           const route = await getRoute(reference.project_id, reference.route_id);
@@ -108,14 +106,20 @@ export function useDeleteModel() {
             name: route.name,
             enabled: route.enabled,
             aliases: manualAliases(route),
-            targets: rewireTargets(route.targets, 'model_id', model.id, replacementId),
+            targets: rewireTargets(
+              route.targets,
+              'model_id',
+              model.id,
+              replacementId,
+              replacementFormats,
+            ),
             version: route.version,
           });
         }
       }
-      await request<void>(`${getDeleteModelUrl(model.id)}?acknowledge=true`, { method: 'DELETE' });
+      await deleteModel(model.id, { acknowledge: true });
     },
-    invalidates: modelInvalidations(),
+    invalidates: [...modelInvalidations(), routeKeys],
     success: t.common.deleted,
   });
 }

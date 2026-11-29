@@ -210,6 +210,11 @@ func (service *Service) Connect(ctx context.Context, actor access.Actor, input C
 		}
 		spec = found
 	}
+	if input.Provider != nil {
+		// The connect flow creates the provider in the same transaction as the channel; a provider
+		// id supplied by the caller would point the channel at a row that is never written.
+		input.Channel.ProviderID = ""
+	}
 	channelInput, err := normalizeChannel(input.Channel, spec)
 	if err != nil {
 		return nil, err

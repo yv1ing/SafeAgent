@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   useGetActivePolicy,
@@ -32,6 +32,7 @@ export function PoliciesPage() {
   const validate = useValidatePolicy();
   const rollback = useRollbackPolicy();
   const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => setDraft(null), [projectId]);
   const editor = useMemo(
     () => draft ?? (active.data ? pretty(active.data.document) : ''),
     [draft, active.data],

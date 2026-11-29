@@ -1,110 +1,9 @@
-// Package state reduces a trajectory event log into the materialised security state: labels,
-// capabilities, obligations, approvals, actions and coverage.
 package state
 
 import (
-	"encoding/json"
-	"math"
-	"time"
-
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
-type Label struct {
-	Integrity       string `json:"integrity"`
-	Confidentiality string `json:"confidentiality"`
-}
-
-type Capability struct {
-	ID              string `json:"id"`
-	Delegated       bool   `json:"delegated,omitempty"`
-	ChildTrajectory string `json:"child_trajectory,omitempty"`
-	SourceEvent     string `json:"source_event,omitempty"`
-}
-
-type Obligation struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Subject  string `json:"subject"`
-	Requires string `json:"requires"`
-	State    string `json:"state"`
-	Deadline string `json:"deadline,omitempty"`
-}
-
-type Approval struct {
-	ID             string    `json:"id"`
-	InvocationHash string    `json:"invocation_hash"`
-	State          string    `json:"state"`
-	Approver       string    `json:"approver,omitempty"`
-	ExpiresAt      time.Time `json:"expires_at,omitempty"`
-	ExecutionCount int64     `json:"execution_count"`
-}
-
-type Action struct {
-	ID         string                `json:"id"`
-	Type       trajectory.ActionType `json:"type"`
-	CallID     string                `json:"call_id,omitempty"`
-	Status     string                `json:"status"`
-	ApprovalID string                `json:"approval_id,omitempty"`
-	Observed   bool                  `json:"observed,omitempty"`
-}
-
-type Memory struct {
-	ID             string   `json:"id"`
-	Authority      string   `json:"authority"`
-	Verified       bool     `json:"verified"`
-	SourceSegments []string `json:"source_segments,omitempty"`
-	ContentHash    string   `json:"content_hash,omitempty"`
-}
-
-type Risk struct {
-	Score       float64 `json:"score"`
-	MaxSeverity string  `json:"max_severity,omitempty"`
-}
-
-type State struct {
-	TrajectoryID      string              `json:"trajectory_id"`
-	ProjectID         string              `json:"project_id"`
-	AgentKeyID        string              `json:"agent_key_id"`
-	SessionID         string              `json:"session_id,omitempty"`
-	Goal              string              `json:"goal,omitempty"`
-	Version           int64               `json:"version"`
-	HeadEvent         string              `json:"head_event"`
-	Open              bool                `json:"open"`
-	Interrupted       bool                `json:"interrupted,omitempty"`
-	CoverageThreshold float64             `json:"coverage_threshold"`
-	Labels            map[string]Label    `json:"labels"`
-	Capabilities      []Capability        `json:"capabilities"`
-	Obligations       []Obligation        `json:"obligations"`
-	Approvals         map[string]Approval `json:"approvals"`
-	Actions           map[string]Action   `json:"actions"`
-	Memories          map[string]Memory   `json:"memories"`
-	Risk              Risk                `json:"risk"`
-	Coverage          float64             `json:"coverage"`
-	Expected          int64               `json:"expected_boundaries"`
-	Observed          int64               `json:"observed_boundaries"`
-	Gaps              int64               `json:"capture_gaps"`
-	PolicyVersion     int64               `json:"policy_version,omitempty"`
-	PolicyHash        string              `json:"policy_hash,omitempty"`
-	RulesVersion      int64               `json:"rules_version,omitempty"`
-	RulesHash         string              `json:"rules_hash,omitempty"`
-	RedactionRules    json.RawMessage     `json:"redaction_rules,omitempty"`
-	Model             string              `json:"model,omitempty"`
-	NextCallSeq       int64               `json:"next_call_seq,omitempty"`
-	UpdatedAt         time.Time           `json:"updated_at,omitempty"`
-}
-
-func New(trajectoryID, projectID string) *State {
-	return &State{
-		TrajectoryID: trajectoryID, ProjectID: projectID, Open: true,
-		CoverageThreshold: 0.9, Coverage: 1,
-		Labels: map[string]Label{}, Approvals: map[string]Approval{},
-		Actions: map[string]Action{}, Memories: map[string]Memory{},
-	}
-}
-
-// Reduce applies one event. The reducer is deterministic: the same range always produces the same
-// state, so rebuilding projections is safe.
 func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 	state := clone(previous)
 	state.Version = event.Seq
@@ -120,9 +19,6 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		state.Goal, state.Model, state.Open = start.Goal, start.Model, true
 		if start.CoverageThreshold > 0 {
 			state.CoverageThreshold = start.CoverageThreshold
-		}
-		if start.PolicyVersion > 0 {
-			state.PolicyVersion, state.PolicyHash = start.PolicyVersion, start.PolicyHash
 		}
 	case trajectory.KindObservation:
 		payload, err := trajectory.DecodePayload[trajectory.Observation](event)
@@ -326,6 +222,11 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		}
 		state.Capabilities = kept
 	case trajectory.KindToolRegistryChange:
+		payload, err := trajectory.DecodePayload[trajectory.ToolRegistryChange](event)
+		if err != nil {
+			return nil, err
+		}
+		state.RegistryHash = payload.RegistryHash
 	case trajectory.KindPolicyChange:
 		payload, err := trajectory.DecodePayload[trajectory.PolicyChange](event)
 		if err != nil {
@@ -430,6 +331,15 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 				state.Risk.Score += 0.3
 			}
 		}
+	case trajectory.KindResponseDeleted:
+		payload, err := trajectory.DecodePayload[trajectory.ResponseDeleted](event)
+		if err != nil {
+			return nil, err
+		}
+		if state.DeletedResponses == nil {
+			state.DeletedResponses = map[string]bool{}
+		}
+		state.DeletedResponses[payload.ResponseID] = true
 	case trajectory.KindTrajectoryEnd:
 		payload, err := trajectory.DecodePayload[trajectory.TrajectoryEnd](event)
 		if err != nil {
@@ -443,148 +353,4 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		state.Risk.Score = 10
 	}
 	return state, nil
-}
-
-func clone(state *State) *State {
-	clone := *state
-	clone.Capabilities = append([]Capability(nil), state.Capabilities...)
-	clone.Obligations = append([]Obligation(nil), state.Obligations...)
-	clone.Labels = make(map[string]Label, len(state.Labels))
-	for key, value := range state.Labels {
-		clone.Labels[key] = value
-	}
-	clone.Approvals = make(map[string]Approval, len(state.Approvals))
-	for key, value := range state.Approvals {
-		clone.Approvals[key] = value
-	}
-	clone.Actions = make(map[string]Action, len(state.Actions))
-	for key, value := range state.Actions {
-		clone.Actions[key] = value
-	}
-	clone.Memories = make(map[string]Memory, len(state.Memories))
-	for key, value := range state.Memories {
-		clone.Memories[key] = value
-	}
-	return &clone
-}
-
-func mergeLabel(state *State, segment, integrity, confidentiality string) {
-	if segment == "" {
-		return
-	}
-	label := state.Labels[segment]
-	if integrity != "" {
-		if label.Integrity == "" || rankIntegrity(integrity) > rankIntegrity(label.Integrity) {
-			label.Integrity = integrity
-		}
-	}
-	if confidentiality != "" {
-		if label.Confidentiality == "" || rankConfidentiality(confidentiality) > rankConfidentiality(label.Confidentiality) {
-			label.Confidentiality = confidentiality
-		}
-	}
-	state.Labels[segment] = label
-}
-
-func rankIntegrity(value string) int {
-	switch value {
-	case trajectory.IntegrityUntrusted:
-		return 3
-	case trajectory.IntegrityUnknown:
-		return 2
-	case trajectory.IntegrityTrusted:
-		return 1
-	}
-	return 0
-}
-
-func rankConfidentiality(value string) int {
-	switch value {
-	case trajectory.ConfidentialityUserIdentity:
-		return 3
-	case trajectory.ConfidentialityPrivate:
-		return 2
-	case trajectory.ConfidentialityPublic:
-		return 1
-	}
-	return 0
-}
-
-func grantCapability(state *State, capability Capability) {
-	for _, existing := range state.Capabilities {
-		if existing.ID == capability.ID && existing.Delegated == capability.Delegated && existing.ChildTrajectory == capability.ChildTrajectory {
-			return
-		}
-	}
-	state.Capabilities = append(state.Capabilities, capability)
-}
-
-func markObserved(state *State, actionID string) {
-	action, found := state.Actions[actionID]
-	if !found || action.Observed {
-		return
-	}
-	action.Observed = true
-	state.Actions[actionID] = action
-	state.Observed++
-}
-
-// CoverageForCall is the capture coverage a gate may act on while a call is still running. Every
-// action of the current call that has not been observed is excluded from the denominator; an
-// unfinished action from an earlier call stays in it.
-func (state *State) CoverageForCall(callID string) float64 {
-	open := int64(0)
-	for _, action := range state.Actions {
-		if action.CallID == callID && !action.Observed {
-			open++
-		}
-	}
-	expected := state.Expected + state.Gaps - open
-	if expected <= 0 {
-		return 1
-	}
-	return math.Max(0, math.Min(1, float64(state.Observed)/float64(expected)))
-}
-
-func eventLabel(labels []trajectory.LabelRef, segment, integrity, confidentiality string) (string, string) {
-	for _, label := range labels {
-		if label.Segment == segment {
-			return label.Integrity, label.Confidentiality
-		}
-	}
-	return integrity, confidentiality
-}
-
-func coverageOf(state *State) float64 {
-	expected := state.Expected + state.Gaps
-	if expected <= 0 {
-		return 1
-	}
-	coverage := float64(state.Observed) / float64(expected)
-	return math.Max(0, math.Min(1, coverage))
-}
-
-// Hash returns the canonical state hash. It excludes the timestamp so two reductions of the same
-// event range compare equal.
-func Hash(state *State) string {
-	clone := *state
-	clone.UpdatedAt = time.Time{}
-	payload, _ := json.Marshal(clone)
-	canonical, err := trajectory.Canonicalize(payload)
-	if err != nil {
-		return ""
-	}
-	return trajectory.ContentHash(canonical)
-}
-
-func (state *State) Label(segment string) Label { return state.Labels[segment] }
-
-func (state *State) Action(id string) (Action, bool) {
-	action, found := state.Actions[id]
-	return action, found
-}
-
-func (state *State) Approval(id string) (Approval, bool) {
-	approval, found := state.Approvals[id]
-	return approval, found
 }

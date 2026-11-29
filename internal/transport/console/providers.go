@@ -29,6 +29,10 @@ type ProviderInput struct {
 	Version   int64           `json:"version" description:"Required on update, ignored on create"`
 }
 
+type providerListInput struct {
+	IncludeDeleted bool `query:"include_deleted" json:"-"`
+}
+
 type providerPath struct {
 	ProviderID string `path:"provider_id" json:"-" required:"true"`
 }
@@ -52,7 +56,7 @@ func providerView(value *control.ProviderInfo) ProviderView {
 }
 
 func (console *Console) registerProviders() {
-	console.add("GET", "/providers", "listProviders", nil, []ProviderView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+	console.add("GET", "/providers", "listProviders", providerListInput{}, []ProviderView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		includeDeleted := ctx.Query("include_deleted") == "true"
 		records, err := console.Control.Providers(ctx.Request.Context(), identity.actor(), includeDeleted)
 		if err != nil {

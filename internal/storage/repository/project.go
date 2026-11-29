@@ -2,10 +2,11 @@ package repository
 
 import (
 	"context"
+	"time"
+
 	"github.com/uptrace/bun"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
-	"time"
 )
 
 const (
@@ -30,7 +31,6 @@ func (store *Store) CreateProject(ctx context.Context, project *entity.Project, 
 	project.Version = 1
 	project.CreatedAt = time.Now().UTC()
 	if policy != nil {
-		project.ActivePolicyVersion = 1
 	}
 	if len(rules) > 0 {
 		project.RulesVersion = 1
@@ -79,6 +79,9 @@ func (store *Store) UpdateProject(ctx context.Context, id string, project entity
 func (store *Store) DeleteProject(ctx context.Context, id string) error {
 	var found bool
 	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewRaw(`SELECT id FROM trajectory_summaries WHERE project_id = ? FOR UPDATE`, id).Exec(ctx); err != nil {
+			return err
+		}
 		if _, err := tx.NewRaw(`DELETE FROM findings WHERE trajectory_id IN (SELECT id FROM trajectory_summaries WHERE project_id = ?)`, id).Exec(ctx); err != nil {
 			return err
 		}
@@ -93,6 +96,9 @@ func (store *Store) DeleteProject(ctx context.Context, id string) error {
 			if _, err := tx.NewRaw(statement, id).Exec(ctx); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.NewRaw(`DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM segments s WHERE s.bytes_ref = blobs.hash)`).Exec(ctx); err != nil {
+			return err
 		}
 		result, err := tx.NewDelete().Model((*entity.Project)(nil)).Where("id = ?", id).Exec(ctx)
 		if err != nil {
@@ -141,7 +147,22 @@ func (store *Store) RemoveMember(ctx context.Context, projectID, userID string) 
 
 // Prune removes expired rows in bounded batches and returns when nothing is left to remove.
 func (store *Store) Prune(ctx context.Context, operationLogDays int) error {
+	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		return store.pruneInTx(ctx, tx, operationLogDays)
+	})
+}
+
+func (store *Store) pruneInTx(ctx context.Context, tx bun.Tx, operationLogDays int) error {
 	now := time.Now().UTC()
+	// Lock every retained-range trajectory before deleting any of its rows. Append holds the same
+	// summary row lock, so pruning and appending cannot interleave on one trajectory.
+	candidates := []struct {
+		ID string `bun:"id"`
+	}{}
+	if err := tx.NewRaw(`SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
+		WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) FOR UPDATE OF s`).Scan(ctx, &candidates); err != nil {
+		return err
+	}
 	statements := []struct {
 		query string
 		args  []any
@@ -154,40 +175,48 @@ func (store *Store) Prune(ctx context.Context, operationLogDays int) error {
 			SELECT t.ctid FROM traffic_rollups t JOIN projects p ON p.id = t.project_id
 			WHERE t.bucket_start < now() - make_interval(days => p.retention_days::int) - interval '1 day' LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM calls WHERE id IN (
-			SELECT c.id FROM calls c JOIN projects p ON p.id = c.project_id
-			WHERE c.lane <> 'auxiliary' AND c.created_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			SELECT c.id FROM calls c
+			JOIN trajectory_summaries s ON s.id = c.trajectory_id
+			JOIN projects p ON p.id = c.project_id
+			WHERE c.lane <> 'auxiliary' AND s.state <> 'open'
+				AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM calls WHERE id IN (
 			SELECT c.id FROM calls c JOIN projects p ON p.id = c.project_id
 			WHERE c.lane = 'auxiliary'
 				AND c.created_at < now() - make_interval(days => CASE
 					WHEN p.auxiliary_retention_days > 0 THEN p.auxiliary_retention_days
 					ELSE p.retention_days::int END) LIMIT ?)`, []any{pruneBatch}},
+		{`DELETE FROM trajectory_summaries WHERE id IN (
+			SELECT s.id FROM trajectory_summaries s
+			WHERE s.state = 'open' AND s.event_count = 0
+				AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.trajectory_id = s.id)
+				AND s.created_at < now() - interval '1 hour' LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM findings WHERE trajectory_id IN (
 			SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
-			WHERE s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM edges WHERE trajectory_id IN (
 			SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
-			WHERE s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM segments WHERE trajectory_id IN (
 			SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
-			WHERE s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM trajectory_events WHERE trajectory_id IN (
 			SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
-			WHERE s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM checkpoints WHERE trajectory_id IN (
 			SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
-			WHERE s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM trajectory_states WHERE trajectory_id IN (
 			SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
-			WHERE s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM trajectory_summaries WHERE id IN (
 			SELECT s.id FROM trajectory_summaries s JOIN projects p ON p.id = s.project_id
-			WHERE s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE s.state <> 'open' AND s.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM blobs WHERE ctid IN (SELECT b.ctid FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM segments s WHERE s.bytes_ref = b.hash) LIMIT ?)`, []any{pruneBatch}},
 	}
 	for _, statement := range statements {
 		for {
-			result, err := store.DB.NewRaw(statement.query, statement.args...).Exec(ctx)
+			result, err := tx.NewRaw(statement.query, statement.args...).Exec(ctx)
 			if err != nil {
 				return err
 			}

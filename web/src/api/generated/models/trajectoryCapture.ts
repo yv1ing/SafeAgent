@@ -7,7 +7,6 @@
  */
 
 export interface TrajectoryCapture {
-  attested?: boolean;
   coverage?: string[];
   placement?: string;
   recorder?: string;

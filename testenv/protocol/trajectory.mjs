@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import {
   consoleGet,
   consoleRequest,
@@ -61,7 +62,7 @@ async function newCall(known, attempts = 40) {
   return pollNewCall(known, () => true, attempts);
 }
 
-const repositoryRoot = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const repositoryRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const labRuntime = path.join(repositoryRoot, 'testenv', 'runtime');
 
 function safeagent(args) {

@@ -306,7 +306,8 @@ func encodeMessages(items []model.Item, context codec.PartContext) ([]any, []mod
 			entry["refusal"] = current.refusal
 		}
 		if len(current.citations) > 0 {
-			annotations, _ := encodeChatCitations(current.citations)
+			annotations, nested := encodeChatCitations(current.citations)
+			losses = append(losses, nested...)
 			entry["annotations"] = annotations
 		}
 		losses = append(losses, codec.RawFields(entry, current.raw, model.Chat, "messages["+strconv.Itoa(len(out))+"]")...)

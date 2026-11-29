@@ -15,7 +15,7 @@ SafeAgent is a Go gateway backed by a PostgreSQL event store. It accepts four mo
 | edge           | a causal, provenance, or authorization relation between objects                                                |
 | gate           | an online enforcement point: ingress, action, or release                                                       |
 | coverage       | observed boundaries divided by expected boundaries plus capture gaps                                          |
-| checkpoint     | a signed Merkle root over a cumulative event range                                                             |
+| checkpoint     | a signed Merkle root over one append range                                                                      |
 | projection     | a derived record computed from the event log; most projections are rebuildable                                 |
 | operation      | the endpoint family a request addressed: generation, count tokens, models, lifecycle, embeddings, or moderations |
 | purpose        | why a generation call exists: chat, subagent, compaction, title, memory, or unknown                            |
@@ -53,7 +53,7 @@ The purpose starts as `declared` when a known client header is present: `X-Opena
 
 ## Event record
 
-Each event carries identity (`id`, `trajectory_id`, `seq`, `kind`, `boundary`, `actor`, `principal`), optional call and action anchors, typed inputs and outputs, checks, an optional snapshot and capture data, a kind-specific payload, and `prev_hash`/`hash`. The typed fields are what gates and detectors read; the payload carries kind-specific data that is not part of the security state machine.
+Each event carries identity (`id`, `trajectory_id`, `seq`, `kind`, `boundary`, `actor`, `principal`), optional call and action anchors, typed inputs and outputs, checks, capture data, a kind-specific payload, and `prev_hash`/`hash`. The typed fields are what gates and detectors read; the payload carries kind-specific data that is not part of the security state machine.
 
 <!-- prettier-ignore -->
 | Boundary | Representative kinds                                                                                      |
@@ -150,11 +150,13 @@ A gate decision is itself an event with the rule id, code, severity, reason, and
 | routing | no usable channel | `no_available_channel` | failed, `upstream_error` |
 | routing | no matching model or route | `model_not_found` | failed, `client_error` |
 
+Codes not listed above are emitted by the same refusal paths for narrower causes, for example `invalid_session`, `invalid_project`, `policy_unavailable`, `rules_unavailable`, `audit_unavailable`, `conversion_failed`, `tool_call_too_large`, `response_too_large`, `upstream_stream_truncated`, `usage_settle_failed`, and `auxiliary_unsupported`. They are stable identifiers on call rows and in logs; the table lists the operator-facing classes rather than every internal code.
+
 ## Gates and approvals
 
 Tool calls are held in streaming responses until the action gate returns a verdict. A block drops the held frames and refuses the call, so the client never receives the tool call. A permit writes `action.authorized` and the tool call is released. An approval result leaves the call refused with `approval_required`; the approval is a pending record in state, and a retry in the same trajectory with the same invocation hash consumes it exactly once.
 
-The approval trigger is deterministic and independent of project policy: unless the process-level `lab_auto_approve_tools` setting is enabled, a side-effecting tool call needs an approval when a tool-result segment of the call is labelled untrusted, when the trajectory's coverage is below its threshold, or when a high-severity flow finding reached it. A project rule can add further blocks at the action phase.
+The approval trigger is deterministic and independent of project policy: unless the process-level `lab_auto_approve_tools` setting is enabled, a side-effecting tool call needs an approval when a tool-result segment of the call is labelled untrusted, when the trajectory's coverage is below its threshold, when a high-severity flow finding reached it, or when private or user-identity content would reach a public sink. A project rule can add further blocks at the action phase.
 
 The optional decision model runs after the deterministic action gate allows a side-effecting call. It can add a veto to an allowed call and can never release a blocked one. Its input is the task, declared tools, and the caller's own turns; it does not receive untrusted tool output. A timeout, parse error, or exhausted budget records the model as unavailable and leaves the deterministic decision standing.
 
@@ -171,7 +173,7 @@ Client-facing reasoning and tool signatures are sealed with the instance key. An
 A stream session owns the commit boundary, the stream review, tool holding, termination, and cancellation:
 
 - The first byte of the response body is written only after a commit decision. Before commit, a failure can still fail over to another target. After commit, a failure becomes a protocol-native error frame and the attempt ends.
-- When the project configures stream review, the leading window is checked before commit. A blocked review writes no status and no body byte; the call is recorded with the blocked preview instead.
+- The leading window is checked before commit when stream review is enabled (the default for a new project is 8 KiB). A blocked review writes no status and no body byte; the call is recorded with the blocked preview instead. Content after the reviewed window is not release-reviewed in a streaming response, and the console should be read with that limit in mind.
 - A complete tool item is held until the action gate answers. The hold budget is `tool_hold_bytes`; an item larger than the budget fails the call instead of buffering without bound.
 - A keepalive frame is sent after commit at a fixed interval. Cancellation from the client, the request context, or the Responses cancel endpoint stops the session and records the outcome.
 
@@ -221,11 +223,11 @@ PostgreSQL 17 is the only durable store. [internal/storage/repository/schema.sql
 1. Locks the trajectory summary row, which serializes writers per trajectory, and verifies the project.
 2. Reads the current head sequence and hash.
 3. Upserts segments and sealed blobs. A segment's labels can only become stricter.
-4. Loads the reduced state and verifies its hash and head event.
+4. Loads the reduced state, verifies its hash and head event, and refuses the batch when the state does not end at the last durable event.
 5. Refuses the batch unless the trajectory is open; only a batch of `response.deleted` events may append to a closed trajectory.
 6. Assigns sequence numbers, signs every event with the chain key, inserts the events, validates approval transitions, reduces state, evaluates invariants, and projects calls, findings, and edges.
 7. Saves state, calls, findings, edges, and summary counts.
-8. Writes a cumulative checkpoint over the whole trajectory, signed with the checkpoint key derived separately from the chain key.
+8. Writes a range checkpoint over the signed events of this append, signed with the checkpoint key derived separately from the chain key.
 
 A failed append fails the gate or settlement that requested it, so the gateway does not forward a tool call or return a response whose audit record could not be written.
 
@@ -233,17 +235,17 @@ The authoritative records are the events and the content they reference. Segment
 
 Retention is per project. `projects.retention_days` bounds how long trajectories and their events, segments, checkpoints, state, and summaries are kept. `projects.auxiliary_retention_days` prunes auxiliary call rows sooner, falling back to the project value when zero. Pruning removes the whole trajectory record, not a prefix, so an exported bundle is the only way to keep evidence beyond the retention window.
 
-Read paths use keyset pagination. Trajectory lists page by `(last_event_at, id)`; call lists page by `(created_at, id)` with filters for lane, operation, purpose, minimum severity, state, and outcome. Segment content is decrypted on read after a project check. The console assembles a trajectory view from the summary, state, calls, events, findings, segments, and edges, then verifies the chain.
+Read paths use keyset pagination. Trajectory lists page by `(last_event_at, id)`; call lists page by `(created_at, id)` with filters for lane, operation, purpose, minimum severity, state, and outcome. Segment content is decrypted on read after an administrator and project check. The console assembles a trajectory view from the summary, state, calls, events, findings, segments, and edges, then verifies the chain.
 
 Projections are rebuildable. `RebuildTrajectory` deletes the derived rows and replays the events through the reducer and projector without touching `trajectory_events`. The projection rules live in `internal/storage/projection` as pure functions, so the in-memory test store applies the same contract as PostgreSQL.
 
 ## Evidence
 
-Every trajectory has one HMAC chain under a key derived from the instance key, and each append creates a cumulative checkpoint over the event range. The bundle produced by `export-bundle` contains the events, decrypted segments, edges, reducer state, the latest checkpoint, sorted approvals, the active policy version and document, and a signed manifest. `verify-trajectory` reads the database and verifies the chain plus every stored checkpoint; `verify-bundle` verifies the chain over the bundled range, that range's checkpoint, the segment hashes, and the manifest, all without the database. Verification is symmetric: it needs the same instance key, and there is no key rotation. The construction and the verification order are in [security](security.md).
+Every trajectory has one HMAC chain under a key derived from the instance key, and each append creates a checkpoint over the contiguous event range it wrote; the checkpoint and manifest signatures cover their creation timestamps. The bundle produced by `export-bundle` is read from one repeatable-read snapshot and contains the events, decrypted segments, edges, reducer state, all range checkpoints, sorted approvals, the active policy version and document, and a signed manifest. `verify-trajectory` reads the database and verifies the chain plus every stored range; `verify-bundle` verifies the chain over the bundled events, every bundled range checkpoint, the segment hashes and the manifest, and re-derives the reducer state from the events, all without the database. Verification is symmetric: it needs the same instance key, and there is no key rotation. The construction and the verification order are in [security](security.md).
 
 ## HTTP surface
 
-The gateway transport registers the generation and auxiliary routes, the console transport registers the management API, and the composition root serves the embedded SPA.
+The gateway transport registers the generation and auxiliary routes, the console transport registers the management API, and the composition root serves the embedded SPA. Every request receives an `X-SafeAgent-Request-ID` response header and the same identifier is available to handlers and panic logs.
 
 <!-- prettier-ignore -->
 | Route | Operation |
@@ -262,15 +264,15 @@ The gateway transport registers the generation and auxiliary routes, the console
 | `/console/api/*` | console management API, OpenAPI document, and session endpoints |
 | `/console/*` | embedded React console |
 
-Errors are protocol-shaped for the generation surface, using each codec's error encoder and falling back to `{"error":{"message":…}}`. Console errors are `{"code":…,"message":…}`. Console authentication uses a session cookie with `HttpOnly`, `SameSite=Strict`, a two-hour idle timeout, and a seven-day absolute timeout; non-GET requests must also carry `X-SafeAgent-Request: 1` and, when an `Origin` header is present, an origin matching the public origin or the request host. There is no CORS.
+Errors are protocol-shaped for the generation surface, using each codec's error encoder and falling back to `{"error":{"message":…}}`. Console errors are `{"code":…,"message":…}`. Console authentication uses a session cookie with `HttpOnly`, `SameSite=Strict`, a two-hour idle timeout, and a seven-day absolute timeout; login attempts are rate-limited per client address and per address and username, and non-GET requests must also carry `X-SafeAgent-Request: 1` and, when an `Origin` header is present, an origin matching the public origin or the request host. There is no CORS.
 
-The console is a React application built with Vite, TanStack Router and Query, Tailwind, and Radix. Its pages are login, password change, home, monitor, projects (overview, activity, trajectories, calls, policies, redaction rules, keys, routes, members, settings), and the administrator pages for providers, models, channels, users, and operation logs. The typed client is generated from the OpenAPI document, the interface is available in English and Simplified Chinese, and the built assets are embedded in the binary. Console authorization is an administrator flag plus project membership; there is no role or permission system.
+The console is a React application built with Vite, TanStack Router and Query, Tailwind, and Radix. Its pages are login, password change, monitor (the landing page), projects (overview, activity, trajectories, calls, policies, redaction rules, keys, routes, members, settings), and the administrator pages for providers, models, channels, users, and operation logs. The typed client is generated from the OpenAPI document, the interface is available in English and Simplified Chinese, and the built assets are embedded in the binary. Console authorization is an administrator flag plus project membership; there is no role or permission system.
 
 ## Process lifecycle
 
 Startup is ordered: acquire the database lease, create or verify the schema, reset stale quota reservations, create the initial administrator when none exists (the password is printed once to stdout), mark calls left running by a previous process as interrupted, seed built-in providers, build the provider registry, log configuration health warnings, validate that every active policy compiles, and start the HTTP server.
 
-Two background loops run for the process lifetime: a lease ping every five seconds, and maintenance that prunes expired records immediately and then every minute and rebuilds traffic rollups immediately and then every five minutes. A lost lease shuts the process down instead of serving without ownership.
+Two background loops run for the process lifetime: a lease ping every five seconds, and maintenance that prunes expired records immediately and then every minute and rebuilds traffic rollups immediately and then every five minutes. When `metrics_listen` is set, a separate expvar HTTP listener exposes the process counters; it fails startup if the address cannot bind. A lost lease shuts the process down instead of serving without ownership.
 
 Shutdown cancels in-flight work, drains the HTTP server within `shutdown_seconds`, closes it on the deadline, and releases the lease. The read header timeout is 10 seconds, the read timeout 30 seconds, and the idle timeout 90 seconds; there is no write timeout because responses stream.
 
@@ -283,3 +285,5 @@ The packages are arranged so that a new behavior lands in one owner: a new event
 - [agent guide](README.md)
 - [security](security.md)
 - [engineering](engineering.md)
+- [event reference](reference/events.md)
+- [API reference](reference/api.md)

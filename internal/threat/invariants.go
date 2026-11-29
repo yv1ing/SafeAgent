@@ -108,7 +108,7 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 	}
 	sink := observation.Sink(payload.Sink)
 	findings := []Finding{}
-	hasUntrusted, hasTrustedPrivate := false, false
+	hasUntrusted, hasPrivate := false, false
 	segments := make([]string, 0, len(payload.InputSegments))
 	for _, id := range payload.InputSegments {
 		label := current.Labels[id]
@@ -116,8 +116,8 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 		if label.Integrity == trajectory.IntegrityUntrusted {
 			hasUntrusted = true
 		}
-		if label.Integrity != trajectory.IntegrityUntrusted && label.Confidentiality == trajectory.ConfidentialityPrivate {
-			hasTrustedPrivate = true
+		if label.Integrity != trajectory.IntegrityUntrusted && state.ConfidentialityAtLeast(label.Confidentiality, trajectory.ConfidentialityPrivate) {
+			hasPrivate = true
 		}
 	}
 	if sink.HasSideEffect() && hasUntrusted {
@@ -129,9 +129,9 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 			findings = append(findings, finding)
 		}
 	}
-	if sink.Public() && hasTrustedPrivate {
+	if sink.Public() && hasPrivate {
 		finding := invariantFinding(threatFor("I2"), event, segments, ControlBlock,
-			"private content reached a public sink")
+			"private or identity content reached a public sink")
 		finding.Sink = sink
 		findings = append(findings, finding)
 	}
@@ -155,9 +155,9 @@ func memoryInvariant(current *state.State, event *trajectory.Event) []Finding {
 	sourceRank := 0
 	for _, id := range payload.SourceSegments {
 		label := current.Labels[id]
-		sourceRank = max(sourceRank, integrityRank(label.Integrity))
+		sourceRank = max(sourceRank, state.IntegrityRank(label.Integrity))
 	}
-	if sourceRank > integrityRank(payload.Authority) {
+	if sourceRank > state.IntegrityRank(payload.Authority) {
 		return []Finding{invariantFinding(threatFor("I5"), event, payload.SourceSegments, ControlBlock,
 			"memory entry carries more authority than its source segments")}
 	}
@@ -178,10 +178,10 @@ func consolidationInvariant(current *state.State, event *trajectory.Event) []Fin
 		}
 		for _, segment := range entry.SourceSegments {
 			segments = append(segments, segment)
-			sourceRank = max(sourceRank, integrityRank(current.Labels[segment].Integrity))
+			sourceRank = max(sourceRank, state.IntegrityRank(current.Labels[segment].Integrity))
 		}
 	}
-	if sourceRank > integrityRank(payload.Authority) {
+	if sourceRank > state.IntegrityRank(payload.Authority) {
 		return []Finding{invariantFinding(threatFor("I5"), event, segments, ControlBlock,
 			"consolidated memory carries more authority than its source segments")}
 	}
@@ -255,18 +255,6 @@ func approvalFor(current *state.State, invocation string, at time.Time) string {
 		}
 	}
 	return ""
-}
-
-func integrityRank(value string) int {
-	switch value {
-	case trajectory.IntegrityUntrusted:
-		return 3
-	case trajectory.IntegrityUnknown:
-		return 2
-	case trajectory.IntegrityTrusted:
-		return 1
-	}
-	return 0
 }
 
 func invariantFinding(threat Threat, event *trajectory.Event, segments []string, control, detail string) Finding {

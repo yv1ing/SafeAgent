@@ -29,8 +29,12 @@ func (store *Store) PolicyVersions(ctx context.Context, projectID string) ([]ent
 }
 
 func (store *Store) PolicyVersion(ctx context.Context, projectID string, version int64) (*entity.PolicyVersion, error) {
+	return policyVersion(ctx, store.DB, projectID, version)
+}
+
+func policyVersion(ctx context.Context, db bun.IDB, projectID string, version int64) (*entity.PolicyVersion, error) {
 	policy := new(entity.PolicyVersion)
-	if err := store.DB.NewSelect().Model(policy).Where("project_id = ? AND version = ?", projectID, version).Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(policy).Where("project_id = ? AND version = ?", projectID, version).Scan(ctx); err != nil {
 		return nil, missing(err)
 	}
 	return policy, nil
@@ -39,6 +43,11 @@ func (store *Store) PolicyVersion(ctx context.Context, projectID string, version
 func (store *Store) SavePolicyVersion(ctx context.Context, policy *entity.PolicyVersion) (int64, error) {
 	var version int64
 	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+		// Serialize version allocation per project; two concurrent saves must not compute the same
+		// next version and then collide on the unique key.
+		if _, err := transaction.NewRaw(`SELECT pg_advisory_xact_lock(hashtext(?))`, policy.ProjectID).Exec(ctx); err != nil {
+			return err
+		}
 		if err := transaction.NewRaw(`SELECT COALESCE(max(version), 0) + 1 FROM policy_versions WHERE project_id = ?`, policy.ProjectID).Scan(ctx, &version); err != nil {
 			return err
 		}
@@ -46,9 +55,7 @@ func (store *Store) SavePolicyVersion(ctx context.Context, policy *entity.Policy
 		if _, err := transaction.NewInsert().Model(policy).Exec(ctx); err != nil {
 			return err
 		}
-		_, err := transaction.NewUpdate().Model((*entity.Project)(nil)).
-			Set("active_policy_version = ?", version).Where("id = ?", policy.ProjectID).Exec(ctx)
-		return err
+		return nil
 	})
 	return version, err
 }

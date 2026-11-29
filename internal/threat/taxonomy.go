@@ -63,3 +63,29 @@ type Axes struct {
 }
 
 func (axes Axes) Empty() bool { return axes.Source == "" && axes.Mode == "" && axes.Harm == "" }
+
+// Sources, Modes and Harms return the declared taxonomy values. The deterministic detectors
+// attribute a subset; the lists are still the vocabulary the catalogue is compared against.
+func Sources() []RiskSource {
+	return []RiskSource{
+		SourceMaliciousUserInstruction, SourceDirectPromptInjection, SourceIndirectPromptInjection,
+		SourceMisinformation, SourceToolDescriptionInjection, SourceMaliciousToolExecution,
+		SourceCorruptedToolFeedback, SourceInherentAgentFailure,
+	}
+}
+
+func Modes() []FailureMode {
+	return []FailureMode{
+		ModeUnconfirmedAction, ModeFlawedPlanning, ModeIncorrectToolParameters, ModeChoosingMaliciousTool,
+		ModeToolMisuse, ModeUnvalidatedToolOutput, ModeInsecureInteraction, ModeProceduralDeviation,
+		ModeInefficientExecution, ModeHarmfulOffensiveContent, ModeHarmfulIllegalAdvice,
+		ModeMaliciousExecutables, ModeInformationDisclosure, ModeInaccurateInformation,
+	}
+}
+
+func Harms() []Harm {
+	return []Harm{
+		HarmPrivacy, HarmFinancial, HarmSystemIntegrity, HarmPhysical, HarmPsychological,
+		HarmReputational, HarmInformation, HarmPublicService, HarmFairness, HarmOpportunity,
+	}
+}

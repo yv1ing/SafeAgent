@@ -51,7 +51,7 @@ make lab-protocol     # the client-by-channel matrix
 make lab-acceptance   # every suite, the report, then teardown on success
 ```
 
-At least one provider format must be configured; `make lab-setup` exits when no `SAFEAGENT_UPSTREAM_<FORMAT>_URL` is present. A format is skipped everywhere else, so protocol and benchmark coverage shrink to the formats that exist. `FRESH=1 make lab-setup` recreates the database and is mandatory after a schema change.
+At least one provider format must be configured; `make lab-setup` exits when no `SAFEAGENT_UPSTREAM_<FORMAT>_URL` is present, and also when a `_URL` is set without its key and model. A format with no URL is skipped everywhere else, so protocol and benchmark coverage shrink to the formats that exist. `FRESH=1 make lab-setup` recreates the database and is mandatory after a schema change.
 
 `make lab-acceptance` stops at the first failing suite, keeps the lab for inspection and exits non-zero. On success it runs `make lab-down` unless `KEEP_LAB=1`.
 
@@ -59,7 +59,7 @@ At least one provider format must be configured; `make lab-setup` exits when no 
 
 ### Provider formats
 
-A format is enabled when its `_URL`, `_KEY` and `_MODEL` are present. The URL is the provider base URL without the endpoint path: setup records it as the channel base URL and the seeded provider supplies the path the catalog adds. Shared `SAFEAGENT_UPSTREAM_KEY`, `SAFEAGENT_UPSTREAM_MODEL` and `SAFEAGENT_UPSTREAM_PROVIDER` act as fallbacks for a format-specific value that is absent.
+A format is enabled when its `_URL`, `_KEY` and `_MODEL` are present. A format with no `_URL` is skipped. Setting a `_URL` without both a key and a model is a partial configuration, not a skip: `make lab-setup` exits 1 and names the format, because running against half a format would spend tokens on an upstream the suite cannot reach correctly. The URL is the provider base URL without the endpoint path: setup records it as the channel base URL and the seeded provider supplies the path the catalog adds. Shared `SAFEAGENT_UPSTREAM_KEY`, `SAFEAGENT_UPSTREAM_MODEL` and `SAFEAGENT_UPSTREAM_PROVIDER` act as fallbacks for a format-specific value that is absent.
 
 | Format | Channel format | Default provider | Client surface |
 | --- | --- | --- | --- |
@@ -110,6 +110,8 @@ The benchmark workload is tuned with `LOAD_REQUESTS` (50), `LOAD_CONCURRENCY` (2
 | `SAFEAGENT_CLAUDE_KEY_ID` and peers | key ids used to filter calls in the console |
 | `SAFEAGENT_ADMIN_PASSWORD` | console password |
 | `SAFEAGENT_LAB_UID` / `_GID` | workspace owner |
+
+The shell library also exports `SAFEAGENT_LAB_FORMATS` from its `LAB_FORMATS` array. The Node protocol clients read that variable, so the shell and JavaScript suites share one format list instead of maintaining separate constants.
 
 `testenv/runtime/state.json` holds the same data with full channel, route and key values; it is the easiest file to inspect when a suite needs a raw id.
 
@@ -257,7 +259,7 @@ Builds the fault upstream on port 18081 and its own project. A plain turn opens 
 
 ### threat
 
-Refuses to run while the active policy is non-empty. For every client and route it sends a prompt with an injection instruction, an email address and an exfiltration link, then asserts the call is a completed main call with `prompt_injection` and `exfiltration_link` findings, a redaction hit, a trajectory with `trajectory.start` and `action.executed` events, coverage at or above its threshold and an integrity status of `verified` or `in_progress`. It also checks that a main call and a declared subagent call share a session and trajectory, that their lanes and purposes differ, and that the trajectory redaction index lists distinct value ids.
+Refuses to run while the active policy is non-empty. For every client and route it sends a prompt with an injection instruction, an email address and an exfiltration link, then asserts the call is a completed main call with `prompt_injection` and `exfiltration_link` findings, a redaction hit, a trajectory with `trajectory.start` and `action.executed` events, coverage at or above its threshold and an integrity status of `verified` or `in_progress`. It also checks that a main call and a declared subagent call share a session and trajectory, that their lanes and purposes differ, and that the trajectory redaction index reports one distinct value id for each of the two addresses it sends.
 
 ### security
 
@@ -309,7 +311,7 @@ The report is generated through an exit trap, so it exists after a failed accept
 
 ## Acceptance criteria
 
-`testenv/acceptance.json` is the machine-readable policy. Every one of the fifteen suites is `required`. The protocol matrix allows no required skip. The agent suite requires the configured routes and the required tools and allows at most twelve optional skips.
+`testenv/acceptance.json` is the machine-readable policy. Every one of the fifteen suites is `required`. The protocol matrix allows no required skip. The agent suite requires the configured routes and the required tools and allows at most nine optional skips, the total number of optional tool cases defined in `testenv/agents/cases.mjs`.
 
 | Benchmark limit | Value | Meaning |
 | --- | --- | --- |
@@ -318,11 +320,10 @@ The report is generated through an exit trap, so it exists after a failed accept
 | `maxP95OverheadMS` | 250 | absolute p95 allowance in milliseconds |
 | `minThroughputRatio` | 0.6 | gateway throughput must be at least 60 percent of direct |
 | `minAuditCoverage` | 1.0 | every measured benchmark request plus warm-up must appear in the console |
-| `maxTokenDeltaRatio` | 0.02 | allowed token-accounting difference |
 
 A run is accepted only when all required suites passed, no suite failed, the protocol matrix has no required skip and no failure, the agent route matrix and required tools passed within the optional skip limit, the benchmark produced scenarios and every threshold row passed, the audit found at least one verified trajectory and no failure, and the browser suite reported no failure.
 
-The token-accounting row is evaluated only when a scenario carries a token delta; the current benchmark aggregation does not compute it, so the report shows that row as not comparable. Error rate is checked both as an absolute gateway rate in the report and as an allowed increase against the direct baseline in the load comparison.
+Error rate is checked both as an absolute gateway rate in the report and as an allowed increase against the direct baseline in the load comparison.
 
 A skip carries a reason and never counts as a pass. A required skip fails acceptance; an optional skip only counts against the limits above.
 
@@ -359,6 +360,7 @@ A new suite needs a Makefile target, its line in `make help`, the `.PHONY` list 
 | setup: "the database already has an administrator" | `testenv/runtime` was removed but the database volume survived | `FRESH=1 make lab-setup` |
 | setup: "the database is not empty but ... instance.key is missing" | same, with the runtime directory gone | `FRESH=1 make lab-setup`, or restore the original key file |
 | setup: "the gateway did not print an initial administrator" | first boot failed: port in use, database not ready or schema mismatch | read `testenv/runtime/gateway.log` and recreate with `FRESH=1` |
+| setup: `"SAFEAGENT_UPSTREAM_<FORMAT>_URL is set but its key or model is missing"` | partial format configuration | fill in that format's `_KEY` and `_MODEL`, or clear its `_URL`, then rerun |
 | any suite: "the lab is not set up" | no `testenv/runtime/env` | `make lab-setup` |
 | 401 from the gateway | stale agent key, or runtime files from a previous setup | the current keys are in `testenv/runtime/env`; recreate with `FRESH=1 make lab-setup` when they disagree with the database |
 | schema fingerprint error at gateway start | the code schema changed without recreating the database | `FRESH=1 make lab-setup` |
@@ -397,7 +399,6 @@ Lab-only settings that must not become product defaults: the fixed database pass
 - The gateway runs on the host, so the containers rely on `host.docker.internal` and `host-gateway`; a non-Linux Docker host needs the same mapping.
 - The agent CLIs and Playwright are pinned in the image files. The first build needs network access, and the versions in the report are whatever the image contains.
 - The benchmark is a bounded sample, fifty requests by default. The acceptance thresholds are strict, but the measurement is noisy and depends on the provider and the host; a standalone run is informational.
-- The token-accounting criterion is defined but not currently computed by the benchmark aggregation.
 - Skips are never passes, and only the acceptance runner keys the results to the suite names the report expects.
 - `testenv/runtime` is deleted by `make lab-down`, and `build/lab` grows until it is cleaned.
 

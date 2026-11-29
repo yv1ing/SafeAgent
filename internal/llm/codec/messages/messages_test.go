@@ -137,7 +137,7 @@ func TestSignatureTravelsSealedToClients(t *testing.T) {
 			sealed = signature
 		}
 	}
-	opened, ok := model.OpenSignature(envelope.Secret, sealed)
+	opened, ok := model.OpenSignature(envelope.Secret, envelope.Binding, sealed)
 	if !ok || opened.Blob != "opaque-blob" || opened.TextDigest != model.TextDigest("consider") {
 		t.Fatalf("the client must see a sealed signature bound to its text: %+v %v", opened, ok)
 	}

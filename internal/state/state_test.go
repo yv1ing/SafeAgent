@@ -10,7 +10,7 @@ import (
 
 func event(t *testing.T, kind trajectory.Kind, payload any) *trajectory.Event {
 	t.Helper()
-	return &trajectory.Event{ID: trajectory.NewID("evt"), Kind: kind, At: time.Now().UTC(), Payload: trajectory.Marshal(payload)}
+	return &trajectory.Event{ID: trajectory.NewID("evt"), Kind: kind, At: time.Now().UTC(), Payload: trajectory.MustMarshal(payload)}
 }
 
 func TestReducerTracksLabelsAndCoverage(t *testing.T) {
@@ -218,5 +218,43 @@ func TestMemoryConsolidationRevokesEntries(t *testing.T) {
 	}
 	if _, found := current.Memories["m1"]; found {
 		t.Fatal("a revoked memory entry is still present")
+	}
+}
+
+func TestStateHashIsDeterministic(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	current.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate}
+	first, err := state.Hash(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := state.Hash(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == "" || first != second {
+		t.Fatalf("first=%q second=%q", first, second)
+	}
+}
+
+func TestRegistryChangeIsReduced(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	next, err := state.Reduce(current, event(t, trajectory.KindToolRegistryChange, trajectory.ToolRegistryChange{RegistryHash: "registry_1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.RegistryHash != "registry_1" {
+		t.Fatalf("registry hash=%q", next.RegistryHash)
+	}
+}
+
+func TestResponseDeletedIsReduced(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	next, err := state.Reduce(current, event(t, trajectory.KindResponseDeleted, trajectory.ResponseDeleted{ResponseID: "resp_1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !next.DeletedResponses["resp_1"] {
+		t.Fatalf("deleted responses=%v", next.DeletedResponses)
 	}
 }

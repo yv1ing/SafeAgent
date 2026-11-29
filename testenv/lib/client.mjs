@@ -2,9 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 
 const evidence = path.join(
-  path.dirname(new URL(import.meta.url).pathname),
+  path.dirname(fileURLToPath(import.meta.url)),
   '..',
   '..',
   'build',
@@ -29,7 +30,11 @@ if (!key || !project || !adminPassword) {
   process.exit(2);
 }
 
-const clientFormats = ['chat', 'responses', 'messages', 'gemini'];
+const clientFormats = (process.env.SAFEAGENT_LAB_FORMATS ?? '').split(/\s+/).filter(Boolean);
+if (clientFormats.length === 0) {
+  console.error('SAFEAGENT_LAB_FORMATS is empty; run the suite through make lab-*');
+  process.exit(2);
+}
 const routeNames = {};
 for (const format of clientFormats) {
   const value = process.env[`SAFEAGENT_${format.toUpperCase()}_ROUTE`];
@@ -37,7 +42,7 @@ for (const format of clientFormats) {
 }
 const routeName = (format) => process.env[`SAFEAGENT_${format.toUpperCase()}_ROUTE`];
 
-export { base, key, project, adminPassword, routes, routeName, routeNames };
+export { base, key, project, adminPassword, routes, clientFormats, routeName, routeNames };
 
 function addToolCall(value, call) {
   const existing = value.toolCalls.find((entry) => entry.id === call.id && call.id);

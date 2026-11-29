@@ -36,19 +36,9 @@ import {
 } from '../endpoints';
 import { useConnectProvider } from '../hooks';
 import { EndpointsEditor } from './EndpointsEditor';
+import { splitNames } from '../../../lib/names';
 
 const kinds: ConsoleCatalogModelInputKind[] = ['generation', 'embedding', 'moderation'];
-
-function splitNames(text: string) {
-  return Array.from(
-    new Set(
-      text
-        .split(/[\n,]+/)
-        .map((name) => name.trim())
-        .filter((name) => name !== ''),
-    ),
-  );
-}
 
 export function ConnectProviderWizard({
   open,
@@ -67,7 +57,7 @@ export function ConnectProviderWizard({
   const createModels = useCreateModelBatch();
 
   const [mode, setMode] = useState<'builtin' | 'custom'>('builtin');
-  const [builtinId, setBuiltinId] = useState(() => builtins[0]?.id ?? '');
+  const [builtinId, setBuiltinId] = useState('');
   const [customLabel, setCustomLabel] = useState('');
   const [customText, setCustomText] = useState(() => endpointsToText(customSeed?.endpoints ?? {}));
   const [channelName, setChannelName] = useState('');
@@ -96,7 +86,10 @@ export function ConnectProviderWizard({
   });
   const routeMutations = useRouteMutations(projectId);
 
-  const selectedProvider = builtins.find((provider) => provider.id === builtinId);
+  const effectiveBuiltinId = builtins.some((provider) => provider.id === builtinId)
+    ? builtinId
+    : (builtins[0]?.id ?? '');
+  const selectedProvider = builtins.find((provider) => provider.id === effectiveBuiltinId);
   const customParsed = validateEndpointCatalog(customText);
   const catalog: EndpointCatalog | null =
     mode === 'builtin'
@@ -116,7 +109,9 @@ export function ConnectProviderWizard({
     keys.length > 0 &&
     keys.length <= 8 &&
     (!needsHost || baseUrl.trim() !== '') &&
-    (mode === 'builtin' ? builtinId !== '' : customLabel.trim() !== '' && catalog !== null);
+    (mode === 'builtin'
+      ? effectiveBuiltinId !== ''
+      : customLabel.trim() !== '' && catalog !== null);
   const busy = connect.isPending || discover.isPending;
   const pending = createModels.isPending || routeMutations.create.isPending;
 
@@ -130,7 +125,7 @@ export function ConnectProviderWizard({
     const input: ConsoleConnectInput = {
       channel: {
         name: channelName.trim(),
-        provider_id: mode === 'builtin' ? builtinId : '',
+        provider_id: mode === 'builtin' ? effectiveBuiltinId : '',
         base_url: baseUrl.trim(),
         enabled: true,
         allow_private_network: allowPrivateNetwork,
@@ -218,7 +213,7 @@ export function ConnectProviderWizard({
         <>
           <Select
             aria-label={t.providers.provider}
-            value={builtinId}
+            value={effectiveBuiltinId}
             disabled={connected}
             options={builtins.map((provider) => ({
               value: provider.id,

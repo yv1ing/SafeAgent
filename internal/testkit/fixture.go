@@ -13,14 +13,17 @@ import (
 )
 
 // SealingEnvelope is a signature envelope with a fixed secret.
-type SealingEnvelope struct{ Secret []byte }
+type SealingEnvelope struct {
+	Secret  []byte
+	Binding string
+}
 
 func (envelope SealingEnvelope) Seal(signature model.Signature) (string, error) {
-	return model.SealSignature(envelope.Secret, signature)
+	return model.SealSignature(envelope.Secret, envelope.Binding, signature)
 }
 
 func (envelope SealingEnvelope) Open(encoded string) (model.Signature, bool) {
-	return model.OpenSignature(envelope.Secret, encoded)
+	return model.OpenSignature(envelope.Secret, envelope.Binding, encoded)
 }
 
 // DecodeFrames feeds frames through a decoder and returns every event it produced.

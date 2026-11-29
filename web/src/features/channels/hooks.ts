@@ -2,15 +2,15 @@ import { useQuery } from '@tanstack/react-query';
 import {
   createChannel,
   createChannelKey,
+  deleteChannel,
   deleteChannelKey,
   detachChannelTargets,
   discoverChannelModels,
-  getDeleteChannelUrl,
   getGetChannelQueryKey,
   getListChannelKeysQueryKey,
   getListChannelsQueryKey,
-  getListChannelsUrl,
   importChannelModels,
+  listChannels,
   restoreChannel,
   updateChannel,
 } from '../../api/generated/channels/channels';
@@ -26,13 +26,13 @@ import type {
   ConsoleImportModelsView,
   ConsoleUpdateChannelInput,
 } from '../../api/generated/models';
-import { request } from '../../api/client';
 import { useLocale } from '../../i18n';
-import { useConsoleMutation } from '../../lib/mutation';
+import { keyPattern, useConsoleMutation } from '../../lib/mutation';
 import { manualAliases, rewireTargets } from '../routes/targets';
 import { channelInput } from './channel';
 
-const projectKeys = ['/console/api/projects'];
+const projectKeys = keyPattern(/^\/console\/api\/projects(?:\/[^/]+)?$/);
+const routeKeys = keyPattern(/^\/console\/api\/projects\/[^/]+\/routes(?:\/[^/]+)?$/);
 
 function channelInvalidations(channelId?: string) {
   return [
@@ -44,12 +44,10 @@ function channelInvalidations(channelId?: string) {
 }
 
 export function useChannels(includeDeleted: boolean) {
+  const params = includeDeleted ? { include_deleted: true } : undefined;
   return useQuery<ConsoleChannelView[]>({
-    queryKey: [...getListChannelsQueryKey(), { includeDeleted }],
-    queryFn: () =>
-      request<ConsoleChannelView[]>(
-        includeDeleted ? `${getListChannelsUrl()}?include_deleted=true` : getListChannelsUrl(),
-      ),
+    queryKey: getListChannelsQueryKey(params),
+    queryFn: () => listChannels(params),
   });
 }
 
@@ -93,11 +91,9 @@ export function useDeleteChannel() {
           });
         }
       }
-      await request<void>(`${getDeleteChannelUrl(channel.id)}?acknowledge=true`, {
-        method: 'DELETE',
-      });
+      await deleteChannel(channel.id, { acknowledge: true });
     },
-    invalidates: channelInvalidations(),
+    invalidates: [...channelInvalidations(), routeKeys],
     success: t.common.deleted,
   });
 }
@@ -130,7 +126,7 @@ export function useDetachChannelTargets(channelId: string) {
   const { t } = useLocale();
   return useConsoleMutation<void, void>({
     mutationFn: () => detachChannelTargets(channelId),
-    invalidates: channelInvalidations(channelId),
+    invalidates: [...channelInvalidations(channelId), routeKeys],
     success: t.channels.detached,
   });
 }

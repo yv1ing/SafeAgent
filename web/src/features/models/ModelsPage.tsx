@@ -121,8 +121,9 @@ export function ModelsPage() {
     }
   };
   const formatsOf = (model: ConsoleCatalogModelView) => {
+    if (model.formats.length > 0) return model.formats;
     const catalog = providerFormatsByID.get(model.provider_id);
-    return catalog ? providerFormats(catalog) : model.formats;
+    return catalog ? formatsForKind(catalog, model.kind) : [];
   };
   return (
     <Page>
@@ -259,10 +260,9 @@ export function ModelsPage() {
                             header: t.models.formats,
                             cell: (model) => {
                               const formats = formatsOf(model);
-                              const derived = formatsForKind(catalog ?? {}, model.kind);
                               return (
                                 <div className="flex flex-wrap gap-1 py-1">
-                                  {(formats.length > 0 ? formats : derived).map((format) => (
+                                  {formats.map((format) => (
                                     <Badge key={format}>{format}</Badge>
                                   ))}
                                 </div>
@@ -358,8 +358,14 @@ export function ModelsPage() {
         replacements={replacements}
         onConfirm={(replacementId) => {
           if (!deleting || !impact.data) return;
+          const replacement = (models.data ?? []).find((model) => model.id === replacementId);
           remove.mutate(
-            { model: deleting, impact: impact.data, replacementId },
+            {
+              model: deleting,
+              impact: impact.data,
+              replacementId,
+              replacementFormats: replacement?.formats,
+            },
             { onSuccess: () => setDeleting(null) },
           );
         }}

@@ -52,8 +52,9 @@ func (bucket *Bucket) remove(element *list.Element) {
 	delete(bucket.entries, element.Value.(*bucketNode).key)
 }
 
-// makeRoom bounds the map even when every request uses a different key. The evicted entry is the
-// front of the insertion order, so a rotating attacker cannot push out a recently blocked key.
+// makeRoom bounds the map even when every request uses a different key. The oldest entry is
+// evicted, so an attacker who rotates keys can eventually displace an entry that had reached its
+// maximum; the cap trades that bounded weakening for a bounded map.
 func (bucket *Bucket) makeRoom() {
 	if len(bucket.entries) < maximumEntries {
 		return

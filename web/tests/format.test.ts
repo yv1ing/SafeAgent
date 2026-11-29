@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  formatBucket,
   formatCost,
+  formatDate,
   formatDuration,
   formatLimit,
   formatPercent,
@@ -17,6 +19,33 @@ test('tokens are compacted', () => {
   assert.equal(formatTokens(999), '999');
   assert.equal(formatTokens(1500), '1.5k');
   assert.equal(formatTokens(2_500_000), '2.5M');
+});
+
+test('token units escalate when rounding reaches the next unit', () => {
+  assert.equal(formatTokens(999_949), '999.9k');
+  assert.equal(formatTokens(999_999), '1.0M');
+  assert.equal(formatTokens(1_000_000), '1.0M');
+});
+
+test('dates include the year outside the current year', () => {
+  const currentYear = new Date().getFullYear();
+  const current = formatDate(new Date(currentYear, 5, 15, 12, 0, 0).toISOString(), 'en-US');
+  assert.match(current, /Jun 15/);
+  assert.doesNotMatch(current, new RegExp(String(currentYear)));
+  const earlier = formatDate(new Date(currentYear - 1, 0, 2, 3, 4, 5).toISOString(), 'en-US');
+  assert.match(earlier, /Jan 2/);
+  assert.match(earlier, new RegExp(String(currentYear - 1)));
+  assert.equal(formatDate(undefined, 'en-US'), '—');
+  assert.equal(formatDate('not a date', 'en-US'), 'not a date');
+});
+
+test('buckets render one consistent layout per granularity', () => {
+  const hour = new Date(2026, 0, 2, 13, 30, 0);
+  assert.equal(formatBucket(hour.toISOString(), 'en-US', '1h'), '01:30 PM');
+  assert.equal(formatBucket(hour.toISOString(), 'en-US', '15m'), '01:30 PM');
+  const midnight = new Date(2026, 0, 2, 0, 0, 0);
+  assert.equal(formatBucket(midnight.toISOString(), 'en-US', '6h'), 'Jan 2, 12:00 AM');
+  assert.equal(formatBucket(midnight.toISOString(), 'en-US', '1d'), 'Jan 2');
 });
 
 test('costs use the recorded currency', () => {

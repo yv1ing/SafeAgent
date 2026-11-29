@@ -30,6 +30,7 @@ import type {
   ConsoleTrajectoryPage,
   ConsoleTrajectorySegmentContentView,
   ConsoleTrajectoryStateView,
+  DenyApprovalParams,
   EvidenceBundle,
   ListTrajectoriesParams,
 } from '../models';
@@ -315,17 +316,35 @@ export function useGetTrajectory<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
-export const getDenyApprovalUrl = (projectId: string, trajectoryId: string, approvalId: string) => {
-  return `/console/api/projects/${projectId}/trajectories/${trajectoryId}/approvals/${approvalId}/deny`;
+export const getDenyApprovalUrl = (
+  projectId: string,
+  trajectoryId: string,
+  approvalId: string,
+  params?: DenyApprovalParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/projects/${projectId}/trajectories/${trajectoryId}/approvals/${approvalId}/deny?${stringifiedParams}`
+    : `/console/api/projects/${projectId}/trajectories/${trajectoryId}/approvals/${approvalId}/deny`;
 };
 
 export const denyApproval = async (
   projectId: string,
   trajectoryId: string,
   approvalId: string,
+  params?: DenyApprovalParams,
   options?: Parameters<typeof request>[1],
 ): Promise<void> => {
-  return request<void>(getDenyApprovalUrl(projectId, trajectoryId, approvalId), {
+  return request<void>(getDenyApprovalUrl(projectId, trajectoryId, approvalId, params), {
     ...options,
     method: 'POST',
   });
@@ -361,9 +380,9 @@ export const getDenyApprovalMutationOptions = <
     Awaited<ReturnType<typeof denyApproval>>,
     DenyApprovalMutationVariables
   > = (props) => {
-    const { projectId, trajectoryId, approvalId } = props ?? {};
+    const { projectId, trajectoryId, approvalId, params } = props ?? {};
 
-    return denyApproval(projectId, trajectoryId, approvalId, requestOptions);
+    return denyApproval(projectId, trajectoryId, approvalId, params, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -376,6 +395,7 @@ export type DenyApprovalMutationVariables = {
   projectId: string;
   trajectoryId: string;
   approvalId: string;
+  params?: DenyApprovalParams;
 };
 
 export const useDenyApproval = <TError = ConsoleAPIError, TContext = unknown>(

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/llm/codec"
@@ -27,7 +28,7 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 	if !found {
 		return 0, false, internal("unsupported_format", "The protocol is not supported.")
 	}
-	peer := codec.Peer{Side: codec.Client, Vendor: input.Kind.DefaultVendor(), Envelope: Envelope{Secret: pipeline.secret}}
+	peer := codec.Peer{Side: codec.Client, Vendor: input.Kind.DefaultVendor(), Envelope: Envelope{Secret: pipeline.secret, Binding: identity.AgentKey.ID}}
 	request, _, err := coder.DecodeRequest(input.Body, input.Header, peer)
 	if err != nil {
 		return 0, false, invalid("invalid_request", "The request is invalid: "+sentence(err.Error()))
@@ -52,13 +53,12 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 	params.Items, params.Tools = nil, nil
 	auxiliary.recordRequest(original.Items, params, nil, hits)
 	if err != nil {
-		_ = pipeline.endAuxiliary(ctx, auxiliary, blocked("redaction_immutable", "Sensitive content appears in a position that cannot be redacted safely.", http.StatusUnprocessableEntity))
-		return 0, false, blocked("redaction_immutable", "Sensitive content appears in a position that cannot be redacted safely.", http.StatusUnprocessableEntity)
+		refusal := blocked("redaction_immutable", "Sensitive content appears in a position that cannot be redacted safely.", http.StatusUnprocessableEntity)
+		return 0, false, pipeline.endAuxiliary(ctx, auxiliary, refusal)
 	}
 	if result.Blocked {
 		refusal := blocked("sensitive_content_blocked", "The request matches a blocking redaction rule.", http.StatusForbidden)
-		_ = pipeline.endAuxiliary(ctx, auxiliary, refusal)
-		return 0, false, refusal
+		return 0, false, pipeline.endAuxiliary(ctx, auxiliary, refusal)
 	}
 	plan, failure := pipeline.routeFor(ctx, identity.Project.ID, request.Model, classify.LaneAuxiliary, input.Header, input.Kind, entity.ModelGeneration)
 	if plan.resolution.Route.ID != "" {
@@ -72,11 +72,16 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 		if !found || endpoint.endpoint.CountTokensPath == "" || !endpoint.endpoint.Capability.NativeCount || len(candidate.Keys) == 0 {
 			continue
 		}
-		recordAuxiliaryTarget(auxiliary.recorder, candidate)
+		attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate)
 		if counted, ok := pipeline.forwardCount(ctx, request, endpoint, candidate); ok {
-			_ = pipeline.endAuxiliary(ctx, auxiliary, nil)
+			auxiliary.recorder.AttemptExecuted(attemptAction, "")
+			auxiliary.recordResponse([]byte(strconv.FormatInt(counted, 10)))
+			if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
+				return 0, false, failure
+			}
 			return counted, false, nil
 		}
+		auxiliary.recorder.AttemptExecuted(attemptAction, "count_failed")
 	}
 	if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
 		return 0, false, failure

@@ -1,5 +1,3 @@
-// Package pipeline is the online request pipeline: admission, redaction, policy checkpoints,
-// routing, upstream attempts, streaming and the terminal call seal.
 package pipeline
 
 import (

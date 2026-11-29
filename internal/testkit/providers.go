@@ -1,11 +1,6 @@
 package testkit
 
 import (
-	"github.com/yv1ing/SafeAgent/internal/llm/codec"
-	"github.com/yv1ing/SafeAgent/internal/llm/codec/chat"
-	"github.com/yv1ing/SafeAgent/internal/llm/codec/gemini"
-	"github.com/yv1ing/SafeAgent/internal/llm/codec/messages"
-	"github.com/yv1ing/SafeAgent/internal/llm/codec/responses"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 )
@@ -50,19 +45,7 @@ func ProviderRegistryWithTransport(format, baseURL string, transport provider.Tr
 	return provider.NewRegistry(spec)
 }
 
-func capabilityOf(kind model.Format) model.Capability {
-	switch kind {
-	case model.Chat:
-		return chat.New().BaseCapability()
-	case model.Responses:
-		return responses.New().BaseCapability()
-	case model.Messages:
-		return messages.New().BaseCapability()
-	case model.Gemini:
-		return gemini.New().BaseCapability()
-	}
-	return codec.Codec(chat.New()).BaseCapability()
-}
+func capabilityOf(kind model.Format) model.Capability { return Capability(kind) }
 
 // UseProvider replaces the memory store's single catalog row with the spec of a registry, so a test
 // that pins a transport or a format set changes the routing source too.

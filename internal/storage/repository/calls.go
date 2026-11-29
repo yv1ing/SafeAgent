@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"time"
 
@@ -264,6 +265,9 @@ func (store *Store) InterruptRunning(ctx context.Context) (int64, error) {
 			Payload: trajectory.TrajectoryEnd{Outcome: "interrupted", Reason: "process_interrupted"},
 		})
 		if _, err := store.Append(ctx, trajectory.Batch{TrajectoryID: row.TrajectoryID, ProjectID: row.ProjectID, Events: events}); err != nil {
+			if errors.Is(err, ErrTrajectoryNotOpen) {
+				continue
+			}
 			return 0, err
 		}
 	}

@@ -66,7 +66,7 @@ func Qwen() provider.ProviderSpec {
 				Auth:            provider.AuthAPIKey,
 				StaticHeaders:   map[string]string{"anthropic-version": "2023-06-01"},
 				Capability:      messagesCapability,
-				Compat:          model.Compat{RequireMaxTokens: true, DefaultMaxOutput: 8192},
+				Compat:          model.Compat{RequireMaxTokens: true, DefaultMaxOutput: model.DefaultMaxOutputTokens},
 				Transport:       provider.TransportAuto,
 			},
 		},

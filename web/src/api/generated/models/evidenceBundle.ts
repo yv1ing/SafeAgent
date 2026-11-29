@@ -16,7 +16,7 @@ import type { TrajectoryEvent } from './trajectoryEvent.ts';
 
 export interface EvidenceBundle {
   approvals?: EvidenceApproval[];
-  checkpoint?: EvidenceCheckpoint;
+  checkpoints?: EvidenceCheckpoint[];
   edges?: TrajectoryEdge[];
   events?: TrajectoryEvent[];
   from_seq?: number;

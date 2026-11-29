@@ -55,7 +55,6 @@ func (peer Peer) WireSignature(signature *model.Signature, shownText string) str
 	sealed := *signature
 	if shownText != "" {
 		sealed.TextDigest = model.TextDigest(shownText)
-		sealed.Text = shownText
 	}
 	encoded, err := peer.Envelope.Seal(sealed)
 	if err != nil {
@@ -75,7 +74,6 @@ func (peer Peer) WireToolSignature(signature *model.Signature, name, arguments s
 	}
 	sealed := *signature
 	sealed.TextDigest = model.TextDigest(toolSignatureBinding(name, arguments))
-	sealed.Text = ""
 	encoded, err := peer.Envelope.Seal(sealed)
 	if err != nil {
 		return ""
@@ -110,7 +108,6 @@ type StreamEncoder interface {
 
 type Codec interface {
 	Format() model.Format
-	BaseCapability() model.Capability
 	DecodeRequest(body []byte, header http.Header, peer Peer) (*model.Request, []model.Loss, error)
 	EncodeRequest(request *model.Request, peer Peer) ([]byte, http.Header, []model.Loss, error)
 	DecodeResponse(body []byte, peer Peer) (*model.Response, []model.Loss, error)

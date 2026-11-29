@@ -11,7 +11,7 @@ cd "$LAB"
 base=${SAFEAGENT_BASE_URL:-http://127.0.0.1:8080}
 runtime="$LAB_RUNTIME"
 
-formats=(chat responses messages gemini)
+formats=("${LAB_FORMATS[@]}")
 declare -A channel_format=([chat]=openai_chat [responses]=openai_responses [messages]=anthropic_messages [gemini]=google_gemini)
 declare -A default_provider=([chat]=openai [responses]=openai [messages]=anthropic [gemini]=google)
 available=()

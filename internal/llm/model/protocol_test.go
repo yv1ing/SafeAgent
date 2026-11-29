@@ -50,24 +50,27 @@ func TestDecodeJSONRejectsTrailingValuesAndKeepsNumbers(t *testing.T) {
 
 func TestSignatureEnvelopeKeepsItsDigestAndRejectsTampering(t *testing.T) {
 	original := model.Signature{Vendor: model.VendorAnthropic, Model: "claude", Blob: "blob", TextDigest: model.TextDigest("plan")}
-	sealed, err := model.SealSignature(secret, original)
+	sealed, err := model.SealSignature(secret, "agent_1", original)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, ok := model.OpenSignature(secret, sealed)
+	opened, ok := model.OpenSignature(secret, "agent_1", sealed)
 	if !ok || opened != original {
 		t.Fatalf("the envelope must return exactly what was sealed: %+v %v", opened, ok)
 	}
-	if _, ok := model.OpenSignature([]byte("other"), sealed); ok {
+	if _, ok := model.OpenSignature([]byte("other"), "agent_1", sealed); ok {
 		t.Fatal("a different secret must not open the envelope")
+	}
+	if _, ok := model.OpenSignature(secret, "agent_2", sealed); ok {
+		t.Fatal("a different binding must not open the envelope")
 	}
 	tampered := []byte(sealed)
 	tampered[len(tampered)-6] ^= 1
-	if _, ok := model.OpenSignature(secret, string(tampered)); ok {
+	if _, ok := model.OpenSignature(secret, "agent_1", string(tampered)); ok {
 		t.Fatal("a modified envelope must not open")
 	}
 	for _, junk := range []string{"", "AAAA", "not base64!"} {
-		if _, ok := model.OpenSignature(secret, junk); ok {
+		if _, ok := model.OpenSignature(secret, "agent_1", junk); ok {
 			t.Fatalf("%q is not an envelope", junk)
 		}
 	}

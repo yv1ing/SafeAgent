@@ -7,6 +7,8 @@ LAB_ROOT=$(cd "$LAB/.." && pwd)
 LAB_RUNTIME="$LAB/runtime"
 LAB_EVIDENCE="$LAB_ROOT/build/lab"
 LAB_COMPOSE=(docker compose -f "$LAB/docker-compose.yml")
+LAB_FORMATS=(chat responses messages gemini)
+export SAFEAGENT_LAB_FORMATS="${LAB_FORMATS[*]}"
 
 lab_env() {
   local root=${1:-$LAB}

@@ -2,9 +2,15 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { ConsoleCallDetailView } from '../../../api/generated/models';
 import { useGetCall } from '../../../api/generated/calls/calls';
+import { useCurrentUser } from '../../../app/context';
 import { JsonView } from '../../../components/feedback/JsonView';
 import { QueryState } from '../../../components/feedback/QueryState';
-import { SeverityBadge, StateBadge } from '../../../components/feedback/Badges';
+import {
+  LaneBadge,
+  OutcomeBadge,
+  SeverityBadge,
+  StateBadge,
+} from '../../../components/feedback/Badges';
 import { DataTable } from '../../../components/data/DataTable';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -12,9 +18,11 @@ import { Card, CardHeader } from '../../../components/ui/card';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { interpolate, useLocale } from '../../../i18n';
 import { formatDate, formatDuration, formatTokens, shortId } from '../../../lib/format';
+import { OperationBadge, PurposeBadge } from './CallBadges';
 
 export function CallDetail({ projectId, callId }: { projectId: string; callId: string }) {
   const { t, locale } = useLocale();
+  const user = useCurrentUser();
   const [showPayload, setShowPayload] = useState(false);
   const query = useGetCall(projectId, callId);
   return (
@@ -45,10 +53,10 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
               <Metric label={t.call.redactionValues} value={String(call.redaction_values)} />
             </div>
             <div className="flex flex-wrap gap-2 text-xs">
-              <Badge>{call.lane}</Badge>
-              <Badge>{call.operation}</Badge>
-              <Badge>{call.purpose}</Badge>
-              {call.outcome && <Badge>{call.outcome}</Badge>}
+              <LaneBadge lane={call.lane} />
+              <OperationBadge operation={call.operation} />
+              <PurposeBadge purpose={call.purpose} source={call.purpose_source} />
+              <OutcomeBadge outcome={call.outcome} />
               {call.error_code && <Badge tone="danger">{call.error_code}</Badge>}
             </div>
             {call.trajectory_id && (
@@ -133,17 +141,7 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
                       key={finding.id || finding.fingerprint}
                       className="flex flex-wrap items-center gap-2 p-3"
                     >
-                      <Badge
-                        tone={
-                          finding.severity === 'high'
-                            ? 'danger'
-                            : finding.severity === 'medium'
-                              ? 'warning'
-                              : 'neutral'
-                        }
-                      >
-                        {finding.severity}
-                      </Badge>
+                      <SeverityBadge severity={finding.severity} />
                       <span className="font-mono">{finding.code}</span>
                       <span className="text-muted">{finding.invariant || finding.origin}</span>
                       {finding.axes.source && (
@@ -167,13 +165,15 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
                 title={t.call.events}
                 description={t.call.eventsAdminOnly}
                 actions={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setShowPayload((value) => !value)}
-                  >
-                    {showPayload ? t.call.shownView : t.call.rawView}
-                  </Button>
+                  user.administrator ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setShowPayload((value) => !value)}
+                    >
+                      {showPayload ? t.call.shownView : t.call.rawView}
+                    </Button>
+                  ) : undefined
                 }
               />
               <ul className="divide-y text-xs">

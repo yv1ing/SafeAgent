@@ -58,7 +58,7 @@ func assemble(configuration config.Config, database *repository.Store, providers
 	router := gin.New()
 	router.ContextWithFallback = true
 	_ = router.SetTrustedProxies(configuration.TrustedProxies)
-	router.Use(securityHeaders, recoverPanic)
+	router.Use(requestID, securityHeaders, recoverPanic)
 	gateway.NewHandler(online, settings).Register(router)
 	console.New(services, console.Options{SecureCookies: configuration.SecureCookies, PublicOrigin: configuration.PublicOrigin}).Register(router)
 	router.GET("/health", health(database))
@@ -101,7 +101,7 @@ func securityHeaders(ctx *gin.Context) {
 func recoverPanic(ctx *gin.Context) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			slog.Error("request panic", "method", ctx.Request.Method, "path", ctx.Request.URL.Path)
+			slog.Error("request panic", "method", ctx.Request.Method, "path", ctx.Request.URL.Path, "request_id", RequestID(ctx.Request.Context()))
 			ctx.AbortWithStatus(http.StatusInternalServerError)
 		}
 	}()
@@ -110,15 +110,16 @@ func recoverPanic(ctx *gin.Context) {
 func serveFrontend(router *gin.Engine, frontend fs.FS) {
 	files := http.FileServer(http.FS(frontend))
 	router.NoRoute(func(ctx *gin.Context) {
-		if ctx.Request.Method != http.MethodGet || !strings.HasPrefix(ctx.Request.URL.Path, "/console") {
-			ctx.Status(http.StatusNotFound)
-			return
-		}
-		// An unknown API route is an API 404, never the SPA shell: a client that mistypes a path
-		// must not receive HTML with a 200.
-		if strings.HasPrefix(ctx.Request.URL.Path, "/console/api/") {
+		path := ctx.Request.URL.Path
+		// Every unknown API route is an API 404, never the SPA shell: a client that mistypes a path
+		// or method must not receive HTML with a 200.
+		if path == "/console/api" || strings.HasPrefix(path, "/console/api/") {
 			ctx.Header("Content-Type", "application/json")
 			ctx.JSON(http.StatusNotFound, gin.H{"code": "not_found", "message": "the endpoint does not exist"})
+			return
+		}
+		if ctx.Request.Method != http.MethodGet || !strings.HasPrefix(path, "/console") {
+			ctx.Status(http.StatusNotFound)
 			return
 		}
 		ctx.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
@@ -126,11 +127,11 @@ func serveFrontend(router *gin.Engine, frontend fs.FS) {
 			ctx.Redirect(http.StatusTemporaryRedirect, "/console/")
 			return
 		}
-		path := strings.TrimPrefix(ctx.Request.URL.Path, "/console/")
-		if path == "" || !strings.Contains(path, ".") {
+		asset := strings.TrimPrefix(ctx.Request.URL.Path, "/console/")
+		if asset == "" || !strings.Contains(asset, ".") {
 			ctx.Request.URL.Path = "/"
 		} else {
-			ctx.Request.URL.Path = "/" + path
+			ctx.Request.URL.Path = "/" + asset
 		}
 		files.ServeHTTP(ctx.Writer, ctx.Request)
 	})

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/swaggest/jsonschema-go"
@@ -14,8 +15,10 @@ import (
 
 const contractDescription = "Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1."
 
+var specification = sync.OnceValues(Specification)
+
 func serveSpecification(ctx *gin.Context) {
-	payload, err := Specification()
+	payload, err := specification()
 	if err != nil {
 		ctx.Status(http.StatusInternalServerError)
 		return

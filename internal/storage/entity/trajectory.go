@@ -43,7 +43,6 @@ type TrajectoryEvent struct {
 	Inputs        json.RawMessage `bun:"type:jsonb" json:"inputs"`
 	Outputs       json.RawMessage `bun:"type:jsonb" json:"outputs"`
 	Checks        json.RawMessage `bun:"type:jsonb" json:"checks"`
-	Snapshot      json.RawMessage `bun:"type:jsonb" json:"snapshot,omitempty"`
 	Capture       json.RawMessage `bun:"type:jsonb" json:"capture"`
 	Payload       json.RawMessage `bun:"type:jsonb" json:"payload"`
 	PrevHash      string          `json:"prev_hash"`
@@ -91,7 +90,6 @@ type Checkpoint struct {
 	MerkleRoot    string    `json:"merkle_root"`
 	Signature     string    `json:"signature"`
 	PrevHash      string    `json:"prev_hash"`
-	WitnessRef    string    `json:"witness_ref,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 

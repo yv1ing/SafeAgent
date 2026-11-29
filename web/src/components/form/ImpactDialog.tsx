@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useLocale } from '../../i18n';
-import { formatNumber } from '../../lib/format';
 import { Callout } from '../feedback/Callout';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent } from '../ui/dialog';
@@ -10,7 +9,6 @@ import { Switch } from '../ui/switch';
 export interface ImpactReport {
   routes: string[];
   projects: string[];
-  liveTraffic: number;
   replacements: string[];
 }
 
@@ -93,10 +91,6 @@ export function ImpactDialog({
               <dd>
                 <ImpactList items={report.projects} />
               </dd>
-            </div>
-            <div className="flex flex-col gap-1">
-              <dt className="text-xs font-medium text-muted">{t.impact.liveTraffic}</dt>
-              <dd className="num text-lg font-semibold">{formatNumber(report.liveTraffic)}</dd>
             </div>
             <div className="flex flex-col gap-1">
               <dt className="text-xs font-medium text-muted">{t.impact.replacements}</dt>

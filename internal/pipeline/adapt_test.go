@@ -3,12 +3,10 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/yv1ing/SafeAgent/internal/llm/codec/chat"
-	"github.com/yv1ing/SafeAgent/internal/llm/codec/gemini"
-	"github.com/yv1ing/SafeAgent/internal/llm/codec/messages"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
+	"github.com/yv1ing/SafeAgent/internal/testkit"
 )
 
 func rawEndpoint(format model.Format, capability model.Capability, compat model.Compat) endpoint {
@@ -18,9 +16,9 @@ func rawEndpoint(format model.Format, capability model.Capability, compat model.
 func rawPointer[T any](value T) *T { return &value }
 
 func TestRawRequestSafetyRejectsCanonicalRewrites(t *testing.T) {
-	chatCapability := chat.New().BaseCapability()
-	messagesCapability := messages.New().BaseCapability()
-	geminiCapability := gemini.New().BaseCapability()
+	chatCapability := testkit.Capability(model.Chat)
+	messagesCapability := testkit.Capability(model.Messages)
+	geminiCapability := testkit.Capability(model.Gemini)
 	messagesEndpoint := rawEndpoint(model.Messages, messagesCapability, model.Compat{})
 	geminiEndpoint := rawEndpoint(model.Gemini, geminiCapability, model.Compat{})
 	strictChat := chatCapability

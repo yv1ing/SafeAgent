@@ -33,6 +33,10 @@ type ReasoningCapability struct {
 	Signatures bool
 }
 
+// DefaultMaxOutputTokens is the limit applied when a wire format requires one and the route does
+// not set a default.
+const DefaultMaxOutputTokens = 8192
+
 type Capability struct {
 	Format        Format
 	Media         MediaCapability

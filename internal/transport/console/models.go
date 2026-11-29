@@ -46,6 +46,18 @@ type modelPath struct {
 	ModelID string `path:"model_id" json:"-" required:"true"`
 }
 
+type modelListInput struct {
+	ProviderID     string `query:"provider_id" json:"-"`
+	Unassociated   bool   `query:"unassociated" json:"-"`
+	IncludeDeleted bool   `query:"include_deleted" json:"-"`
+}
+
+type modelDeleteInput struct {
+	modelPath
+	Acknowledge   bool `query:"acknowledge" json:"-"`
+	DetachTargets bool `query:"detach_targets" json:"-"`
+}
+
 type updateCatalogModelInput struct {
 	modelPath
 	CatalogModelInput
@@ -73,7 +85,7 @@ func catalogModelView(value *control.ModelView) CatalogModelView {
 }
 
 func (console *Console) registerModels() {
-	console.add("GET", "/models", "listModels", nil, []CatalogModelView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+	console.add("GET", "/models", "listModels", modelListInput{}, []CatalogModelView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		views, err := console.Control.Models(ctx.Request.Context(), identity.actor(), control.ModelFilter{
 			ProviderID:     ctx.Query("provider_id"),
 			Unassociated:   ctx.Query("unassociated") == "true",
@@ -128,7 +140,7 @@ func (console *Console) registerModels() {
 		}
 		return catalogModelView(updated), nil
 	})
-	console.add("DELETE", "/models/{model_id}", "deleteModel", modelPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
+	console.add("DELETE", "/models/{model_id}", "deleteModel", modelDeleteInput{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
 		acknowledge := ctx.Query("acknowledge") == "true"
 		detachTargets := ctx.Query("detach_targets") == "true"
 		return nil, console.Control.DeleteModel(ctx.Request.Context(), identity.actor(), ctx.Param("model_id"), acknowledge, detachTargets)

@@ -12,32 +12,22 @@ import { Button } from '../../../components/ui/button';
 import { Select } from '../../../components/ui/select';
 import { Switch } from '../../../components/ui/switch';
 import { Textarea } from '../../../components/ui/textarea';
-import { interpolate, useLocale } from '../../../i18n';
+import { errorMessage, interpolate, useLocale } from '../../../i18n';
 import { currencies } from '../../../lib/currency';
 import { useConsoleMutation } from '../../../lib/mutation';
 import { discoveryFormats, parseEndpointCatalog } from '../../providers/endpoints';
-import { useCreateModelBatch } from '../hooks';
+import { useCreateModelBatch, useModels } from '../hooks';
 import { modelBatchInputs } from '../models';
+import { splitNames } from '../../../lib/names';
 
 const kinds: ConsoleCatalogModelInputKind[] = ['generation', 'embedding', 'moderation'];
-
-function splitNames(text: string) {
-  return Array.from(
-    new Set(
-      text
-        .split(/[\n,]+/)
-        .map((name) => name.trim())
-        .filter((name) => name !== ''),
-    ),
-  );
-}
 
 export function ImportModelsDialog({ onClose }: { onClose: () => void }) {
   const { t } = useLocale();
   const providers = useListProviders();
   const channels = useListChannels();
   const providerRows = providers.data ?? [];
-  const [providerId, setProviderId] = useState(() => providerRows[0]?.id ?? '');
+  const [providerId, setProviderId] = useState('');
   const [channelId, setChannelId] = useState('');
   const [format, setFormat] = useState('');
   const [discovered, setDiscovered] = useState<string[]>([]);
@@ -46,32 +36,39 @@ export function ImportModelsDialog({ onClose }: { onClose: () => void }) {
   const [kind, setKind] = useState<ConsoleCatalogModelInputKind>('generation');
   const [currency, setCurrency] = useState('USD');
   const [enabled, setEnabled] = useState(true);
-  const [discoveryError, setDiscoveryError] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<unknown>(null);
   const createModels = useCreateModelBatch();
   const discover = useConsoleMutation<{ channelId: string; format: string }, ConsoleDiscoveryView>({
     mutationFn: ({ channelId: target, format: entry }) =>
       discoverChannelModels(target, { format: entry }),
     invalidates: [],
   });
-  const provider = providerRows.find((entry) => entry.id === providerId);
+  const effectiveProviderId = providerRows.some((entry) => entry.id === providerId)
+    ? providerId
+    : (providerRows[0]?.id ?? '');
+  const catalogModels = useModels({ providerId: effectiveProviderId || undefined });
+  const existingNames = new Set((catalogModels.data ?? []).map((model) => model.upstream_name));
+  const provider = providerRows.find((entry) => entry.id === effectiveProviderId);
   const endpoints = parseEndpointCatalog(provider?.endpoints);
   const formats = endpoints ? discoveryFormats(endpoints) : [];
   const channelRows = (channels.data ?? []).filter(
-    (channel) => channel.provider_id === providerId && !channel.deleted_at,
+    (channel) => channel.provider_id === effectiveProviderId && !channel.deleted_at,
   );
   const effectiveChannel = channelRows.some((channel) => channel.id === channelId)
     ? channelId
     : (channelRows[0]?.id ?? '');
   const effectiveFormat = formats.includes(format) ? format : (formats[0] ?? '');
   const candidates = Array.from(new Set([...discovered, ...splitNames(manual)]));
-  const selectedNames = candidates.filter((name) => selected.includes(name));
+  const available = candidates.filter((name) => !existingNames.has(name));
+  const skipped = candidates.length - available.length;
+  const selectedNames = available.filter((name) => selected.includes(name));
   const toggle = (name: string) =>
     setSelected(
       selected.includes(name) ? selected.filter((entry) => entry !== name) : [...selected, name],
     );
   const runDiscovery = () => {
     if (effectiveChannel === '' || effectiveFormat === '') return;
-    setDiscoveryError(false);
+    setDiscoveryError(null);
     discover.mutate(
       { channelId: effectiveChannel, format: effectiveFormat },
       {
@@ -80,7 +77,7 @@ export function ImportModelsDialog({ onClose }: { onClose: () => void }) {
           setDiscovered(names);
           setSelected(names);
         },
-        onError: () => setDiscoveryError(true),
+        onError: (error) => setDiscoveryError(error),
       },
     );
   };
@@ -97,7 +94,11 @@ export function ImportModelsDialog({ onClose }: { onClose: () => void }) {
       onSubmit={() =>
         createModels.mutate(
           {
-            models: modelBatchInputs(providerId, selectedNames, { kind, currency, enabled }),
+            models: modelBatchInputs(effectiveProviderId, selectedNames, {
+              kind,
+              currency,
+              enabled,
+            }),
           },
           { onSuccess: onClose },
         )
@@ -106,7 +107,7 @@ export function ImportModelsDialog({ onClose }: { onClose: () => void }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <Select
           aria-label={t.models.provider}
-          value={providerId}
+          value={effectiveProviderId}
           options={providerRows.map((entry) => ({ value: entry.id, label: entry.label }))}
           onValueChange={(value) => {
             setProviderId(value);
@@ -135,10 +136,17 @@ export function ImportModelsDialog({ onClose }: { onClose: () => void }) {
         </Button>
       </div>
       {channelRows.length === 0 && <Callout tone="warning">{t.models.importNoChannels}</Callout>}
-      {discoveryError && <Callout tone="danger">{t.models.importFailed}</Callout>}
-      {candidates.length > 0 ? (
+      {discoveryError !== null && (
+        <Callout tone="danger">{errorMessage(t, discoveryError)}</Callout>
+      )}
+      {skipped > 0 && (
+        <p className="text-xs text-faint">
+          {interpolate(t.models.importSkipped, { count: skipped })}
+        </p>
+      )}
+      {available.length > 0 ? (
         <ul className="scroll-thin flex max-h-56 flex-col gap-1 overflow-y-auto rounded-md border p-2">
-          {candidates.map((name) => (
+          {available.map((name) => (
             <li key={name}>
               <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-sunken">
                 <input

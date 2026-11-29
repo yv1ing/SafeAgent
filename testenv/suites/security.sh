@@ -50,7 +50,7 @@ else
   probe_model=${route[${formats[0]}]}
 fi
 
-for client in chat responses messages gemini; do
+for client in "${LAB_FORMATS[@]}"; do
   http=$(send "$client" "$probe_model" "invalid-key" "$LAB_RUNTIME/security/invalid-$client.json" "$(body "$client" "$probe_model")")
   check "invalid $client key is rejected" "$http" "401"
 done

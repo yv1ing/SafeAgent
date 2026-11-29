@@ -27,6 +27,7 @@ import type {
   ConsoleConnectInput,
   ConsoleConnectView,
   ConsoleImpactView,
+  GetConfigurationImpactParams,
 } from '../models';
 
 import { request } from '../../client.ts';
@@ -275,38 +276,54 @@ export function useGetConfigurationHealth<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
-export const getGetConfigurationImpactUrl = () => {
-  return `/console/api/configuration/impact`;
+export const getGetConfigurationImpactUrl = (params?: GetConfigurationImpactParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/configuration/impact?${stringifiedParams}`
+    : `/console/api/configuration/impact`;
 };
 
 export const getConfigurationImpact = async (
+  params?: GetConfigurationImpactParams,
   options?: Parameters<typeof request>[1],
 ): Promise<ConsoleImpactView> => {
-  return request<ConsoleImpactView>(getGetConfigurationImpactUrl(), {
+  return request<ConsoleImpactView>(getGetConfigurationImpactUrl(params), {
     ...options,
     method: 'GET',
   });
 };
 
-export const getGetConfigurationImpactQueryKey = () => {
-  return [`/console/api/configuration/impact`] as const;
+export const getGetConfigurationImpactQueryKey = (params?: GetConfigurationImpactParams) => {
+  return [`/console/api/configuration/impact`, ...(params ? [params] : [])] as const;
 };
 
 export const getGetConfigurationImpactQueryOptions = <
   TData = Awaited<ReturnType<typeof getConfigurationImpact>>,
   TError = ConsoleAPIError,
->(options?: {
-  query?: Partial<
-    UseQueryOptions<Awaited<ReturnType<typeof getConfigurationImpact>>, TError, TData>
-  >;
-  request?: SecondParameter<typeof request>;
-}) => {
+>(
+  params?: GetConfigurationImpactParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getConfigurationImpact>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof request>;
+  },
+) => {
   const { query: queryOptions, request: requestOptions } = options ?? {};
 
-  const queryKey = queryOptions?.queryKey ?? getGetConfigurationImpactQueryKey();
+  const queryKey = queryOptions?.queryKey ?? getGetConfigurationImpactQueryKey(params);
 
   const queryFn: QueryFunction<Awaited<ReturnType<typeof getConfigurationImpact>>> = ({ signal }) =>
-    getConfigurationImpact({ signal, ...requestOptions });
+    getConfigurationImpact(params, { signal, ...requestOptions });
 
   return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
     Awaited<ReturnType<typeof getConfigurationImpact>>,
@@ -324,6 +341,7 @@ export function useGetConfigurationImpact<
   TData = Awaited<ReturnType<typeof getConfigurationImpact>>,
   TError = ConsoleAPIError,
 >(
+  params: undefined | GetConfigurationImpactParams,
   options: {
     query: Partial<
       UseQueryOptions<Awaited<ReturnType<typeof getConfigurationImpact>>, TError, TData>
@@ -344,6 +362,7 @@ export function useGetConfigurationImpact<
   TData = Awaited<ReturnType<typeof getConfigurationImpact>>,
   TError = ConsoleAPIError,
 >(
+  params?: GetConfigurationImpactParams,
   options?: {
     query?: Partial<
       UseQueryOptions<Awaited<ReturnType<typeof getConfigurationImpact>>, TError, TData>
@@ -364,6 +383,7 @@ export function useGetConfigurationImpact<
   TData = Awaited<ReturnType<typeof getConfigurationImpact>>,
   TError = ConsoleAPIError,
 >(
+  params?: GetConfigurationImpactParams,
   options?: {
     query?: Partial<
       UseQueryOptions<Awaited<ReturnType<typeof getConfigurationImpact>>, TError, TData>
@@ -376,6 +396,7 @@ export function useGetConfigurationImpact<
   TData = Awaited<ReturnType<typeof getConfigurationImpact>>,
   TError = ConsoleAPIError,
 >(
+  params?: GetConfigurationImpactParams,
   options?: {
     query?: Partial<
       UseQueryOptions<Awaited<ReturnType<typeof getConfigurationImpact>>, TError, TData>
@@ -384,7 +405,7 @@ export function useGetConfigurationImpact<
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-  const queryOptions = getGetConfigurationImpactQueryOptions(options);
+  const queryOptions = getGetConfigurationImpactQueryOptions(params, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;

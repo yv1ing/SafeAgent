@@ -210,5 +210,19 @@ func writeMode(path string, payload []byte, mode os.FileMode) error {
 		_, err := os.Stdout.Write(payload)
 		return err
 	}
-	return os.WriteFile(path, payload, mode)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	// WriteFile only applies the mode when it creates the file; an existing export must be
+	// tightened too, because a bundle carries decrypted segment content.
+	if err := file.Chmod(mode); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.Write(payload); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }

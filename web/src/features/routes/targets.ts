@@ -56,14 +56,23 @@ export function rewireTargets(
   field: RouteTargetField,
   from: string,
   to: string,
+  replacementFormats?: readonly string[],
 ): ConsoleRouteTargetInput[] {
   const seen = new Set<string>();
   const rewired: ConsoleRouteTargetInput[] = [];
   for (const target of targets) {
-    const next =
-      target[field] === from
-        ? targetInput({ ...target, [field]: to } as ConsoleRouteTargetView)
-        : targetInput(target);
+    let next: ConsoleRouteTargetInput;
+    if (target[field] === from) {
+      const replaced = { ...target, [field]: to };
+      if (replacementFormats && replaced.format && !replacementFormats.includes(replaced.format)) {
+        // The replacement model need not expose the format the old one was pinned to; clearing the
+        // pin lets the gateway re-derive one instead of rejecting the whole route update.
+        replaced.format = undefined;
+      }
+      next = targetInput(replaced as ConsoleRouteTargetView);
+    } else {
+      next = targetInput(target);
+    }
     const key = targetKey(next);
     if (seen.has(key)) continue;
     seen.add(key);

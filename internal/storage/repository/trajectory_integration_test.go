@@ -310,3 +310,264 @@ func TestDeleteResponseAppendsAfterTrajectoryEnd(t *testing.T) {
 		t.Fatalf("deleted response lookup err = %v", err)
 	}
 }
+
+func TestCloseTrajectoryRefusesARunningCall(t *testing.T) {
+	ctx := context.Background()
+	store := database(t)
+	project, err := store.CreateProject(ctx, &entity.Project{Name: "busy", RetentionDays: 30, CoverageThreshold: 0.9, CreatedAt: time.Now().UTC()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAgentKey(ctx, project.ID, "agent", "agent-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := store.EnsureTrajectory(ctx, project.ID, key.ID, "busy-session", "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	callID := "call_busy"
+	if _, err := store.Append(ctx, trajectory.Batch{TrajectoryID: summary.ID, ProjectID: project.ID, Events: []trajectory.Draft{
+		{Kind: trajectory.KindTrajectoryStart, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Payload: trajectory.Start{ProjectID: project.ID, AgentKeyID: key.ID, SessionID: "busy-session", Lane: classify.LaneMain}},
+		{Kind: trajectory.KindActionProposed, Boundary: trajectory.BoundaryAction, Actor: trajectory.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_busy", At: now, Payload: trajectory.ActionProposed{ActionID: "act_busy", ActionType: trajectory.ActionModel, CallID: callID, Operation: classify.Generation, Purpose: classify.PurposeChat, Lane: classify.LaneMain, PublicModel: "gpt-5"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CloseTrajectory(ctx, project.ID, summary.ID, "admin"); !errors.Is(err, repository.ErrTrajectoryBusy) {
+		t.Fatalf("close with a running call error=%v", err)
+	}
+}
+
+func TestPruneSkipsOpenTrajectoriesAndRemovesClosedOnes(t *testing.T) {
+	ctx := context.Background()
+	store := database(t)
+	project, err := store.CreateProject(ctx, &entity.Project{Name: "prune", RetentionDays: 1, CoverageThreshold: 0.9, CreatedAt: time.Now().UTC()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAgentKey(ctx, project.ID, "agent", "agent-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := store.EnsureTrajectory(ctx, project.ID, key.ID, "prune-session", "prune")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := store.Append(ctx, trajectory.Batch{TrajectoryID: summary.ID, ProjectID: project.ID, Events: []trajectory.Draft{
+		{Kind: trajectory.KindTrajectoryStart, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Payload: trajectory.Start{ProjectID: project.ID, AgentKeyID: key.ID, SessionID: "prune-session", Lane: classify.LaneMain}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-48 * time.Hour)
+	if _, err := store.DB.ExecContext(ctx, `UPDATE trajectory_summaries SET last_event_at = ? WHERE id = ?`, old, summary.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Prune(ctx, 365); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Trajectory(ctx, project.ID, summary.ID); err != nil {
+		t.Fatalf("an open trajectory was pruned: %v", err)
+	}
+	if err := store.CloseTrajectory(ctx, project.ID, summary.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `UPDATE trajectory_summaries SET last_event_at = ? WHERE id = ?`, old, summary.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Prune(ctx, 365); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Trajectory(ctx, project.ID, summary.ID); err == nil {
+		t.Fatal("an expired closed trajectory was retained")
+	}
+}
+
+func appendMinimalCall(t *testing.T, store *repository.Store, project *entity.Project, key *entity.AgentKey, session string, at time.Time) (string, string) {
+	t.Helper()
+	ctx := context.Background()
+	summary, err := store.EnsureTrajectory(ctx, project.ID, key.ID, session, "integration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callID := "call_" + session
+	_, err = store.Append(ctx, trajectory.Batch{
+		TrajectoryID: summary.ID, ProjectID: project.ID,
+		Events: []trajectory.Draft{
+			{ID: "evt_start_" + session, Kind: trajectory.KindTrajectoryStart, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: at, Payload: trajectory.Start{ProjectID: project.ID, AgentKeyID: key.ID, SessionID: session, Lane: classify.LaneMain, CoverageThreshold: 0.9, StartedAt: at}},
+			{ID: "evt_action_" + session, Kind: trajectory.KindActionProposed, Boundary: trajectory.BoundaryAction, Actor: trajectory.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_" + session, At: at, Payload: trajectory.ActionProposed{ActionID: "act_" + session, ActionType: trajectory.ActionModel, CallID: callID, Operation: classify.Generation, Purpose: classify.PurposeChat, Lane: classify.LaneMain, PublicModel: "gpt-5", ChannelID: "channel_1", ModelID: "model_1"}},
+			{ID: "evt_execute_" + session, Kind: trajectory.KindActionExecuted, Boundary: trajectory.BoundaryAction, Actor: trajectory.ActorModel, Principal: key.ID, CallID: callID, ActionID: "act_" + session, At: at, Payload: trajectory.ActionExecuted{ActionID: "act_" + session, ActionType: trajectory.ActionModel, CallID: callID, State: "completed", Outcome: classify.OutcomeOK}},
+			{ID: "evt_end_" + session, Kind: trajectory.KindTrajectoryEnd, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: at, Payload: trajectory.TrajectoryEnd{Outcome: "ok"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return summary.ID, callID
+}
+
+func TestAppendRefusesStateThatDoesNotMatchTheEventLog(t *testing.T) {
+	ctx := context.Background()
+	store := database(t)
+	project, err := store.CreateProject(ctx, &entity.Project{Name: "integration", RetentionDays: 30, CoverageThreshold: 0.9, CreatedAt: time.Now().UTC()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAgentKey(ctx, project.ID, "agent", "agent-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	summary, err := store.EnsureTrajectory(ctx, project.ID, key.ID, "session-1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(ctx, trajectory.Batch{TrajectoryID: summary.ID, ProjectID: project.ID, Events: []trajectory.Draft{
+		{ID: "evt_start", Kind: trajectory.KindTrajectoryStart, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Payload: trajectory.Start{ProjectID: project.ID, AgentKeyID: key.ID, SessionID: "session-1", Lane: classify.LaneMain, CoverageThreshold: 0.9, StartedAt: now}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.NewUpdate().Model((*entity.TrajectoryStateRow)(nil)).Set("head_event = ?", "evt_wrong").Where("trajectory_id = ?", summary.ID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Append(ctx, trajectory.Batch{TrajectoryID: summary.ID, ProjectID: project.ID, Events: []trajectory.Draft{
+		{ID: "evt_observe", Kind: trajectory.KindObservation, Boundary: trajectory.BoundaryIngress, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Payload: trajectory.Observation{Source: "client", Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate}},
+	}})
+	if err == nil {
+		t.Fatal("append accepted a state row that does not match the event log")
+	}
+}
+
+func TestTrafficSeriesCountsEachCallOnce(t *testing.T) {
+	ctx := context.Background()
+	store := database(t)
+	project, err := store.CreateProject(ctx, &entity.Project{Name: "integration", RetentionDays: 30, CoverageThreshold: 0.9, CreatedAt: time.Now().UTC()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAgentKey(ctx, project.ID, "agent", "agent-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for index, at := range []time.Time{now.Add(-3 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour), now} {
+		appendMinimalCall(t, store, project, key, "series-"+string(rune('a'+index)), at)
+	}
+	if err := store.Rollup(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	series, err := store.TrafficSeries(ctx, []string{project.ID}, "1h", now.Add(-6*time.Hour), time.Now().UTC(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := int64(0)
+	for _, bucket := range series {
+		total += bucket.Requests
+	}
+	if total != 4 {
+		t.Fatalf("the series counted %d calls, want 4: %+v", total, series)
+	}
+}
+
+func TestPruneKeepsCallsOfRetainedTrajectories(t *testing.T) {
+	ctx := context.Background()
+	store := database(t)
+	project, err := store.CreateProject(ctx, &entity.Project{Name: "integration", RetentionDays: 1, CoverageThreshold: 0.9, CreatedAt: time.Now().UTC()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAgentKey(ctx, project.ID, "agent", "agent-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	_, callID := appendMinimalCall(t, store, project, key, "retained", now)
+	if _, err := store.DB.NewUpdate().Model((*entity.Call)(nil)).Set("created_at = ?", now.Add(-48*time.Hour)).Where("id = ?", callID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Prune(ctx, 365); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Call(ctx, project.ID, callID); err != nil {
+		t.Fatalf("a retained trajectory lost its call row: %v", err)
+	}
+}
+
+func TestHarnessCannotEndATrajectoryWithARunningCall(t *testing.T) {
+	ctx := context.Background()
+	store := database(t)
+	project, err := store.CreateProject(ctx, &entity.Project{Name: "integration", RetentionDays: 30, CoverageThreshold: 0.9, CreatedAt: time.Now().UTC()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAgentKey(ctx, project.ID, "agent", "agent-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	summary, err := store.EnsureTrajectory(ctx, project.ID, key.ID, "session-1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(ctx, trajectory.Batch{TrajectoryID: summary.ID, ProjectID: project.ID, Events: []trajectory.Draft{
+		{ID: "evt_start", Kind: trajectory.KindTrajectoryStart, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Payload: trajectory.Start{ProjectID: project.ID, AgentKeyID: key.ID, SessionID: "session-1", Lane: classify.LaneMain, CoverageThreshold: 0.9, StartedAt: now}},
+		{ID: "evt_action", Kind: trajectory.KindActionProposed, Boundary: trajectory.BoundaryAction, Actor: trajectory.ActorGateway, Principal: key.ID, CallID: "call_running", ActionID: "act_running", At: now, Payload: trajectory.ActionProposed{ActionID: "act_running", ActionType: trajectory.ActionModel, CallID: "call_running", Operation: classify.Generation, Purpose: classify.PurposeChat, Lane: classify.LaneMain, PublicModel: "gpt-5"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	err = store.AppendHarnessEvents(ctx, trajectory.Batch{TrajectoryID: summary.ID, ProjectID: project.ID, Events: []trajectory.Draft{
+		{ID: "evt_end", Kind: trajectory.KindTrajectoryEnd, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorHarness, Principal: key.ID, At: now, Payload: trajectory.TrajectoryEnd{Outcome: "ok"}},
+	}})
+	if !errors.Is(err, repository.ErrTrajectoryBusy) {
+		t.Fatalf("a harness end must refuse a running call: %v", err)
+	}
+}
+
+func TestDeleteProjectRemovesTheLedgerAndOrphanedBlobs(t *testing.T) {
+	ctx := context.Background()
+	store := database(t)
+	project, err := store.CreateProject(ctx, &entity.Project{Name: "integration", RetentionDays: 30, CoverageThreshold: 0.9, CreatedAt: time.Now().UTC()}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAgentKey(ctx, project.ID, "agent", "agent-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("project ledger")
+	segmentID := trajectory.ContentHash(content)
+	now := time.Now().UTC()
+	summary, err := store.EnsureTrajectory(ctx, project.ID, key.ID, "delete", "integration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(ctx, trajectory.Batch{
+		TrajectoryID: summary.ID, ProjectID: project.ID,
+		Segments: []trajectory.Segment{{ID: segmentID, TrajectoryID: summary.ID, MediaType: "text/plain", BytesRef: segmentID, Size: int64(len(content)), Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate, SourceEvent: "evt_start", CreatedAt: now}},
+		Blobs:    []trajectory.Blob{{Hash: segmentID, Bytes: content, MediaType: "text/plain", CreatedAt: now}},
+		Events: []trajectory.Draft{
+			{ID: "evt_start", Kind: trajectory.KindTrajectoryStart, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Payload: trajectory.Start{ProjectID: project.ID, AgentKeyID: key.ID, SessionID: "delete", Lane: classify.LaneMain, CoverageThreshold: 0.9, StartedAt: now}},
+			{ID: "evt_observe", Kind: trajectory.KindObservation, Boundary: trajectory.BoundaryIngress, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Outputs: []trajectory.Ref{{Segment: segmentID, Role: "observation"}}, Payload: trajectory.Observation{Source: "client", Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate}},
+			{ID: "evt_end", Kind: trajectory.KindTrajectoryEnd, Boundary: trajectory.BoundaryRoot, Actor: trajectory.ActorGateway, Principal: key.ID, At: now, Payload: trajectory.TrajectoryEnd{Outcome: "ok"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteProject(ctx, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Project(ctx, project.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("the project still exists: %v", err)
+	}
+	var segments, blobs int64
+	if err := store.DB.NewRaw(`SELECT count(*) FROM segments WHERE trajectory_id = ?`, summary.ID).Scan(ctx, &segments); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.NewRaw(`SELECT count(*) FROM blobs WHERE hash = ?`, segmentID).Scan(ctx, &blobs); err != nil {
+		t.Fatal(err)
+	}
+	if segments != 0 || blobs != 0 {
+		t.Fatalf("ledger content survived project deletion: segments=%d blobs=%d", segments, blobs)
+	}
+}

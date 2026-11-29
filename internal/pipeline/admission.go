@@ -66,7 +66,6 @@ type call struct {
 	historyExpanded   bool
 	streamCommitted   bool
 	streamTruncated   bool
-	sessionSource     string
 	explicitSession   string
 	sessionConflict   *model.Error
 	hasSignatures     bool
@@ -119,7 +118,7 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 		return nil, invalid("invalid_session", "The X-SafeAgent-Session header is invalid.")
 	}
 	salt := callID
-	peer := codec.Peer{Side: codec.Client, Vendor: input.Kind.DefaultVendor(), Envelope: Envelope{Secret: pipeline.secret}, Salt: salt}
+	peer := codec.Peer{Side: codec.Client, Vendor: input.Kind.DefaultVendor(), Envelope: Envelope{Secret: pipeline.secret, Binding: identity.AgentKey.ID}, Salt: salt}
 	request, decodeLosses, err := coder.DecodeRequest(input.Body, input.Header, peer)
 	if err != nil {
 		var failure *model.Error
@@ -286,20 +285,17 @@ func (state *call) open() *model.Error {
 		}
 		if state.explicitSession != "" {
 			record.SessionID = state.explicitSession
-			state.sessionSource = "explicit"
 		} else {
 			// A call without the session header is always its own one-call trajectory, even when
 			// history is loaded from a parent. It must never join or close the parent's explicit
 			// session, and the trajectory must not stay open after this call.
 			record.SessionID = record.ID
-			state.sessionSource = "call_id"
 		}
 		state.stickyKey = record.SessionID
 		state.endTrajectory = state.explicitSession == ""
 	} else {
 		record.SessionID = ""
 		record.ParentCallID = ""
-		state.sessionSource = ""
 		state.stickyKey = ""
 	}
 	if state.kind == model.Responses && state.lane.Conversational() {
@@ -349,7 +345,7 @@ func (state *call) screen(unsealLosses []model.Loss) *model.Error {
 	result, err := state.scope.ApplyRequest(request)
 	if result != nil {
 		state.callHits = state.storedHits(result)
-		state.redactedOccurrences = replacedHits(state.callHits)
+		state.redactedOccurrences = replacedHits(result.Hits)
 		applyRedactionSummary(state.recorder.Call(), state.callHits)
 	} else {
 		state.callHits = nil

@@ -60,6 +60,12 @@ func (recorder *Recorder) SetAction(actionID string) { recorder.actionID = actio
 
 func (recorder *Recorder) ResetAction() { recorder.actionID = recorder.modelAction }
 
+// InputSegments returns the observed request segments whose text appears in the tool arguments or
+// target. The action gate uses it to inspect the content a tool call would carry across a sink.
+func (recorder *Recorder) InputSegments(arguments, target string) []string {
+	return recorder.usedSegments(arguments, target)
+}
+
 func (recorder *Recorder) CurrentAction() string { return recorder.actionID }
 
 // ObservedSegments is the content the model actually saw, without the request envelope segment. A
@@ -84,7 +90,7 @@ func (recorder *Recorder) Open(ctx context.Context) error {
 			Capture: captureFor(trajectory.BoundaryRoot),
 			Payload: trajectory.Start{
 				ProjectID: recorder.call.ProjectID, AgentKeyID: recorder.call.AgentKeyID,
-				SessionID: recorder.call.SessionID, Lane: recorder.call.Lane, Model: recorder.call.PublicModel,
+				SessionID: recorder.call.SessionID, Goal: recorder.summary.Goal, Lane: recorder.call.Lane, Model: recorder.call.PublicModel,
 				Operation: string(recorder.call.Operation), CoverageThreshold: recorder.CoverageThreshold,
 				StartedAt: recorder.call.CreatedAt,
 			},
@@ -97,11 +103,16 @@ func (recorder *Recorder) Open(ctx context.Context) error {
 func (recorder *Recorder) SetPolicy(version int64, hash string, rulesVersion int64, rulesHash string, rules []redact.Rule) {
 	recorder.policyVersion, recorder.policyHash = version, hash
 	recorder.rulesVersion, recorder.rulesHash, recorder.rules = rulesVersion, rulesHash, rules
+	redactionRules, err := trajectory.Marshal(rules)
+	if err != nil {
+		recorder.writeFailure = err
+		return
+	}
 	recorder.append(trajectory.Draft{
 		ID: trajectory.NewID("evt"), Kind: trajectory.KindPolicyChange, Boundary: trajectory.BoundaryControl,
 		Actor: trajectory.ActorGateway, Principal: recorder.principal, At: time.Now().UTC(),
 		Capture: captureFor(trajectory.BoundaryControl),
-		Payload: trajectory.PolicyChange{Version: version, Hash: hash, RulesVersion: rulesVersion, RulesHash: rulesHash, RedactionRules: trajectory.Marshal(rules)},
+		Payload: trajectory.PolicyChange{Version: version, Hash: hash, RulesVersion: rulesVersion, RulesHash: rulesHash, RedactionRules: redactionRules},
 	})
 }
 
@@ -208,7 +219,7 @@ func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments string, tar
 			ActionID: actionID, ActionType: trajectory.ActionTool, CallID: recorder.call.ID,
 			ToolCallID: toolCallID, ToolName: name, ToolKind: kind, ArgumentsHash: argumentsHash,
 			Target: target, Sink: sink, InputSegments: used, RequiredCapabilities: capabilities,
-			InvocationHash: trajectory.ContentHash([]byte(name + "\x00" + arguments + "\x00" + target)),
+			InvocationHash: invocationHash(recorder.call.AgentKeyID, recorder.call.TrajectoryID, name, arguments, target),
 		},
 	})
 }

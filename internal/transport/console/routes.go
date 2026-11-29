@@ -51,6 +51,11 @@ type RouteInput struct {
 	Version int64              `json:"version" description:"Required on update, ignored on create"`
 }
 
+type routeListInput struct {
+	projectPath
+	IncludeDeleted bool `query:"include_deleted" json:"-"`
+}
+
 type routePath struct {
 	ProjectID string `path:"project_id" json:"-" required:"true"`
 	RouteID   string `path:"route_id" json:"-" required:"true"`
@@ -101,7 +106,7 @@ func routeView(value *control.RouteInfo) RouteView {
 }
 
 func (console *Console) registerModelRoutes() {
-	console.add("GET", "/projects/{project_id}/routes", "listRoutes", projectPath{}, []RouteView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+	console.add("GET", "/projects/{project_id}/routes", "listRoutes", routeListInput{}, []RouteView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		includeDeleted := ctx.Query("include_deleted") == "true"
 		routes, err := console.Control.Routes(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), includeDeleted)
 		if err != nil {

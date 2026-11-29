@@ -6,6 +6,7 @@ import (
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
+	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 )
 
 // Request is one client call, already read off the wire by the HTTP layer.
@@ -34,6 +35,7 @@ type Writer interface {
 // Serve runs one client call end to end and writes the protocol-shaped response or error. Every
 // path writes something: an admitted call ends in settle, a refused one in writeError.
 func (pipeline *Pipeline) Serve(ctx context.Context, input Request, writer Writer) {
+	metrics.Calls.Inc()
 	if input.Operation != "" && input.Operation != classify.Generation {
 		pipeline.WriteError(writer, input.Kind, internal("unsupported_operation", "This endpoint does not serve the requested operation."))
 		return

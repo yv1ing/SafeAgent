@@ -97,7 +97,6 @@ func (snapshot Snapshot) Complete() bool {
 type Capture struct {
 	Recorder  string     `json:"recorder,omitempty"`
 	Placement string     `json:"placement,omitempty"`
-	Attested  bool       `json:"attested,omitempty"`
 	Coverage  []Boundary `json:"coverage,omitempty"`
 	Sequence  int64      `json:"sequence,omitempty"`
 }
@@ -119,7 +118,6 @@ type Event struct {
 	Inputs       []Ref           `json:"inputs"`
 	Outputs      []Ref           `json:"outputs"`
 	Checks       []Check         `json:"checks"`
-	Snapshot     *Snapshot       `json:"snapshot,omitempty"`
 	Capture      Capture         `json:"capture"`
 	Payload      json.RawMessage `json:"payload"`
 	PrevHash     string          `json:"prev_hash"`
@@ -138,7 +136,6 @@ type Draft struct {
 	Inputs    []Ref
 	Outputs   []Ref
 	Checks    []Check
-	Snapshot  *Snapshot
 	Capture   Capture
 	Payload   any
 }

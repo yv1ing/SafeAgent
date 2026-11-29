@@ -101,7 +101,7 @@ run_blocked() {
 }
 
 save "findings.exists(f, f.code == 'prompt_injection')" "request acceptance" request
-for client in chat responses messages gemini; do
+for client in "${LAB_FORMATS[@]}"; do
   for route_name in "${route[@]}"; do
     run_blocked "request $client->$route_name" "$client" "$route_name" \
       "$LAB_RUNTIME/policy/request-$client-$route_name.json" \
@@ -121,7 +121,7 @@ if [ -n "${route[chat]:-}" ]; then
 fi
 
 save "tool.name == 'get_weather'" "tool acceptance" tool_call
-for client in chat responses messages gemini; do
+for client in "${LAB_FORMATS[@]}"; do
   for route_name in "${route[@]}"; do
     run_blocked "tool $client->$route_name" "$client" "$route_name" \
       "$LAB_RUNTIME/policy/tool-$client-$route_name.json" \

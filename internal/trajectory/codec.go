@@ -104,8 +104,20 @@ func marshalCanonical(value any) ([]byte, error) {
 	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
 }
 
-func Marshal(value any) json.RawMessage {
+// Marshal encodes a payload for the event log. Callers on the append path must propagate the error:
+// an event whose payload cannot be represented must not become durable.
+func Marshal(value any) (json.RawMessage, error) {
 	payload, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return payload, nil
+}
+
+// MustMarshal is for fixtures and static payloads whose shape the compiler already guarantees. It
+// must not be used on the request path.
+func MustMarshal(value any) json.RawMessage {
+	payload, err := Marshal(value)
 	if err != nil {
 		panic(err)
 	}
@@ -159,8 +171,8 @@ func Sign(event *Event, secret []byte) error {
 		Seq: event.Seq, Kind: event.Kind, Boundary: event.Boundary, Actor: event.Actor,
 		Principal: event.Principal, CallID: event.CallID, ActionID: event.ActionID,
 		AtMicros: event.At.UnixMicro(), Inputs: event.Inputs, Outputs: event.Outputs,
-		Checks:   event.Checks,
-		Snapshot: event.Snapshot, Capture: event.Capture, Payload: event.Payload,
+		Checks:  event.Checks,
+		Capture: event.Capture, Payload: event.Payload,
 		PrevHash: event.PrevHash,
 	})
 	if err != nil {
@@ -189,7 +201,6 @@ type hashMaterial struct {
 	Inputs     []Ref           `json:"inputs"`
 	Outputs    []Ref           `json:"outputs"`
 	Checks     []Check         `json:"checks"`
-	Snapshot   *Snapshot       `json:"snapshot,omitempty"`
 	Capture    Capture         `json:"capture"`
 	Payload    json.RawMessage `json:"payload"`
 	PrevHash   string          `json:"prev_hash"`

@@ -5,10 +5,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { agents, deepPrompt, excludedTools, routePrompt, toolCases } from './cases.mjs';
 import { failedTools, parseAgent, toolSucceeded } from './parse.mjs';
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const lab = path.join(root, 'testenv');
 const runtime = path.join(lab, 'runtime');
 const evidence = path.join(root, 'build', 'lab');

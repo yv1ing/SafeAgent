@@ -6,6 +6,7 @@ import (
 
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
+	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 	"github.com/yv1ing/SafeAgent/internal/policy"
 	security "github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/threat"
@@ -123,6 +124,10 @@ func (state *call) recordRedactionBlock(code, reason string) {
 }
 
 func (state *call) recordGate(gate string, decision policy.DecisionResult, blockedCall, terminal bool, checks []trajectory.Check) {
+	metrics.GateDecisions.Inc()
+	if blockedCall {
+		metrics.Blocked.Inc()
+	}
 	severity := decision.Severity
 	if severity == "" {
 		severity = threat.SeverityMedium
@@ -159,8 +164,9 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 		state.pipeline.logger.Error("approval state could not be read", "call", state.record.ID, "error", err)
 		return internal("approval_unavailable", "The approval state is unavailable.")
 	}
-	invocationHash := toolInvocationHash(tool)
+	invocationHash := state.toolInvocationHash(tool)
 	untrusted := state.inputUntrusted(current)
+	privatePublic := state.inputPrivateToPublic(current, tool)
 	coverage := current.CoverageForCall(state.record.ID)+1e-9 < current.CoverageThreshold
 	findingCode := ""
 	for _, finding := range state.findings {
@@ -172,7 +178,7 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 			findingCode = finding.Code
 		}
 	}
-	if !untrusted && !coverage && findingCode == "" {
+	if !untrusted && !privatePublic && !coverage && findingCode == "" {
 		return nil
 	}
 	if approval, found := grantedApproval(current, invocationHash, time.Now().UTC()); found {
@@ -184,6 +190,8 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 	switch {
 	case !untrusted && findingCode != "":
 		code, reason = findingCode, "a high-severity flow finding reached this action"
+	case !untrusted && privatePublic:
+		code, reason = "private_to_public_sink", "private or identity content reached a public sink"
 	case !untrusted:
 		code, reason = "coverage_below_threshold", "trajectory coverage is below the configured threshold"
 	}
@@ -193,6 +201,26 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 // inputUntrusted reports whether a tool result this call already recorded reached the action gate.
 // System instructions and user text are context; external tool output is the untrusted influence the
 // approval rule is about.
+// inputPrivateToPublic reports whether a tool call would carry private or identity content into a
+// public sink. The invariant judges the same relation offline; this is the online equivalent for a
+// call that has not been released yet.
+func (state *call) inputPrivateToPublic(current *security.State, tool observation.ToolCall) bool {
+	if !tool.Sink.Public() {
+		return false
+	}
+	target := tool.Target.Value
+	if tool.TargetShown.Kind != "" {
+		target = tool.TargetShown.Value
+	}
+	for _, id := range state.recorder.InputSegments(tool.Arguments.Raw, target) {
+		label := current.Label(id)
+		if label.Integrity != trajectory.IntegrityUntrusted && security.ConfidentialityAtLeast(label.Confidentiality, trajectory.ConfidentialityPrivate) {
+			return true
+		}
+	}
+	return false
+}
+
 func (state *call) inputUntrusted(current *security.State) bool {
 	for _, id := range state.recorder.ToolResultSegments() {
 		if current.Label(id).Integrity == trajectory.IntegrityUntrusted {
@@ -221,12 +249,18 @@ func toolCapability(tool observation.ToolCall) string {
 	return tool.Name
 }
 
-func toolInvocationHash(tool observation.ToolCall) string {
+// invocationHash binds an approval to the tenant and trajectory that requested it. Without the two
+// prefixes an approval issued in one trajectory could authorize the same tool call in another.
+func invocationHash(agentKeyID, trajectoryID, name, arguments, target string) string {
+	return trajectory.ContentHash([]byte(agentKeyID + "\x00" + trajectoryID + "\x00" + name + "\x00" + arguments + "\x00" + target))
+}
+
+func (state *call) toolInvocationHash(tool observation.ToolCall) string {
 	target := tool.Target.Value
 	if tool.TargetShown.Kind != "" {
 		target = tool.TargetShown.Value
 	}
-	return trajectory.ContentHash([]byte(tool.Name + "\x00" + tool.Arguments.Raw + "\x00" + target))
+	return invocationHash(state.identity.AgentKey.ID, state.record.TrajectoryID, tool.Name, tool.Arguments.Raw, target)
 }
 
 func grantedApproval(current *security.State, invocationHash string, now time.Time) (security.Approval, bool) {

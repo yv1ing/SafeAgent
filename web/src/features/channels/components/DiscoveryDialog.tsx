@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { Callout } from '../../../components/feedback/Callout';
 import { FormDialog } from '../../../components/form/FormDialog';
-import { interpolate, useLocale } from '../../../i18n';
+import { Button } from '../../../components/ui/button';
+import { errorMessage, interpolate, useLocale } from '../../../i18n';
 import { useDiscoverChannelModels, useImportChannelModels } from '../hooks';
 
 export function DiscoveryDialog({
@@ -17,10 +19,12 @@ export function DiscoveryDialog({
   const discover = useDiscoverChannelModels(channelId);
   const importModels = useImportChannelModels(channelId);
   const [selected, setSelected] = useState<string[]>([]);
-  useEffect(() => {
+  const startDiscovery = () =>
     discover.mutate(format, {
       onSuccess: (result) => setSelected(result.models ?? []),
     });
+  useEffect(() => {
+    startDiscovery();
   }, [channelId, format]);
   const names = discover.data?.models ?? [];
   const toggle = (name: string) =>
@@ -56,7 +60,22 @@ export function DiscoveryDialog({
       }
     >
       {discover.isPending && <p className="text-sm text-muted">{t.common.loading}</p>}
-      {!discover.isPending && names.length === 0 && (
+      {discover.isError && (
+        <Callout tone="danger">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{errorMessage(t, discover.error)}</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={discover.isPending}
+              onClick={startDiscovery}
+            >
+              {t.common.retry}
+            </Button>
+          </div>
+        </Callout>
+      )}
+      {!discover.isPending && !discover.isError && names.length === 0 && (
         <p className="text-sm text-muted">{t.channels.noDiscovery}</p>
       )}
       <ul className="scroll-thin flex max-h-80 flex-col gap-1 overflow-y-auto">

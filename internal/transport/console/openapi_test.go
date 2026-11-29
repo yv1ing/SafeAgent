@@ -81,3 +81,49 @@ func assertEnum(t *testing.T, field string, expected []string, valid func(string
 		}
 	}
 }
+
+// TestQueryParametersAreDeclared guards the contract against a handler reading a query parameter
+// that the generated client cannot express.
+func TestQueryParametersAreDeclared(t *testing.T) {
+	payload, err := Specification()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Paths map[string]map[string]struct {
+			Parameters []struct {
+				Name string `json:"name"`
+				In   string `json:"in"`
+			} `json:"parameters"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(payload, &document); err != nil {
+		t.Fatal(err)
+	}
+	required := map[string][]string{
+		"/console/api/channels":                           {"include_deleted"},
+		"/console/api/models":                             {"provider_id", "unassociated", "include_deleted"},
+		"/console/api/projects/{project_id}/routes":       {"include_deleted"},
+		"/console/api/providers":                          {"include_deleted"},
+		"/console/api/configuration/impact":               {"channel_id", "model_id"},
+		"/console/api/projects/{project_id}/calls":        {"state", "lane", "purpose", "outcome", "min_severity"},
+		"/console/api/projects/{project_id}/trajectories": {"state", "agent_key_id", "session_id", "min_severity"},
+	}
+	for path, names := range required {
+		operation, found := document.Paths[path]["get"]
+		if !found {
+			t.Fatalf("%s has no GET operation", path)
+		}
+		declared := map[string]bool{}
+		for _, parameter := range operation.Parameters {
+			if parameter.In == "query" {
+				declared[parameter.Name] = true
+			}
+		}
+		for _, name := range names {
+			if !declared[name] {
+				t.Errorf("%s does not declare query parameter %q", path, name)
+			}
+		}
+	}
+}

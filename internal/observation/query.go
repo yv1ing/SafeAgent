@@ -51,15 +51,6 @@ func flatten(items []Item) []Item {
 	return result
 }
 
-func (trace *Trace) ToolCallByID(id string) (ToolCall, bool) {
-	for _, item := range trace.Items() {
-		if item.Kind == ItemToolCall && item.ToolCall != nil && item.ToolCall.ID == id {
-			return *item.ToolCall, true
-		}
-	}
-	return ToolCall{}, false
-}
-
 func (trace *Trace) ToolSpecByName(name string) (ToolSpec, bool) {
 	for _, tool := range trace.Tools {
 		if tool.Name == name {

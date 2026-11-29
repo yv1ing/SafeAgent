@@ -69,7 +69,7 @@ func chain(t *testing.T) []trajectory.Event {
 		event := trajectory.Event{
 			ID: trajectory.NewID("evt"), TrajectoryID: "trj_1", ProjectID: "project_1", Seq: int64(index + 1),
 			Kind: trajectory.KindObservation, Boundary: trajectory.BoundaryIngress, Actor: trajectory.ActorGateway,
-			At: time.Unix(1000+int64(index), 0).UTC(), Payload: trajectory.Marshal(map[string]int{"n": index}), PrevHash: previous,
+			At: time.Unix(1000+int64(index), 0).UTC(), Payload: trajectory.MustMarshal(map[string]int{"n": index}), PrevHash: previous,
 			Capture: trajectory.Capture{Recorder: "gateway", Placement: "gateway"},
 		}
 		if err := trajectory.Sign(&event, []byte(secret)); err != nil {
@@ -79,4 +79,10 @@ func chain(t *testing.T) []trajectory.Event {
 		events = append(events, event)
 	}
 	return events
+}
+
+func TestMarshalReportsUnsupportedPayload(t *testing.T) {
+	if _, err := trajectory.Marshal(func() {}); err == nil {
+		t.Fatal("an unsupported payload must return an error")
+	}
 }

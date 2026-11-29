@@ -85,7 +85,7 @@ The complete procedure is described in [Getting started](docs/human/getting-star
 
 ## Test evaluation
 
-See testenv for the complete test environment configuration. The latest complete test run was completed on 2026-11-29. The upstream side covered Chat Completions, Responses, and Anthropic Messages (the Gemini protocol was skipped). All required suites passed.
+See [testenv](testenv/README.md) for the complete test environment configuration. The tests below cover the three upstream protocols Chat Completions, Responses, and Anthropic Messages (the Gemini protocol was skipped), and all required suites pass.
 
 <!-- prettier-ignore -->
 | Test area               | Coverage                                                                                                                                                                                                                   | Result                                                                                |
@@ -93,7 +93,7 @@ See testenv for the complete test environment configuration. The latest complete
 | Protocol conversion     | Bidirectional, streaming, and non-streaming conversion between four client formats and three upstream protocols, covering 14 case types such as text, tools, parallel calls, continuation, redaction, reasoning, and media | 297 passed, 0 failed; 40 skipped because the client or upstream does not support them |
 | Agent CLI               | Native route checks and required built-in tools for four CLIs                                                                                                                                                              | 16 route checks and 24 required tools passed; 7 optional tools skipped                |
 | Control plane           | Provider, channel, model, route, key, and configuration operations                                                                                                                                                         | 22 passed, 0 failed                                                                   |
-| Auxiliary endpoints     | Model listing, health checks, and other auxiliary endpoints                                                                                                                                                                | 13 passed, 1 skipped                                                                  |
+| Auxiliary endpoints     | Model listing, token counting, the Responses lifecycle, and other auxiliary endpoints                                                                                                                                      | 13 passed, 1 skipped                                                                  |
 | Policy and approval     | Four-phase rules, approval binding, consumption, and replay checks                                                                                                                                                         | 26 policy and 8 approval checks passed                                                |
 | Threat detection        | schema, content, and flow detection plus invariants                                                                                                                                                                        | 17 passed, 0 failed                                                                   |
 | Security and faults     | Security controls, fault injection, and degradation behavior                                                                                                                                                               | 22 security and 22 fault checks passed                                                |
@@ -104,7 +104,7 @@ See testenv for the complete test environment configuration. The latest complete
 
 Each performance scenario ran 50 requests with concurrency 2 and one warm-up; direct and gateway runs were measured sequentially. p95 is a sample statistic used only for acceptance thresholds.
 
-Across the six scenarios, gateway mean latency was higher than direct in every case (by about 17 to 107 ms), and throughput was 0.81 to 0.99 of the direct baseline. Negative p95 deltas mainly come from upstream tail jitter and do not mean the gateway is faster. The worst p95 was 1.29 times the direct baseline, and the maximum positive delta was 204.5 ms.
+Across the six scenarios, gateway mean latency was higher than direct in every case (by about 17 to 107 ms), and throughput was 0.81 to 0.99 of the direct baseline. Negative p95 deltas in the table mainly come from upstream tail jitter. The worst p95 was 1.29 times the direct baseline, and the maximum positive delta was 204.5 ms.
 
 <!-- prettier-ignore -->
 | Scenario         | Requests | Failed | p95 (ms) | Baseline p95 (ms) | p95 delta (ms) | Throughput (req/s) | Audit coverage |

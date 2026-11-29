@@ -24,7 +24,6 @@ type ProjectView struct {
 	StreamReviewBytes      int     `json:"stream_review_bytes" required:"true" description:"Leading streaming text bytes reviewed before the first byte; 0 disables review"`
 	StreamReviewTimeoutMS  int     `json:"stream_review_timeout_ms" required:"true" description:"Delay before a partially filled review window is checked on the next frame"`
 	CoverageThreshold      float64 `json:"coverage_threshold" required:"true" description:"Minimum observed-boundary coverage for a safe verdict"`
-	ActivePolicyVersion    int64   `json:"active_policy_version" required:"true"`
 	Version                int64   `json:"version" required:"true"`
 	CreatedAt              string  `json:"created_at" required:"true"`
 	// Summary fields for project card display (24h window)
@@ -84,7 +83,6 @@ func projectView(value *entity.Project) ProjectView {
 		StreamReviewBytes:      value.StreamReviewBytes,
 		StreamReviewTimeoutMS:  value.StreamReviewTimeoutMS,
 		CoverageThreshold:      value.CoverageThreshold,
-		ActivePolicyVersion:    value.ActivePolicyVersion,
 		Version:                value.Version,
 		CreatedAt:              stamp(value.CreatedAt),
 	}

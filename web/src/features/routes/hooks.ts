@@ -4,7 +4,7 @@ import {
   deleteRoute,
   getGetRouteQueryKey,
   getListRoutesQueryKey,
-  getListRoutesUrl,
+  listRoutes,
   restoreRoute,
   updateRoute,
 } from '../../api/generated/routes/routes';
@@ -14,27 +14,26 @@ import type {
   ConsoleRouteView,
   ConsoleUpdateRouteInput,
 } from '../../api/generated/models';
-import { request } from '../../api/client';
+import { getGetProjectQueryKey } from '../../api/generated/projects/projects';
 import { useLocale } from '../../i18n';
-import { useConsoleMutation } from '../../lib/mutation';
+import { keyPattern, useConsoleMutation } from '../../lib/mutation';
 import { manualAliases, routeTargetsInput } from './targets';
+
+const channelKeys = keyPattern(/^\/console\/api\/channels(?:\/[^/]+)?$/);
 
 function routeInvalidations(projectId: string, routeId?: string) {
   return [
     getListRoutesQueryKey(projectId),
+    channelKeys,
     ...(routeId ? [getGetRouteQueryKey(projectId, routeId)] : []),
   ];
 }
 
 export function useRoutes(projectId: string, includeDeleted: boolean) {
+  const params = includeDeleted ? { include_deleted: true } : undefined;
   return useQuery<ConsoleRouteView[]>({
-    queryKey: [...getListRoutesQueryKey(projectId), { includeDeleted }],
-    queryFn: () =>
-      request<ConsoleRouteView[]>(
-        includeDeleted
-          ? `${getListRoutesUrl(projectId)}?include_deleted=true`
-          : getListRoutesUrl(projectId),
-      ),
+    queryKey: getListRoutesQueryKey(projectId, params),
+    queryFn: () => listRoutes(projectId, params),
   });
 }
 
@@ -56,7 +55,7 @@ export function useRouteMutations(projectId: string) {
     }),
     remove: useConsoleMutation<string, void>({
       mutationFn: (routeId) => deleteRoute(projectId, routeId),
-      invalidates: [...routeInvalidations(projectId), ['/console/api/projects']],
+      invalidates: [...routeInvalidations(projectId), getGetProjectQueryKey(projectId)],
       success: t.common.deleted,
     }),
     restore: useConsoleMutation<string, ConsoleRouteView>({

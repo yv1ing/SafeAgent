@@ -2,6 +2,7 @@ package pipeline_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,6 +34,10 @@ func newRig(t *testing.T, script func(testkit.Received) testkit.Reply) *rig {
 }
 
 func newRigFor(t *testing.T, upstreamFormat string, script func(testkit.Received) testkit.Reply) *rig {
+	return newRigSettings(t, upstreamFormat, script, pipeline.Settings{MaxRequestBytes: 8 << 20, MaxResponseBytes: 32 << 20, MaxStreamBytes: 64 << 20, StreamIdle: 5 * time.Second})
+}
+
+func newRigSettings(t *testing.T, upstreamFormat string, script func(testkit.Received) testkit.Reply, settings pipeline.Settings) *rig {
 	upstream := testkit.NewUpstream(t, script)
 	store := testkit.NewMemory(upstream.URL, upstreamFormat)
 	store.Registry = testkit.ProviderRegistryWithTransport(upstreamFormat, upstream.URL, provider.TransportAuto)
@@ -40,7 +45,6 @@ func newRigFor(t *testing.T, upstreamFormat string, script func(testkit.Received
 	breakers := routing.NewBreakers(nil)
 	selector := routing.NewSelector(breakers, routing.NewKeyPool(nil), routing.NewSticky(nil), 3)
 	limiter := limit.New(nil)
-	settings := pipeline.Settings{MaxRequestBytes: 8 << 20, MaxResponseBytes: 32 << 20, MaxStreamBytes: 64 << 20, StreamIdle: 5 * time.Second}
 	var sequence int
 	var mu sync.Mutex
 	service := pipeline.New(store, []byte(testkit.InstanceSecret), pipeline.Options{
@@ -109,6 +113,27 @@ func TestPipelineRecordsOneTrajectoryAndRestoresRedaction(t *testing.T) {
 	}
 }
 
+func TestLinkedConversationStillRedactsRepeatedHistory(t *testing.T) {
+	rig := newRig(t, echoEmail)
+	if response := rig.chat(mailRequest); response.Code != 200 {
+		t.Fatalf("first turn status %d: %s", response.Code, response.Body)
+	}
+	repeated := `{"model":"gpt-5","messages":[{"role":"user","content":"mail me@example.com"},{"role":"assistant","content":"hi me@example.com"},{"role":"user","content":"and again?"}]}`
+	if response := rig.chat(repeated); response.Code != 200 {
+		t.Fatalf("second turn status %d: %s", response.Code, response.Body)
+	}
+	requests := rig.upstream.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("upstream requests=%d", len(requests))
+	}
+	if sent := requests[1].Body; strings.Contains(sent, "me@example.com") || !strings.Contains(sent, "[EMAIL_") {
+		t.Fatalf("the repeated history was forwarded unredacted: %s", sent)
+	}
+	if len(rig.store.Calls) != 2 || rig.store.Calls[1].ParentCallID == "" {
+		t.Fatalf("the second call was not linked to the first: %+v", rig.store.Calls)
+	}
+}
+
 func TestSessionCallsShareOneTrajectory(t *testing.T) {
 	rig := newRig(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("ok")} })
 	first := &recorder{httptest.NewRecorder()}
@@ -132,4 +157,79 @@ func eventKinds(events []trajectory.Event) []trajectory.Kind {
 		kinds[index] = event.Kind
 	}
 	return kinds
+}
+
+func TestResponseSizeLimitSettlesAndReplies(t *testing.T) {
+	rig := newRigSettings(t, "openai_chat", func(testkit.Received) testkit.Reply {
+		return testkit.Reply{Frames: testkit.ChatText(strings.Repeat("x", 4096))}
+	}, pipeline.Settings{MaxRequestBytes: 8 << 20, MaxResponseBytes: 1024, MaxStreamBytes: 64 << 20, StreamIdle: 5 * time.Second})
+	response := rig.chat(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+	if response.Code != 502 {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	if !strings.Contains(response.Body.String(), "size limit") {
+		t.Fatalf("the size refusal was not reported: %s", response.Body)
+	}
+	if len(rig.store.Calls) != 1 {
+		t.Fatalf("calls=%d", len(rig.store.Calls))
+	}
+	call := rig.store.Calls[0]
+	if call.State == "running" || call.Outcome == "" {
+		t.Fatalf("the refused call was left running: %+v", call)
+	}
+	kinds := map[trajectory.Kind]bool{}
+	for _, event := range rig.store.EventsOfTrajectory(call.TrajectoryID) {
+		kinds[event.Kind] = true
+	}
+	if !kinds[trajectory.KindActionExecuted] || !kinds[trajectory.KindTrajectoryEnd] {
+		t.Fatalf("the refusal was not settled: %v", kinds)
+	}
+	if len(rig.store.Settled) != 1 {
+		t.Fatalf("the quota reservation was not settled: %+v", rig.store.Settled)
+	}
+}
+
+func TestCompletedStreamIsRecordedAsCommitted(t *testing.T) {
+	rig := newRig(t, func(testkit.Received) testkit.Reply {
+		return testkit.Reply{Frames: testkit.ChatText("hello")}
+	})
+	response := rig.chat(`{"model":"gpt-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if response.Code != 200 {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	call := rig.store.Calls[0]
+	for index, event := range rig.store.EventsOfTrajectory(call.TrajectoryID) {
+		if event.Kind != trajectory.KindActionExecuted {
+			continue
+		}
+		payload, err := trajectory.DecodePayload[trajectory.ActionExecuted](&rig.store.EventsOfTrajectory(call.TrajectoryID)[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !payload.Committed {
+			t.Fatalf("a completed stream was recorded uncommitted: %+v", payload)
+		}
+		return
+	}
+	t.Fatal("no action executed event")
+}
+
+func TestCountTokensSurfacesAuditFailure(t *testing.T) {
+	rig := newRig(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("ok")} })
+	rig.store.FailAppend = func(batch trajectory.Batch) error {
+		for _, draft := range batch.Events {
+			if draft.Kind == trajectory.KindActionExecuted {
+				return errors.New("audit storage is down")
+			}
+		}
+		return nil
+	}
+	header := http.Header{"Authorization": {"Bearer agent-key"}}
+	_, _, failure := rig.pipeline.CountTokens(context.Background(), pipeline.Request{
+		Kind: "openai_chat", Header: header,
+		Body: []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`),
+	})
+	if failure == nil || failure.Code != "audit_unavailable" {
+		t.Fatalf("a failed terminal append must be surfaced: %+v", failure)
+	}
 }

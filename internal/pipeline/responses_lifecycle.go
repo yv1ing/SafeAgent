@@ -2,12 +2,24 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/llm/codec"
 	"github.com/yv1ing/SafeAgent/internal/llm/codec/responses"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
+	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 )
+
+// lifecycleFailure maps a repository outcome onto the lifecycle refusal: only an unknown response
+// is a 404; a storage or append failure is surfaced as a server error.
+func lifecycleFailure(err error) *model.Error {
+	if errors.Is(err, repository.ErrNotFound) {
+		return responseNotFound()
+	}
+	return internal("store_failure", "The stored response is unavailable.")
+}
 
 // RetrieveResponse returns a stored Responses response and audits the lifecycle call.
 func (pipeline *Pipeline) RetrieveResponse(ctx context.Context, key, responseID string) ([]byte, *model.Error) {
@@ -23,8 +35,9 @@ func (pipeline *Pipeline) RetrieveResponse(ctx context.Context, key, responseID 
 	response, _, failure := pipeline.storedResponse(ctx, identity, responseID)
 	if failure == nil {
 		var payload []byte
-		payload, failure = pipeline.EncodeStoredResponse(response)
+		payload, failure = pipeline.EncodeStoredResponse(response, identity.AgentKey.ID)
 		if failure == nil {
+			auxiliary.recordResponse(payload)
 			if refusal := pipeline.endAuxiliary(ctx, auxiliary, nil); refusal != nil {
 				return nil, refusal
 			}
@@ -54,6 +67,9 @@ func (pipeline *Pipeline) InputItems(ctx context.Context, key, responseID string
 		failure := internal("encode_failed", "The input items could not be encoded.")
 		return nil, nil, pipeline.endAuxiliary(ctx, auxiliary, failure)
 	}
+	if payload, err := json.Marshal(encoded); err == nil {
+		auxiliary.recordResponse(payload)
+	}
 	if refusal := pipeline.endAuxiliary(ctx, auxiliary, nil); refusal != nil {
 		return nil, nil, refusal
 	}
@@ -72,7 +88,7 @@ func (pipeline *Pipeline) DeleteResponse(ctx context.Context, key, responseID st
 		return auditFailure
 	}
 	if err := pipeline.repository.DeleteResponse(ctx, identity.AgentKey.ID, responseID); err != nil {
-		return pipeline.endAuxiliary(ctx, auxiliary, responseNotFound())
+		return pipeline.endAuxiliary(ctx, auxiliary, lifecycleFailure(err))
 	}
 	return pipeline.endAuxiliary(ctx, auxiliary, nil)
 }
@@ -90,7 +106,7 @@ func (pipeline *Pipeline) CancelResponse(ctx context.Context, key, responseID st
 	}
 	call, err := pipeline.repository.CallByResponseID(ctx, identity.AgentKey.ID, responseID)
 	if err != nil {
-		return false, pipeline.endAuxiliary(ctx, auxiliary, responseNotFound())
+		return false, pipeline.endAuxiliary(ctx, auxiliary, lifecycleFailure(err))
 	}
 	if call.State != "running" {
 		return false, pipeline.endAuxiliary(ctx, auxiliary, nil)
@@ -108,7 +124,7 @@ func (state *call) registerInflight(cancel context.CancelFunc) {
 func (pipeline *Pipeline) storedResponse(ctx context.Context, identity *Identity, responseID string) (*model.Response, []model.Item, *model.Error) {
 	call, err := pipeline.repository.CallByResponseID(ctx, identity.AgentKey.ID, responseID)
 	if err != nil {
-		return nil, nil, responseNotFound()
+		return nil, nil, lifecycleFailure(err)
 	}
 	if !call.ResponseStore {
 		return nil, nil, responseNotFound()
@@ -128,12 +144,12 @@ func (pipeline *Pipeline) storedResponse(ctx context.Context, identity *Identity
 }
 
 // EncodeStoredResponse renders a stored response in the Responses wire shape.
-func (pipeline *Pipeline) EncodeStoredResponse(response *model.Response) ([]byte, *model.Error) {
+func (pipeline *Pipeline) EncodeStoredResponse(response *model.Response, binding string) ([]byte, *model.Error) {
 	coder, found := pipeline.codecs.Get(model.Responses)
 	if !found {
 		return nil, internal("unsupported_format", "The protocol is not supported.")
 	}
-	peer := codec.Peer{Side: codec.Client, Vendor: model.VendorOpenAI, Model: response.Meta.Model, Envelope: Envelope{Secret: pipeline.secret}}
+	peer := codec.Peer{Side: codec.Client, Vendor: model.VendorOpenAI, Model: response.Meta.Model, Envelope: Envelope{Secret: pipeline.secret, Binding: binding}}
 	payload, _, err := coder.EncodeResponse(response, peer)
 	if err != nil {
 		return nil, internal("encode_failed", "The response could not be encoded.")

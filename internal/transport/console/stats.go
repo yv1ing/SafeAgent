@@ -173,7 +173,7 @@ func (console *Console) registerStats() {
 	})
 }
 
-func seriesHealthView(value *service.ChannelHealth) SeriesHealthView {
+func seriesHealthView(value *service.SeriesHealth) SeriesHealthView {
 	return SeriesHealthView{
 		ChannelID: value.ChannelID, ChannelName: value.ChannelName, ModelID: value.ModelID,
 		ModelName: value.ModelName, Format: value.Format, State: string(value.State),

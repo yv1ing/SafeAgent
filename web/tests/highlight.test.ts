@@ -38,6 +38,13 @@ test('a range that splits a code point still decodes whole characters', () => {
   ]);
 });
 
+test('an end boundary inside a code point keeps the preceding text', () => {
+  assert.deepEqual(splitBySpanSets('aé', [[{ start: 0, end: 2 }]]), [
+    { text: 'a', spans: [{ set: 0, range: 0 }] },
+    { text: 'é', spans: [] },
+  ]);
+});
+
 test('empty text has no segments', () => {
   assert.deepEqual(splitBySpanSets('', [[{ start: 0, end: 1 }]]), []);
 });

@@ -25,6 +25,7 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | `database_url` | required | PostgreSQL connection string |
 | `instance_key` | required | 32 random bytes, standard base64. Authenticates chains, checkpoints, and bundles and seals stored secrets. Never stored in the database |
 | `listen` | `127.0.0.1:8080` | HTTP listen address |
+| `metrics_listen` | empty | optional expvar metrics listener; empty disables it |
 | `secure_cookies` | `true` | mark the console session cookie Secure; disable only for plain-HTTP local work |
 | `public_origin` | empty | absolute HTTP(S) origin behind a reverse proxy, used for the same-origin check |
 | `trusted_proxies` | empty | IP addresses or CIDR ranges whose `X-Forwarded-For` is trusted |
@@ -46,10 +47,10 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | Command | Behavior |
 | ------- | -------- |
 | `make deps` | `go mod download` and `npm ci` for the console |
-| `make generate` | regenerate `web/openapi.json` and the generated frontend client |
+| `make generate` | regenerate `web/openapi.json`, the generated frontend client, and the `docs/agent/reference` tables |
 | `make format` | gofmt, console Prettier, lab JavaScript Prettier, and documentation Prettier |
-| `make check` | contract freshness, staticcheck, gofmt, `go vet`, frontend types, and formatting |
-| `make contract` | render the OpenAPI document into `build/` and regenerate the client, then fail when either differs from the committed copy |
+| `make check` | contract freshness, the `request<` hand-written client guard, staticcheck, gofmt, `go vet`, frontend types, and formatting; fails when the contract, the client, or a reference table is stale |
+| `make contract` | render the OpenAPI document into `build/`, regenerate the client, and check the `docs/agent/reference` tables, then fail when any differs from the committed copy |
 | `make staticcheck` | run staticcheck v0.8.2 |
 | `make test` | race tests, console unit tests, and the agent parser tests |
 | `make integration` | repository integration tests against `SAFEAGENT_TEST_DATABASE` |
@@ -100,9 +101,9 @@ The console is embedded only with the `embedded` build tag. `web/dist` is not co
 
 ## Contract
 
-The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output web/openapi.json openapi` renders the OpenAPI document, and `npm --prefix web run generate` runs Orval to produce the typed client under `web/src/api/generated`. The console never uses a hand-written API client.
+The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output web/openapi.json openapi` renders the OpenAPI document, `npm --prefix web run generate` runs Orval to produce the typed client under `web/src/api/generated`, and `go run ./cmd/docsgen` renders the reference tables under `docs/agent/reference` for events, findings, console errors, and the console API. The console never uses a hand-written API client; `make check` fails when `web/src/features`, `web/src/app`, or `web/src/components` contains a hand-written `request<` call.
 
-`make contract` renders the OpenAPI document into `build/`, regenerates the client in the working tree, and diffs both against the committed copies. A mismatch means the code changed and the generated files were not regenerated; the fix is `make generate`, not editing the generated files.
+`make generate` runs all three generators. `make contract` renders the OpenAPI document into `build/`, regenerates the client in the working tree, runs `go run ./cmd/docsgen -check`, and compares both against the committed copies. A mismatch means the code changed and the generated files were not regenerated; the fix is `make generate`, not editing the generated files. `make check` depends on `make contract`, so both fail when `web/openapi.json`, the generated client, or any `docs/agent/reference/*.md` file is stale.
 
 ## Tests
 
@@ -128,6 +129,10 @@ SAFEAGENT_TEST_DATABASE='postgres://safeagent:change-me@127.0.0.1:5432/safeagent
 ```
 
 `make lab-integration` starts the lab database, creates `safeagent_integration`, and runs the same tests.
+
+## Continuous integration
+
+The repository does not currently include a CI workflow. Run the same gates locally before pushing: `make check` (which includes `make contract`), `make test`, `make integration` against a disposable PostgreSQL 17 database, and `make security`. The Playwright console suite and the rest of the acceptance lab are not part of those gates because they need provider credentials and real spend, so run `make lab-acceptance` locally instead.
 
 ## Package rules
 
@@ -173,7 +178,7 @@ Implemented: the event log and projections; four protocol codecs with bidirectio
 
 Remaining work: production harness adapters and a signed recorder identity; a compensation catalogue and external-effect adapters; SIEM export; partitioned event storage and a streaming projector for very long trajectories; and a versioned ground-truth benchmark for the invariants and the decision model.
 
-Known limits: there is no database migration, no CI pipeline, no metrics endpoint, and no request-id middleware; rate limits, breakers, and the control-plane mutex are process-local; traffic rollups cover the main lane only; and the console has an administrator flag plus project membership, not a role system.
+Known limits: there is no database migration; rate limits, breakers, and the control-plane mutex are process-local; traffic rollups cover the main lane only; and the console has an administrator flag plus project membership, not a role system.
 
 ## Related
 

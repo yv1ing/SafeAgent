@@ -158,6 +158,43 @@ func TestResponsesSocketCreatesAndStreams(t *testing.T) {
 	}
 }
 
+func TestResponsesSocketRequiresAuthentication(t *testing.T) {
+	upstream := testkit.NewUpstream(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("hello")} })
+	router, _ := newRouter(t, upstream.URL, "openai_chat", 1<<20)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", nil)
+	if err == nil {
+		conn.Close(websocket.StatusNormalClosure, "")
+		t.Fatal("an unauthenticated socket was accepted")
+	}
+}
+
+func TestResponsesSocketRejectsOversizedFrames(t *testing.T) {
+	upstream := testkit.NewUpstream(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("hello")} })
+	router, _ := newRouter(t, upstream.URL, "openai_chat", 128)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer agent-key"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	oversized := []byte(`{"type":"response.create","model":"gpt-5","input":"` + strings.Repeat("x", 512) + `"}`)
+	if err := conn.Write(ctx, websocket.MessageText, oversized); err != nil {
+		return
+	}
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Fatal("an oversized frame was accepted")
+	}
+}
+
 func TestGeminiArrayFraming(t *testing.T) {
 	upstream := testkit.NewUpstream(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("hello")} })
 	router, _ := newRouter(t, upstream.URL, "openai_chat", 1<<20)

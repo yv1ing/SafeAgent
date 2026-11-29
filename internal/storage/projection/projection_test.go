@@ -15,7 +15,7 @@ func event(kind trajectory.Kind, payload any) trajectory.Event {
 	return trajectory.Event{
 		ID: trajectory.NewID("evt"), TrajectoryID: "trj_1", ProjectID: "project_1",
 		Kind: kind, At: time.Unix(1, 0).UTC(), CallID: "call_1", ActionID: "act_1",
-		Payload: trajectory.Marshal(payload),
+		Payload: trajectory.MustMarshal(payload),
 	}
 }
 
@@ -70,7 +70,7 @@ func TestEdgesLinkToolInputsToTheAction(t *testing.T) {
 func TestCallIDFallsBackToThePayload(t *testing.T) {
 	input := trajectory.Event{
 		ID: "evt_1", TrajectoryID: "trj_1", Kind: trajectory.KindActionProposed,
-		Payload: trajectory.Marshal(trajectory.ActionProposed{
+		Payload: trajectory.MustMarshal(trajectory.ActionProposed{
 			ActionID: "act_1", ActionType: trajectory.ActionModel, CallID: "call_payload",
 		}),
 	}
@@ -89,7 +89,7 @@ func TestGateFindingsCarryOriginTrustAndAxes(t *testing.T) {
 	}
 	event := trajectory.Event{
 		ID: "evt_gate", TrajectoryID: "trj_1", Kind: trajectory.KindGateDecision,
-		CallID: "call_1", ActionID: "act_1", Payload: trajectory.Marshal(decision),
+		CallID: "call_1", ActionID: "act_1", Payload: trajectory.MustMarshal(decision),
 	}
 	findings := projection.GateFindings(&event)
 	if len(findings) != 1 {

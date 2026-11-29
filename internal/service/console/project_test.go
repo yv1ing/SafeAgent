@@ -11,7 +11,7 @@ func TestProjectCreateDefaultsStreamReviewOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.StreamReviewBytes != 0 || resolved.StreamReviewTimeoutMS != DefaultStreamReviewTimeoutMS {
+	if resolved.StreamReviewBytes != DefaultStreamReviewBytes || resolved.StreamReviewTimeoutMS != DefaultStreamReviewTimeoutMS {
 		t.Fatalf("stream review defaults = %+v", resolved)
 	}
 }

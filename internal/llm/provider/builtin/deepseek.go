@@ -69,7 +69,7 @@ func DeepSeek() provider.ProviderSpec {
 					IgnoreBudgetTokens: true,
 					IgnoreServiceTier:  true,
 					NoCustomToolType:   true,
-					DefaultMaxOutput:   8192,
+					DefaultMaxOutput:   model.DefaultMaxOutputTokens,
 				},
 				Discovery: provider.DiscoverySpec{Path: "/models", Shape: provider.DiscoveryAnthropic},
 				Aliases:   []provider.ModelAlias{{Prefix: "claude-", To: "deepseek-chat"}},

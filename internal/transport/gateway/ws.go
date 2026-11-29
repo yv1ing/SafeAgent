@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -17,19 +19,30 @@ import (
 // responsesSocket serves the Responses WebSocket: one create at a time and a cancel that aborts it.
 // The default origin policy rejects a cross-origin browser connection; agent clients send no
 // Origin and authenticate with their API key.
+const socketIdleTimeout = 2 * time.Minute
+
 func (handler *Handler) responsesSocket(ctx *gin.Context) {
+	if _, failure := handler.pipeline.Authenticate(ctx.Request.Context(), pipeline.BearerToken(ctx.Request.Header, ctx.Query("key"))); failure != nil {
+		ctx.JSON(failure.Status, map[string]any{"error": map[string]any{"message": failure.Message}})
+		return
+	}
 	conn, err := websocket.Accept(ctx.Writer, ctx.Request, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
+	if handler.settings.MaxRequestBytes > 0 {
+		conn.SetReadLimit(handler.settings.MaxRequestBytes)
+	}
 	serveContext, cancel := context.WithCancel(ctx.Request.Context())
 	defer cancel()
 	writer := &socketWriter{conn: conn, ctx: serveContext}
 	var mu sync.Mutex
 	busy := false
 	for {
-		_, data, err := conn.Read(serveContext)
+		readContext, readCancel := context.WithTimeout(serveContext, socketIdleTimeout)
+		_, data, err := conn.Read(readContext)
+		readCancel()
 		if err != nil {
 			return
 		}
@@ -50,12 +63,18 @@ func (handler *Handler) responsesSocket(ctx *gin.Context) {
 			mu.Unlock()
 			payload := createPayload(root)
 			go func() {
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						slog.Error("responses socket call panicked", "panic", recovered)
+						writer.writeError("internal_error", "The response could not be completed.")
+					}
+					mu.Lock()
+					busy = false
+					mu.Unlock()
+				}()
 				handler.pipeline.Serve(serveContext, pipeline.Request{
 					Kind: model.Responses, Operation: classify.Generation, Header: ctx.Request.Header, QueryKey: ctx.Query("key"), Body: payload, ForceStream: true,
 				}, writer)
-				mu.Lock()
-				busy = false
-				mu.Unlock()
 			}()
 		case "response.cancel":
 			id := model.String(root["response_id"])

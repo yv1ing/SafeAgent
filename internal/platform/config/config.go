@@ -17,6 +17,7 @@ import (
 
 type Config struct {
 	Listen            string   `toml:"listen"`
+	MetricsListen     string   `toml:"metrics_listen"`
 	DatabaseURL       string   `toml:"database_url"`
 	InstanceKey       string   `toml:"instance_key"`
 	SecureCookies     bool     `toml:"secure_cookies"`
@@ -100,6 +101,11 @@ func Load(path string) (Config, error) {
 		return configuration, errors.New("operation_log_days must be between 1 and 3650")
 	case configuration.ToolHoldBytes < 4<<10 || configuration.ToolHoldBytes > 64<<20:
 		return configuration, errors.New("tool_hold_bytes must be between 4 KiB and 64 MiB")
+	}
+	if configuration.MetricsListen != "" {
+		if _, _, err := net.SplitHostPort(configuration.MetricsListen); err != nil {
+			return configuration, errors.New("metrics_listen must be an address in host:port form")
+		}
 	}
 	for _, proxy := range configuration.TrustedProxies {
 		if net.ParseIP(proxy) == nil {

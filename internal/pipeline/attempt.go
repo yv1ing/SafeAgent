@@ -12,6 +12,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/llm/stream"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
+	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
 	"github.com/yv1ing/SafeAgent/internal/redact"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
@@ -118,6 +119,7 @@ const (
 
 // attempt prepares and opens one upstream response and drives it to the end.
 func (state *call) attempt(channel *entity.Channel, candidate routing.Candidate, key routing.Key) (attemptResult, *model.Error) {
+	metrics.UpstreamAttempts.Inc()
 	ctx, cancel := attemptContext(state.ctx, channel)
 	defer cancel()
 	state.applyLossHeaders(nil)
@@ -130,8 +132,8 @@ func (state *call) attempt(channel *entity.Channel, candidate routing.Candidate,
 		return attemptFailed, internal("audit_unavailable", "The attempt could not be recorded.")
 	}
 	upstream, failure, field := state.openUpstream(ctx, prepared, key)
-	if field != "" && upstream == nil {
-		if retried, retriedPrepared, retryFailure := state.retryWithoutField(ctx, candidate, key, field); retried != nil {
+	if field != "" && upstream == nil && state.attempts < state.pipeline.settings.MaxAttempts {
+		if retried, retriedPrepared, retryFailure := state.retryWithoutField(ctx, channel, candidate, key, field); retried != nil {
 			upstream, prepared, failure = retried, retriedPrepared, nil
 		} else if retryFailure != nil {
 			failure = retryFailure
@@ -139,8 +141,7 @@ func (state *call) attempt(channel *entity.Channel, candidate routing.Candidate,
 	}
 	if failure != nil {
 		if failure.Class == model.ClassCancelled {
-			state.finish(failure)
-			return attemptEnded, failure
+			return attemptEnded, state.finish(failure)
 		}
 		return attemptFailed, failure
 	}
@@ -164,7 +165,7 @@ func attemptContext(parent context.Context, channel *entity.Channel) (context.Co
 }
 
 // retryWithoutField drops one request field the upstream rejected and retries the same key once.
-func (state *call) retryWithoutField(ctx context.Context, candidate routing.Candidate, key routing.Key, field string) (*upstreamCall, *prepared, *model.Error) {
+func (state *call) retryWithoutField(ctx context.Context, channel *entity.Channel, candidate routing.Candidate, key routing.Key, field string) (*upstreamCall, *prepared, *model.Error) {
 	endpoint, found := state.endpoints[endpointKey(candidate.Target.ChannelID, candidate.Target.ModelID, model.Format(candidate.Target.Format))]
 	if !found {
 		return nil, nil, nil
@@ -186,7 +187,16 @@ func (state *call) retryWithoutField(ctx context.Context, candidate routing.Cand
 		return nil, nil, failure
 	}
 	prepared.losses = append(prepared.losses, removed)
+	// The retry is a second upstream call, so it is counted and audited as its own provider attempt.
+	state.attempts++
+	state.recorder.Call().Attempts = state.attempts
+	attemptAction := state.recorder.AttemptProposed(channel.ID, channel.Name, candidate.Target.ModelID, candidate.Target.UpstreamModel, candidate.Target.Format, state.attempts)
 	upstream, failure, _ := state.openUpstream(ctx, prepared, key)
+	code := ""
+	if failure != nil {
+		code = failure.Code
+	}
+	state.recorder.AttemptExecuted(attemptAction, code)
 	return upstream, prepared, failure
 }
 
@@ -297,12 +307,10 @@ func (state *call) endSessionFailure(session *stream.Session, upstream *upstream
 			}
 			session.Close()
 			state.recorder.GateDecision("release", "block", true, false, "", failure.Code, threat.SeverityHigh, failure.Message, checksFromFindings(state.findings))
-			state.finish(failure)
-			return attemptEnded, failure
+			return attemptEnded, state.finish(failure)
 		case failure.Class == model.ClassCancelled:
 			session.Close()
-			state.finish(failure)
-			return attemptEnded, failure
+			return attemptEnded, state.finish(failure)
 		}
 		session.Close()
 		return attemptFailed, failure
@@ -343,9 +351,9 @@ func (state *call) toolGate(item model.Item) *model.Error {
 	refusal := state.evaluateToolCall(trace, *translated.ToolCall, tags)
 	if refusal == nil {
 		if state.approvalID != "" {
-			state.recorder.ConsumeApproval(state.approvalID, toolInvocationHash(*translated.ToolCall), state.approvalExecution+1)
+			state.recorder.ConsumeApproval(state.approvalID, state.toolInvocationHash(*translated.ToolCall), state.approvalExecution+1)
 		}
-		state.recorder.Authorize(actionID, toolCapability(*translated.ToolCall), state.approvalID, toolInvocationHash(*translated.ToolCall))
+		state.recorder.Authorize(actionID, toolCapability(*translated.ToolCall), state.approvalID, state.toolInvocationHash(*translated.ToolCall))
 	}
 	state.recorder.Flush(state.ctx)
 	if state.recorder.WriteFailure() != nil {

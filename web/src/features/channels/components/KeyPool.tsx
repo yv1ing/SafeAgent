@@ -92,7 +92,13 @@ export function KeyPool({ channelId }: { channelId: string }) {
       >
         <Field label={t.common.label}>
           {(id) => (
-            <Input id={id} value={label} onChange={(event) => setLabel(event.target.value)} />
+            <Input
+              id={id}
+              required
+              maxLength={120}
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+            />
           )}
         </Field>
         <Field label={t.channels.secret}>

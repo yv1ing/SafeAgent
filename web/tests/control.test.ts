@@ -143,7 +143,6 @@ test('an impact report names routes and projects, falling back to the id', () =>
   assert.deepEqual(report.routes, ['gpt-5 (Assistants)', 'claude (project-missing)']);
   assert.deepEqual(report.projects, ['Assistants', 'project-missing']);
   assert.deepEqual(report.replacements, ['backup']);
-  assert.equal(report.liveTraffic, 0);
 });
 
 test('replacement candidates exclude the record being removed', () => {

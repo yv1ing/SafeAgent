@@ -27,7 +27,6 @@ type Checkpoint struct {
 	MerkleRoot   string    `json:"merkle_root"`
 	Signature    string    `json:"signature"`
 	PrevHash     string    `json:"prev_hash"`
-	WitnessRef   string    `json:"witness_ref,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -71,7 +70,7 @@ func NewCheckpoint(trajectoryID string, events []trajectory.Event, secret []byte
 	}
 	if len(events) > 0 {
 		checkpoint.FromSeq, checkpoint.ToSeq = events[0].Seq, events[len(events)-1].Seq
-		checkpoint.PrevHash = events[len(events)-1].Hash
+		checkpoint.PrevHash = events[0].Hash
 	}
 	if previous != nil {
 		checkpoint.PrevHash = previous.Signature
@@ -81,15 +80,16 @@ func NewCheckpoint(trajectoryID string, events []trajectory.Event, secret []byte
 }
 
 func signCheckpoint(checkpoint Checkpoint, secret []byte) string {
+	createdAt := checkpoint.CreatedAt.UTC().Truncate(time.Microsecond)
 	payload, _ := json.Marshal(struct {
-		ID           string `json:"id"`
-		TrajectoryID string `json:"trajectory_id"`
-		FromSeq      int64  `json:"from_seq"`
-		ToSeq        int64  `json:"to_seq"`
-		MerkleRoot   string `json:"merkle_root"`
-		PrevHash     string `json:"prev_hash"`
-		WitnessRef   string `json:"witness_ref,omitempty"`
-	}{checkpoint.ID, checkpoint.TrajectoryID, checkpoint.FromSeq, checkpoint.ToSeq, checkpoint.MerkleRoot, checkpoint.PrevHash, checkpoint.WitnessRef})
+		ID           string    `json:"id"`
+		TrajectoryID string    `json:"trajectory_id"`
+		FromSeq      int64     `json:"from_seq"`
+		ToSeq        int64     `json:"to_seq"`
+		MerkleRoot   string    `json:"merkle_root"`
+		PrevHash     string    `json:"prev_hash"`
+		CreatedAt    time.Time `json:"created_at"`
+	}{checkpoint.ID, checkpoint.TrajectoryID, checkpoint.FromSeq, checkpoint.ToSeq, checkpoint.MerkleRoot, checkpoint.PrevHash, createdAt})
 	key := hmac.New(sha256.New, secret)
 	key.Write([]byte(checkpointKeyLabel))
 	mac := hmac.New(sha256.New, key.Sum(nil))
@@ -136,7 +136,7 @@ type Bundle struct {
 	Segments     []Segment          `json:"segments"`
 	Edges        []trajectory.Edge  `json:"edges"`
 	State        *state.State       `json:"state,omitempty"`
-	Checkpoint   Checkpoint         `json:"checkpoint"`
+	Checkpoints  []Checkpoint       `json:"checkpoints"`
 	Approvals    []Approval         `json:"approvals"`
 	Policy       Policy             `json:"policy"`
 	Manifest     Manifest           `json:"manifest"`
@@ -151,11 +151,11 @@ type Report struct {
 	CheckedAt time.Time `json:"checked_at"`
 }
 
-func Build(trajectoryID string, events []trajectory.Event, segments []Segment, edges []trajectory.Edge, current *state.State, checkpoint Checkpoint, approvals []Approval, policy Policy, secret []byte) Bundle {
+func Build(trajectoryID string, events []trajectory.Event, segments []Segment, edges []trajectory.Edge, current *state.State, checkpoints []Checkpoint, approvals []Approval, policy Policy, secret []byte) Bundle {
 	bundle := Bundle{
 		TrajectoryID: trajectoryID, Events: events, Segments: segments, Edges: edges, State: current,
-		Checkpoint: checkpoint, Approvals: approvals, Policy: policy,
-		Manifest: Manifest{Version: BundleVersion, Verifier: "safeagent/evidence/v1", GeneratedAt: time.Now().UTC()},
+		Checkpoints: checkpoints, Approvals: approvals, Policy: policy,
+		Manifest: Manifest{Version: BundleVersion, Verifier: "safeagent/evidence/v1", GeneratedAt: time.Now().UTC().Truncate(time.Microsecond)},
 	}
 	if len(events) > 0 {
 		bundle.FromSeq, bundle.ToSeq = events[0].Seq, events[len(events)-1].Seq
@@ -167,30 +167,35 @@ func Build(trajectoryID string, events []trajectory.Event, segments []Segment, e
 		Events       []trajectory.Event
 		Segments     []Segment
 		Edges        []trajectory.Edge
-		Checkpoint   Checkpoint
+		Checkpoints  []Checkpoint
 		Approvals    []Approval
 		Policy       Policy
 		State        *state.State
-	}{trajectoryID, bundle.FromSeq, bundle.ToSeq, events, segments, edges, checkpoint, approvals, policy, current})
+	}{trajectoryID, bundle.FromSeq, bundle.ToSeq, events, segments, edges, checkpoints, approvals, policy, current})
 	bundle.Manifest.BundleHash = trajectory.ContentHash(payload)
-	bundle.Manifest.Signature = signManifest(bundle.Manifest.BundleHash, secret)
+	bundle.Manifest.Signature = signManifest(bundle.Manifest, secret)
 	return bundle
 }
 
 // signManifest authenticates every field the bundle hash covers, including the state, approvals,
 // policy and segment labels. The bundle hash alone is unkeyed and cannot stop a forger.
-func signManifest(bundleHash string, secret []byte) string {
+func signManifest(manifest Manifest, secret []byte) string {
+	generatedAt := manifest.GeneratedAt.UTC().Truncate(time.Microsecond)
+	payload, _ := json.Marshal(struct {
+		Version     int       `json:"version"`
+		BundleHash  string    `json:"bundle_hash"`
+		Verifier    string    `json:"verifier"`
+		GeneratedAt time.Time `json:"generated_at"`
+	}{manifest.Version, manifest.BundleHash, manifest.Verifier, generatedAt})
 	key := hmac.New(sha256.New, secret)
 	key.Write([]byte(manifestKeyLabel))
 	mac := hmac.New(sha256.New, key.Sum(nil))
-	mac.Write([]byte(bundleHash))
+	mac.Write(payload)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// VerifyCheckpoints checks every cumulative checkpoint and the link between consecutive
-// checkpoints. Each checkpoint covers events[0:to_seq], its Merkle root and signature are
-// recomputed, and prev_hash must equal the previous checkpoint's signature or, for the first
-// checkpoint, the head event hash at the time it was written.
+// VerifyCheckpoints verifies the event chain and every range checkpoint. Each checkpoint covers one
+// contiguous append range; together they must cover the whole event list from sequence one.
 func VerifyCheckpoints(events []trajectory.Event, checkpoints []Checkpoint, secret []byte) Report {
 	report := Report{CheckedAt: time.Now().UTC(), Status: trajectory.StatusVerified, Valid: true, Events: len(events)}
 	if len(events) == 0 {
@@ -203,15 +208,16 @@ func VerifyCheckpoints(events []trajectory.Event, checkpoints []Checkpoint, secr
 		return fail(report, "chain:"+chain.Error)
 	}
 	previous := ""
+	expectedFrom := int64(1)
 	for index := range checkpoints {
 		checkpoint := checkpoints[index]
-		if checkpoint.FromSeq != 1 || checkpoint.ToSeq <= 0 || checkpoint.ToSeq > int64(len(events)) || checkpoint.ToSeq < checkpoint.FromSeq {
+		if checkpoint.TrajectoryID != events[0].TrajectoryID {
+			return fail(report, "checkpoint_trajectory")
+		}
+		if checkpoint.FromSeq != expectedFrom || checkpoint.ToSeq < checkpoint.FromSeq || checkpoint.ToSeq > int64(len(events)) {
 			return fail(report, "checkpoint_range")
 		}
-		if index > 0 && checkpoint.ToSeq <= checkpoints[index-1].ToSeq {
-			return fail(report, "checkpoint_range")
-		}
-		rangeEvents := events[:checkpoint.ToSeq]
+		rangeEvents := events[checkpoint.FromSeq-1 : checkpoint.ToSeq]
 		hashes := make([]string, 0, len(rangeEvents))
 		for _, event := range rangeEvents {
 			hashes = append(hashes, event.Hash)
@@ -224,58 +230,16 @@ func VerifyCheckpoints(events []trajectory.Event, checkpoints []Checkpoint, secr
 		}
 		expectedPrevious := previous
 		if index == 0 {
-			expectedPrevious = rangeEvents[len(rangeEvents)-1].Hash
+			expectedPrevious = rangeEvents[0].Hash
 		}
 		if checkpoint.PrevHash != expectedPrevious {
 			return fail(report, "checkpoint_chain")
 		}
 		previous = checkpoint.Signature
+		expectedFrom = checkpoint.ToSeq + 1
 	}
-	last := checkpoints[len(checkpoints)-1]
-	if last.ToSeq != int64(len(events)) {
+	if expectedFrom != int64(len(events))+1 {
 		return fail(report, "checkpoint_range")
-	}
-	return report
-}
-
-// VerifyRange checks the event chain, the Merkle root, the checkpoint signature and the range. It
-// does not read segments or the manifest, so a store can verify a trajectory without building a
-// bundle.
-func VerifyRange(events []trajectory.Event, checkpoint Checkpoint, secret []byte) Report {
-	report := Report{CheckedAt: time.Now().UTC(), Status: trajectory.StatusVerified, Valid: true}
-	report.Events = len(events)
-	if len(events) == 0 {
-		return fail(report, "events_missing")
-	}
-	chain := trajectory.VerifyChain(events, secret)
-	if chain.Status != trajectory.StatusVerified {
-		return fail(report, "chain:"+chain.Error)
-	}
-	hashes := make([]string, 0, len(events))
-	for _, event := range events {
-		hashes = append(hashes, event.Hash)
-	}
-	if root := MerkleRoot(hashes); root != checkpoint.MerkleRoot {
-		return fail(report, "merkle_root")
-	}
-	if expected := signCheckpoint(checkpoint, secret); !hmac.Equal([]byte(expected), []byte(checkpoint.Signature)) {
-		return fail(report, "checkpoint_signature")
-	}
-	if len(events) > 0 {
-		for _, event := range events {
-			if event.TrajectoryID != events[0].TrajectoryID {
-				return fail(report, "trajectory_mismatch")
-			}
-		}
-		if checkpoint.TrajectoryID != "" && checkpoint.TrajectoryID != events[0].TrajectoryID {
-			return fail(report, "trajectory_mismatch")
-		}
-		if checkpoint.ToSeq != events[len(events)-1].Seq {
-			return fail(report, "checkpoint_range")
-		}
-		if checkpoint.FromSeq != events[0].Seq {
-			return fail(report, "checkpoint_range")
-		}
 	}
 	return report
 }
@@ -291,10 +255,10 @@ func Verify(bundle Bundle, secret []byte) Report {
 	if bundle.Manifest.Version != BundleVersion {
 		return fail(report, "manifest_version")
 	}
-	if !hmac.Equal([]byte(signManifest(bundle.Manifest.BundleHash, secret)), []byte(bundle.Manifest.Signature)) {
+	if !hmac.Equal([]byte(signManifest(bundle.Manifest, secret)), []byte(bundle.Manifest.Signature)) {
 		return fail(report, "manifest_signature")
 	}
-	report = VerifyRange(bundle.Events, bundle.Checkpoint, secret)
+	report = VerifyCheckpoints(bundle.Events, bundle.Checkpoints, secret)
 	report.Segments = len(bundle.Segments)
 	if !report.Valid {
 		return report
@@ -304,6 +268,30 @@ func Verify(bundle Bundle, secret []byte) Report {
 	}
 	if bundle.FromSeq != bundle.Events[0].Seq || bundle.ToSeq != bundle.Events[len(bundle.Events)-1].Seq {
 		return fail(report, "range_mismatch")
+	}
+	// The reducer state is a projection of the events. Re-deriving it here keeps a bundle from
+	// carrying a state that the events do not produce, even though its hash was signed.
+	if bundle.State == nil {
+		return fail(report, "state_missing")
+	}
+	derived := state.New(bundle.Events[0].TrajectoryID, bundle.Events[0].ProjectID)
+	for index := range bundle.Events {
+		next, err := state.Reduce(derived, &bundle.Events[index])
+		if err != nil {
+			return fail(report, "state_reduce")
+		}
+		derived = next
+	}
+	derivedHash, err := state.Hash(derived)
+	if err != nil {
+		return fail(report, "state_reduce")
+	}
+	bundledHash, err := state.Hash(bundle.State)
+	if err != nil {
+		return fail(report, "state_reduce")
+	}
+	if derivedHash != bundledHash {
+		return fail(report, "state_mismatch")
 	}
 	segments := make(map[string]Segment, len(bundle.Segments))
 	for _, segment := range bundle.Segments {
@@ -343,11 +331,11 @@ func Verify(bundle Bundle, secret []byte) Report {
 		Events       []trajectory.Event
 		Segments     []Segment
 		Edges        []trajectory.Edge
-		Checkpoint   Checkpoint
+		Checkpoints  []Checkpoint
 		Approvals    []Approval
 		Policy       Policy
 		State        *state.State
-	}{bundle.TrajectoryID, bundle.FromSeq, bundle.ToSeq, bundle.Events, bundle.Segments, bundle.Edges, bundle.Checkpoint, bundle.Approvals, bundle.Policy, bundle.State})
+	}{bundle.TrajectoryID, bundle.FromSeq, bundle.ToSeq, bundle.Events, bundle.Segments, bundle.Edges, bundle.Checkpoints, bundle.Approvals, bundle.Policy, bundle.State})
 	if trajectory.ContentHash(manifest) != bundle.Manifest.BundleHash {
 		return fail(report, "manifest_hash")
 	}

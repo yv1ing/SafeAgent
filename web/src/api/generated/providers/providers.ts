@@ -26,6 +26,7 @@ import type {
   ConsoleProviderInput,
   ConsoleProviderView,
   ConsoleUpdateProviderInput,
+  ListProvidersParams,
 } from '../models';
 
 import { request } from '../../client.ts';
@@ -76,36 +77,52 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getListProvidersUrl = () => {
-  return `/console/api/providers`;
+export const getListProvidersUrl = (params?: ListProvidersParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/providers?${stringifiedParams}`
+    : `/console/api/providers`;
 };
 
 export const listProviders = async (
+  params?: ListProvidersParams,
   options?: Parameters<typeof request>[1],
 ): Promise<ConsoleProviderView[]> => {
-  return request<ConsoleProviderView[]>(getListProvidersUrl(), {
+  return request<ConsoleProviderView[]>(getListProvidersUrl(params), {
     ...options,
     method: 'GET',
   });
 };
 
-export const getListProvidersQueryKey = () => {
-  return [`/console/api/providers`] as const;
+export const getListProvidersQueryKey = (params?: ListProvidersParams) => {
+  return [`/console/api/providers`, ...(params ? [params] : [])] as const;
 };
 
 export const getListProvidersQueryOptions = <
   TData = Awaited<ReturnType<typeof listProviders>>,
   TError = ConsoleAPIError,
->(options?: {
-  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviders>>, TError, TData>>;
-  request?: SecondParameter<typeof request>;
-}) => {
+>(
+  params?: ListProvidersParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviders>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+) => {
   const { query: queryOptions, request: requestOptions } = options ?? {};
 
-  const queryKey = queryOptions?.queryKey ?? getListProvidersQueryKey();
+  const queryKey = queryOptions?.queryKey ?? getListProvidersQueryKey(params);
 
   const queryFn: QueryFunction<Awaited<ReturnType<typeof listProviders>>> = ({ signal }) =>
-    listProviders({ signal, ...requestOptions });
+    listProviders(params, { signal, ...requestOptions });
 
   return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
     Awaited<ReturnType<typeof listProviders>>,
@@ -121,6 +138,7 @@ export function useListProviders<
   TData = Awaited<ReturnType<typeof listProviders>>,
   TError = ConsoleAPIError,
 >(
+  params: undefined | ListProvidersParams,
   options: {
     query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviders>>, TError, TData>> &
       Pick<
@@ -139,6 +157,7 @@ export function useListProviders<
   TData = Awaited<ReturnType<typeof listProviders>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListProvidersParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviders>>, TError, TData>> &
       Pick<
@@ -157,6 +176,7 @@ export function useListProviders<
   TData = Awaited<ReturnType<typeof listProviders>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListProvidersParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviders>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
@@ -167,13 +187,14 @@ export function useListProviders<
   TData = Awaited<ReturnType<typeof listProviders>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListProvidersParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listProviders>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-  const queryOptions = getListProvidersQueryOptions(options);
+  const queryOptions = getListProvidersQueryOptions(params, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;

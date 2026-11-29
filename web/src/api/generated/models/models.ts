@@ -27,6 +27,8 @@ import type {
   ConsoleCatalogModelInput,
   ConsoleCatalogModelView,
   ConsoleUpdateCatalogModelInput,
+  DeleteModelParams,
+  ListModelsParams,
 } from './.';
 
 import { request } from '../../client.ts';
@@ -77,36 +79,52 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getListModelsUrl = () => {
-  return `/console/api/models`;
+export const getListModelsUrl = (params?: ListModelsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/models?${stringifiedParams}`
+    : `/console/api/models`;
 };
 
 export const listModels = async (
+  params?: ListModelsParams,
   options?: Parameters<typeof request>[1],
 ): Promise<ConsoleCatalogModelView[]> => {
-  return request<ConsoleCatalogModelView[]>(getListModelsUrl(), {
+  return request<ConsoleCatalogModelView[]>(getListModelsUrl(params), {
     ...options,
     method: 'GET',
   });
 };
 
-export const getListModelsQueryKey = () => {
-  return [`/console/api/models`] as const;
+export const getListModelsQueryKey = (params?: ListModelsParams) => {
+  return [`/console/api/models`, ...(params ? [params] : [])] as const;
 };
 
 export const getListModelsQueryOptions = <
   TData = Awaited<ReturnType<typeof listModels>>,
   TError = ConsoleAPIError,
->(options?: {
-  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>;
-  request?: SecondParameter<typeof request>;
-}) => {
+>(
+  params?: ListModelsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+) => {
   const { query: queryOptions, request: requestOptions } = options ?? {};
 
-  const queryKey = queryOptions?.queryKey ?? getListModelsQueryKey();
+  const queryKey = queryOptions?.queryKey ?? getListModelsQueryKey(params);
 
   const queryFn: QueryFunction<Awaited<ReturnType<typeof listModels>>> = ({ signal }) =>
-    listModels({ signal, ...requestOptions });
+    listModels(params, { signal, ...requestOptions });
 
   return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
     Awaited<ReturnType<typeof listModels>>,
@@ -122,6 +140,7 @@ export function useListModels<
   TData = Awaited<ReturnType<typeof listModels>>,
   TError = ConsoleAPIError,
 >(
+  params: undefined | ListModelsParams,
   options: {
     query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> &
       Pick<
@@ -140,6 +159,7 @@ export function useListModels<
   TData = Awaited<ReturnType<typeof listModels>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListModelsParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>> &
       Pick<
@@ -158,6 +178,7 @@ export function useListModels<
   TData = Awaited<ReturnType<typeof listModels>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListModelsParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
@@ -168,13 +189,14 @@ export function useListModels<
   TData = Awaited<ReturnType<typeof listModels>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListModelsParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listModels>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-  const queryOptions = getListModelsQueryOptions(options);
+  const queryOptions = getListModelsQueryOptions(params, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;
@@ -341,15 +363,28 @@ export const useCreateModelBatch = <TError = ConsoleAPIError, TContext = unknown
 > => {
   return useMutation(getCreateModelBatchMutationOptions(options), queryClient);
 };
-export const getDeleteModelUrl = (modelId: string) => {
-  return `/console/api/models/${modelId}`;
+export const getDeleteModelUrl = (modelId: string, params?: DeleteModelParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/models/${modelId}?${stringifiedParams}`
+    : `/console/api/models/${modelId}`;
 };
 
 export const deleteModel = async (
   modelId: string,
+  params?: DeleteModelParams,
   options?: Parameters<typeof request>[1],
 ): Promise<void> => {
-  return request<void>(getDeleteModelUrl(modelId), {
+  return request<void>(getDeleteModelUrl(modelId, params), {
     ...options,
     method: 'DELETE',
   });
@@ -385,9 +420,9 @@ export const getDeleteModelMutationOptions = <
     Awaited<ReturnType<typeof deleteModel>>,
     DeleteModelMutationVariables
   > = (props) => {
-    const { modelId } = props ?? {};
+    const { modelId, params } = props ?? {};
 
-    return deleteModel(modelId, requestOptions);
+    return deleteModel(modelId, params, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -396,7 +431,7 @@ export const getDeleteModelMutationOptions = <
 export type DeleteModelMutationResult = NonNullable<Awaited<ReturnType<typeof deleteModel>>>;
 
 export type DeleteModelMutationError = ConsoleAPIError;
-export type DeleteModelMutationVariables = { modelId: string };
+export type DeleteModelMutationVariables = { modelId: string; params?: DeleteModelParams };
 
 export const useDeleteModel = <TError = ConsoleAPIError, TContext = unknown>(
   options?: {

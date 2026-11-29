@@ -12,7 +12,7 @@ import (
 
 func approvalEvent(t *testing.T, kind trajectory.Kind, payload any, at time.Time) *trajectory.Event {
 	t.Helper()
-	return &trajectory.Event{ID: trajectory.NewID("evt"), Kind: kind, At: at, Payload: trajectory.Marshal(payload)}
+	return &trajectory.Event{ID: trajectory.NewID("evt"), Kind: kind, At: at, Payload: trajectory.MustMarshal(payload)}
 }
 
 func TestApprovalTransitionsAreSingleUse(t *testing.T) {
@@ -64,7 +64,11 @@ func TestApprovalRejectsAnotherInvocation(t *testing.T) {
 func TestStoredStateHashDetectsTampering(t *testing.T) {
 	current := state.New("trj_1", "project_1")
 	current.Goal = "goal"
-	row := &entity.TrajectoryStateRow{TrajectoryID: "trj_1", StateHash: state.Hash(current), HeadEvent: current.HeadEvent}
+	hash, err := state.Hash(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := &entity.TrajectoryStateRow{TrajectoryID: "trj_1", StateHash: hash, HeadEvent: current.HeadEvent}
 	if err := verifyStoredState(row, current); err != nil {
 		t.Fatal(err)
 	}
@@ -93,5 +97,33 @@ func TestControlEventsRejectForeignActors(t *testing.T) {
 		if (err == nil) != test.ok {
 			t.Fatalf("kind=%s actor=%s error=%v", test.kind, test.actor, err)
 		}
+	}
+}
+
+func TestStoredStateWithoutHashIsRejected(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	row := &entity.TrajectoryStateRow{TrajectoryID: "trj_1"}
+	if err := verifyStoredState(row, current); err == nil {
+		t.Fatal("a stored state without a hash must be rejected")
+	}
+}
+
+func TestApprovalGrantCannotWeakenThePendingBinding(t *testing.T) {
+	now := time.Now().UTC()
+	current := state.New("trj_1", "project_1")
+	current.Approvals["ap_1"] = state.Approval{
+		ID: "ap_1", InvocationHash: "hash", State: "pending", ExpiresAt: now.Add(time.Minute),
+	}
+	missingHash := approvalEvent(t, trajectory.KindApprovalGranted, trajectory.ApprovalGranted{
+		ApprovalID: "ap_1", ExpiresAt: now.Add(time.Minute),
+	}, now)
+	if err := checkApprovalTransition(current, missingHash); !errors.Is(err, ErrApprovalNotPending) {
+		t.Fatalf("a grant without the pending hash must be rejected: %v", err)
+	}
+	extended := approvalEvent(t, trajectory.KindApprovalGranted, trajectory.ApprovalGranted{
+		ApprovalID: "ap_1", InvocationHash: "hash", ExpiresAt: now.Add(time.Hour),
+	}, now)
+	if err := checkApprovalTransition(current, extended); !errors.Is(err, ErrApprovalNotPending) {
+		t.Fatalf("a grant that extends the pending expiry must be rejected: %v", err)
 	}
 }

@@ -21,7 +21,6 @@ type Project struct {
 	CoverageThreshold      float64   `json:"coverage_threshold"`
 	DefaultRouteID         string    `json:"default_route_id"`
 	RulesVersion           int64     `json:"rules_version"`
-	ActivePolicyVersion    int64     `json:"active_policy_version"`
 	Version                int64     `json:"version"`
 	CreatedAt              time.Time `json:"created_at"`
 }

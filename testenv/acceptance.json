@@ -23,14 +23,13 @@
   "agents": {
     "requireConfiguredRoutes": true,
     "requireRequiredTools": true,
-    "maxOptionalSkips": 12
+    "maxOptionalSkips": 9
   },
   "benchmark": {
     "maxErrorRate": 0.01,
     "maxP95OverheadRatio": 1.3,
     "maxP95OverheadMS": 250,
     "minThroughputRatio": 0.6,
-    "minAuditCoverage": 1.0,
-    "maxTokenDeltaRatio": 0.02
+    "minAuditCoverage": 1.0
   }
 }

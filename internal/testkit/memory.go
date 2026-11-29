@@ -46,6 +46,7 @@ type Memory struct {
 	Sealed       []string
 	ToolCalls    map[string]string
 	OnSeal       func(call *entity.Call)
+	FailAppend   func(trajectory.Batch) error
 	SealError    error
 	Settled      []int64
 	Reserved     []int64
@@ -78,11 +79,6 @@ func NewMemory(upstreamURL, upstreamFormat string) *Memory {
 		Sessions: map[string]string{},
 		Segments: map[string]map[string]trajectory.Segment{}, Blobs: map[string][]byte{},
 	}
-}
-
-func (store *Memory) AddTarget(modelID, upstreamName, format string) {
-	store.Models = append(store.Models, entity.Model{ID: modelID, ProviderID: "test", UpstreamName: upstreamName, Kind: entity.ModelGeneration, Currency: "USD", Enabled: true, Version: 1})
-	store.Targets = append(store.Targets, entity.RouteTarget{ID: "target_" + modelID, RouteID: store.Route.ID, ChannelID: "channel_1", ModelID: modelID, Format: format, Priority: 2, Weight: 1, Enabled: true})
 }
 
 func (store *Memory) SetProvider(spec provider.ProviderSpec) {
@@ -308,6 +304,11 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 		}
 		return repository.AppendResult{}, context.DeadlineExceeded
 	}
+	if store.FailAppend != nil {
+		if err := store.FailAppend(batch); err != nil {
+			return repository.AppendResult{}, err
+		}
+	}
 	summary := store.Trajectories[batch.TrajectoryID]
 	if summary == nil {
 		return repository.AppendResult{}, repository.ErrNotFound
@@ -337,12 +338,16 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 		if id == "" {
 			id = trajectory.NewID("evt")
 		}
+		payload, err := trajectory.Marshal(draft.Payload)
+		if err != nil {
+			return repository.AppendResult{}, err
+		}
 		event := trajectory.Event{
 			ID: id, TrajectoryID: batch.TrajectoryID, ProjectID: batch.ProjectID, Seq: seq,
 			Kind: draft.Kind, Boundary: draft.Boundary, Actor: draft.Actor, Principal: draft.Principal,
 			CallID: draft.CallID, ActionID: draft.ActionID, At: draft.At, Inputs: draft.Inputs,
 			Outputs: draft.Outputs, Checks: draft.Checks,
-			Snapshot: draft.Snapshot, Capture: draft.Capture, Payload: trajectory.Marshal(draft.Payload), PrevHash: previous,
+			Capture: draft.Capture, Payload: payload, PrevHash: previous,
 		}
 		if event.At.IsZero() {
 			event.At = time.Now().UTC()

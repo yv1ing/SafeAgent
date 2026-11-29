@@ -40,7 +40,7 @@ func Anthropic() provider.ProviderSpec {
 					NativeCount:   true,
 					ToolArgStream: true,
 				},
-				Compat:    model.Compat{RequireMaxTokens: true, DefaultMaxOutput: 8192},
+				Compat:    model.Compat{RequireMaxTokens: true, DefaultMaxOutput: model.DefaultMaxOutputTokens},
 				Discovery: provider.DiscoverySpec{Path: "/v1/models", Shape: provider.DiscoveryAnthropic},
 				Transport: provider.TransportAuto,
 			},

@@ -6,7 +6,7 @@ export GOFLAGS ?= -buildvcs=false
 
 CONFIG ?= config.toml
 GENERATED := web/src/api/generated
-DOCS_EN := README.md testenv/README.md $(shell find docs -name '*.md' ! -name '*_zh.md' | sort)
+DOCS_EN := README.md testenv/README.md $(shell find docs -name '*.md' ! -name '*_zh.md' ! -path '*/reference/*' | sort)
 DOCS_ZH := README_zh.md $(shell find docs -name '*_zh.md' | sort)
 LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
 
@@ -17,10 +17,10 @@ help:
 	@printf '%s\n' \
 		'Usage: make <target> [CONFIG=config.toml]' \
 		'  deps         Install locked Go and frontend dependencies' \
-		'  generate     Regenerate the OpenAPI contract and the frontend client' \
+		'  generate     Regenerate the OpenAPI contract, the frontend client and the reference tables' \
 		'  format       Format Go, frontend and documentation sources' \
-		'  check        Check formatting, staticcheck, vet, types and that the contract is up to date' \
-		'  contract     Verify the committed OpenAPI document and generated client match the code' \
+		'  check        Check formatting, staticcheck, vet, types, and that the contract and reference tables are up to date' \
+		'  contract     Verify the committed OpenAPI document, generated client and reference tables match the code' \
 		'  staticcheck  Run staticcheck' \
 		'  test         Run Go race tests, frontend unit tests and agent parser tests' \
 		'  integration  Run repository tests against SAFEAGENT_TEST_DATABASE' \
@@ -58,6 +58,7 @@ deps:
 generate:
 	go run ./cmd/safeagent -output web/openapi.json openapi
 	npm --prefix web run generate
+	go run ./cmd/docsgen
 
 format:
 	gofmt -w cmd internal testenv web/*.go
@@ -71,6 +72,8 @@ check: contract staticcheck
 		if [ -n "$$unformatted" ]; then printf '%s\n' "$$unformatted"; exit 1; fi
 	go vet ./...
 	npm --prefix web run typecheck
+	@if grep -RIn "request<" web/src/features web/src/app web/src/components >/dev/null 2>&1; then \
+		echo 'hand-written API request under web/src: use the generated client'; exit 1; fi
 	npm --prefix web run format:check
 	npx --prefix web prettier --check --single-quote --trailing-comma all --print-width 100 $(LAB_JS)
 	npx --prefix web prettier --check --prose-wrap never --print-width 100 $(DOCS_EN)
@@ -79,9 +82,10 @@ check: contract staticcheck
 staticcheck:
 	go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
-# Fails when the committed OpenAPI document or generated client differs from what the code produces.
+# Fails when the committed OpenAPI document, generated client or generated reference tables differ from what the code produces.
 contract:
 	@mkdir -p build
+	@go run ./cmd/docsgen -check
 	@trap 'rm -rf build/generated build/openapi.json' EXIT; \
 	go run ./cmd/safeagent -output build/openapi.json openapi; \
 	cmp -s build/openapi.json web/openapi.json || { echo 'web/openapi.json is stale: run make generate'; exit 1; }; \
@@ -168,10 +172,15 @@ web:
 	npm --prefix web run dev
 
 dev:
-	@trap 'kill 0' INT TERM EXIT; \
-		go run ./cmd/safeagent -config "$(CONFIG)" serve & \
-		npm --prefix web run dev & \
-		wait
+	@backend=; frontend=; \
+	cleanup() { \
+		if [ -n "$$backend" ]; then kill "$$backend" 2>/dev/null || true; fi; \
+		if [ -n "$$frontend" ]; then kill "$$frontend" 2>/dev/null || true; fi; \
+	}; \
+	trap cleanup INT TERM EXIT; \
+	go run ./cmd/safeagent -config "$(CONFIG)" serve & backend=$$!; \
+	npm --prefix web run dev & frontend=$$!; \
+	wait
 
 security:
 	@mkdir -p build/security

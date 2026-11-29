@@ -43,7 +43,7 @@ func (recorder *Recorder) toolAction(toolCallID string) string {
 }
 
 func captureFor(boundary trajectory.Boundary) trajectory.Capture {
-	return trajectory.Capture{Recorder: "gateway", Placement: "gateway", Attested: false, Coverage: []trajectory.Boundary{boundary}}
+	return trajectory.Capture{Recorder: "gateway", Placement: "gateway", Coverage: []trajectory.Boundary{boundary}}
 }
 
 func boundaryForGate(gate string) trajectory.Boundary {

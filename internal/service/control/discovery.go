@@ -145,11 +145,9 @@ func (service *Service) ImportModels(ctx context.Context, actor access.Actor, ch
 			continue
 		}
 		seen[name] = true
-		existing, err := service.store.ModelByProviderName(ctx, channel.ProviderID, name)
+		_, err = service.store.ModelByProviderName(ctx, channel.ProviderID, name)
 		if err == nil {
-			if existing.Kind != entity.ModelGeneration {
-				result.Skipped = append(result.Skipped, name)
-			}
+			result.Skipped = append(result.Skipped, name)
 			continue
 		}
 		if !errors.Is(err, repository.ErrNotFound) {

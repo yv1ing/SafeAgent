@@ -12,7 +12,7 @@ const rankLimit = 6;
 export function TrafficCharts({ series }: { series: ConsoleSeriesView }) {
   const { t, locale } = useLocale();
   const rows = series.buckets.map((bucket) => ({
-    time: formatBucket(bucket.start, locale, series.window !== '24h'),
+    time: formatBucket(bucket.start, locale, series.bucket),
     requests: bucket.requests,
     errors: bucket.errors,
     input: bucket.input_tokens,

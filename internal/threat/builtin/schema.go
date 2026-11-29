@@ -19,7 +19,7 @@ const (
 	maximumSchemaChecks = 512
 )
 
-func evaluateSchema(_ context.Context, trace *observation.Trace) []threat.Finding {
+func evaluateSchema(ctx context.Context, trace *observation.Trace) []threat.Finding {
 	findings := []threat.Finding{}
 	declared := map[string]observation.ToolSpec{}
 	for _, tool := range trace.Tools {
@@ -27,8 +27,21 @@ func evaluateSchema(_ context.Context, trace *observation.Trace) []threat.Findin
 	}
 	choice, choiceNames := toolChoice(trace.Context)
 	continued := trace.PreviousCallID != ""
+	// Index every tool call once. Scanning the whole trace per tool-result item is quadratic on a
+	// request that carries a large history, and an untrusted client controls that history.
+	calls := map[string]bool{}
+	if !continued {
+		for _, item := range trace.Items() {
+			if item.Kind == observation.ItemToolCall && item.ToolCall != nil {
+				calls[item.ToolCall.ID] = true
+			}
+		}
+	}
 
 	for _, ref := range trace.ItemRefs() {
+		if ctx.Err() != nil {
+			break
+		}
 		item := ref.Item
 		switch item.Kind {
 		case observation.ItemToolCall:
@@ -57,7 +70,7 @@ func evaluateSchema(_ context.Context, trace *observation.Trace) []threat.Findin
 			if result == nil || result.CallID == "" || continued {
 				continue
 			}
-			if _, known := trace.ToolCallByID(result.CallID); !known {
+			if !calls[result.CallID] {
 				value := observation.Value{Raw: result.CallID, Shown: result.CallID}
 				findings = append(findings, makeWholeFinding("schema", threat.CodeUnmatchedToolResult, ref, item.Origin, observation.SinkNone,
 					"message", "tool_result.call_id", value))

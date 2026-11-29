@@ -29,7 +29,14 @@ func (console *Console) registerSession() {
 		if len(input.Username) > 64 {
 			return nil, errInvalidRequest
 		}
-		attempt := ctx.ClientIP() + "\x00" + input.Username
+		// Two fixed-window limits guard the login: one per address so rotating usernames cannot
+		// drive unbounded password hashing, and one per address and username for retry bursts.
+		address := ctx.ClientIP()
+		if console.loginAddressLimit.Blocked(address) {
+			return nil, errRateLimited
+		}
+		console.loginAddressLimit.Record(address)
+		attempt := address + "\x00" + input.Username
 		if console.loginLimit.Blocked(attempt) {
 			return nil, errRateLimited
 		}

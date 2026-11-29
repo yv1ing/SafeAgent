@@ -6,16 +6,21 @@ import (
 
 	"github.com/yv1ing/SafeAgent/internal/llm/codec"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
+	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
 // finish ends a call for which no response exists: nothing was attempted, or every attempt failed
 // before the client saw a byte.
-func (state *call) finish(failure *model.Error) {
+func (state *call) finish(failure *model.Error) *model.Error {
 	state.applyLossHeaders(nil)
-	state.settle(failure, nil, nil)
+	if err := state.settle(failure, nil, nil); err != nil {
+		state.pipeline.logger.Error("call could not be settled", "call", state.recorder.Call().ID, "error", err)
+		failure = internal("audit_unavailable", "The call could not be recorded.")
+	}
 	state.reply(failure)
+	return failure
 }
 
 func (state *call) reply(failure *model.Error) {
@@ -28,7 +33,10 @@ func (pipeline *Pipeline) refuse(state *call, kind model.Format, writer Writer, 
 	if state != nil {
 		defer state.release()
 		if state.opened {
-			state.settle(failure, nil, nil)
+			if err := state.settle(failure, nil, nil); err != nil {
+				state.pipeline.logger.Error("refused call could not be settled", "call", state.recorder.Call().ID, "error", err)
+				failure = internal("audit_unavailable", "The call could not be recorded.")
+			}
 		}
 	}
 	writeError(writer, pipeline.codecs, kind, failure)
@@ -36,7 +44,7 @@ func (pipeline *Pipeline) refuse(state *call, kind model.Format, writer Writer, 
 
 // settle records the terminal call state and the one model action execution. The trajectory stays
 // open for a session; a standalone call ends its trajectory.
-func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *entity.Model) bool {
+func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *entity.Model) error {
 	record := state.recorder.Call()
 	settled := settlementFor(failure, state.lane)
 	record.Outcome = settled.outcome
@@ -76,10 +84,11 @@ func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *
 		state.streamCommitted, failure != nil && state.streamCommitted, state.streamTruncated,
 		failure != nil && failure.Class == model.ClassPolicy, state.responseSegment)
 	if err != nil {
+		metrics.AuditFailures.Inc()
 		state.pipeline.logger.Error("trajectory could not be appended", "call", record.ID, "state", settled.state, "error", err)
-		return false
+		return err
 	}
-	return true
+	return nil
 }
 
 func writeError(writer Writer, codecs codec.Registry, kind model.Format, failure *model.Error) {

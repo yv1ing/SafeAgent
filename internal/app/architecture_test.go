@@ -40,7 +40,7 @@ func boundaries() []boundary {
 	above := joined("storage/entity", "storage/repository", "service", "pipeline", "transport", "app", "testkit")
 	llmPackages := joined("llm/model", "llm/codec", "llm/provider", "llm/stream")
 	domains := append(append([]string{}, llmPackages...), joined("observation", "observation/adapter", "redact", "trajectory", "state", "threat", "policy", "decision", "evidence", "harness")...)
-	platform := joined("platform/config", "platform/limit", "platform/netguard", "platform/routing", "platform/secure")
+	platform := joined("platform/config", "platform/limit", "platform/metrics", "platform/netguard", "platform/routing", "platform/secure")
 	threatPlatform := []string{}
 	for _, path := range platform {
 		if path != module+"platform/netguard" {
@@ -50,7 +50,7 @@ func boundaries() []boundary {
 	return []boundary{
 		{packagePath: "transport", forbidden: append(joined("storage/repository", "app"), bun)},
 		{packagePath: "pipeline", forbidden: append(joined("transport", "app"), gin, bun)},
-		{packagePath: "service", forbidden: append(joined("transport", "app"), gin, bun)},
+		{packagePath: "service", forbidden: append(joined("pipeline", "transport", "app"), gin, bun)},
 		{packagePath: "service/access", forbidden: append(joined("service/console", "service/control", "service/guard", "pipeline", "transport", "app", "testkit"), gin)},
 		{packagePath: "service/console", forbidden: append(joined("service/control", "service/guard", "transport", "app"), gin)},
 		{packagePath: "service/control", forbidden: append(joined("service/console", "service/guard", "transport", "app"), gin, bun)},
@@ -73,7 +73,9 @@ func boundaries() []boundary {
 		{packagePath: "evidence", forbidden: append(append(joined("storage", "service", "pipeline", "transport", "app", "testkit"), gin, bun), joined("llm")...)},
 		{packagePath: "harness", forbidden: append(append(joined("storage", "service", "pipeline", "transport", "app", "testkit"), gin, bun), joined("llm")...)},
 		{packagePath: "redact", forbidden: append(append([]string{}, above...), platform...)},
+		{packagePath: "app", forbidden: joined("testkit")},
 		{packagePath: "platform/config", forbidden: append(append([]string{}, above...), domains...)},
+		{packagePath: "platform/metrics", forbidden: append(append([]string{}, above...), domains...)},
 		{packagePath: "platform/secure", forbidden: append(append([]string{}, above...), domains...)},
 		{packagePath: "platform/limit", forbidden: append(append([]string{}, above...), domains...)},
 		{packagePath: "platform/routing", forbidden: append(append([]string{}, above...), domains...)},
@@ -121,7 +123,7 @@ func TestConsoleDoesNotImportTheWireModel(t *testing.T) {
 }
 
 func TestDomainLibrariesBelongToNoLayer(t *testing.T) {
-	for _, library := range []string{"classify", "llm/model", "llm/codec", "llm/provider", "llm/provider/builtin", "llm/stream", "observation", "observation/adapter", "threat", "threat/builtin", "policy", "decision", "trajectory", "state", "evidence", "harness", "redact", "platform/config", "platform/limit", "platform/netguard", "platform/routing", "platform/secure"} {
+	for _, library := range []string{"classify", "llm/model", "llm/codec", "llm/provider", "llm/provider/builtin", "llm/stream", "observation", "observation/adapter", "threat", "threat/builtin", "policy", "decision", "trajectory", "state", "evidence", "harness", "redact", "platform/config", "platform/limit", "platform/metrics", "platform/netguard", "platform/routing", "platform/secure"} {
 		imports := packageImports(t, filepath.Join("..", library), false)
 		for _, imported := range imports {
 			for _, layer := range []string{module + "storage/entity", module + "storage/repository", module + "service", module + "transport"} {
@@ -163,6 +165,61 @@ func TestTestkitStaysOutOfProduction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan internal: %v", err)
 	}
+}
+
+// TestEveryPackageHasABoundary makes the boundary table a default-deny list: a new internal
+// package that nobody classified fails the test instead of silently escaping the rules.
+func TestEveryPackageHasABoundary(t *testing.T) {
+	output := goList(t, "./internal/...")
+	boundaries := boundaries()
+	for _, pkg := range output {
+		name := strings.TrimPrefix(pkg, module)
+		if name == "internal" || name == "" {
+			continue
+		}
+		covered := false
+		for _, entry := range boundaries {
+			if entry.packagePath == name || strings.HasPrefix(name, entry.packagePath+"/") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			t.Errorf("internal/%s has no boundary entry", name)
+		}
+	}
+}
+
+// TestBoundariesHoldTransitively applies the same forbidden list to the whole dependency closure,
+// so a direct import cannot be laundered through an intermediate package.
+func TestBoundariesHoldTransitively(t *testing.T) {
+	for _, entry := range boundaries() {
+		deps := goList(t, "./internal/"+entry.packagePath+"/...")
+		for _, dependency := range deps {
+			if dependency == "" || !strings.HasPrefix(dependency, module) {
+				continue
+			}
+			if dependency == module+entry.packagePath || strings.HasPrefix(dependency, module+entry.packagePath+"/") {
+				continue
+			}
+			for _, forbidden := range entry.forbidden {
+				if dependency == forbidden || strings.HasPrefix(dependency, forbidden+"/") {
+					t.Errorf("internal/%s depends transitively on %s", entry.packagePath, strings.TrimPrefix(dependency, module))
+				}
+			}
+		}
+	}
+}
+
+func goList(t *testing.T, pattern string) []string {
+	t.Helper()
+	command := exec.Command("go", "list", pattern)
+	command.Dir = filepath.Join("..", "..")
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("go list %s: %v", pattern, err)
+	}
+	return strings.Fields(string(output))
 }
 
 func importsOf(t *testing.T, path string) []string {

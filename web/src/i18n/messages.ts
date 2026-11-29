@@ -95,7 +95,6 @@ export const en = {
     warning: 'This change removes shared resources and can interrupt live traffic.',
     routes: 'Affected routes',
     projects: 'Affected projects',
-    liveTraffic: 'Live traffic (24h)',
     replacements: 'Suggested replacements',
     replaceWith: 'Replace with',
     noReplacement: 'No replacement',
@@ -168,7 +167,6 @@ export const en = {
     version_required: 'The current record version is required.',
     invalid_credentials: 'The username or password is incorrect.',
     invalid_role: 'The role must be agent, user or service.',
-    scope_too_large: 'The selected scope is too large for one batch.',
     weak_password:
       'The password must contain 14 to 72 bytes with lower case, upper case and digits.',
     invalid_username:
@@ -734,9 +732,9 @@ export const en = {
     deleteTitle: 'Delete model {name}?',
     importChannel: 'Channel',
     importDiscover: 'Discover',
-    importFailed: 'Discovery failed; check the channel and its keys.',
     importNoChannels: 'This provider has no live channel yet.',
     importEmpty: 'No discovered model; enter upstream names directly.',
+    importSkipped: '{count} already in the catalog and skipped.',
     importManual: 'Upstream names',
     importManualHint: 'Upstream model names, one per line.',
     importCount: '{count} selected',

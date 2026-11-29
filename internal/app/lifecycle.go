@@ -61,6 +61,11 @@ func Run(ctx context.Context, configuration config.Config, database *repository.
 	if err := validatePolicies(ctx, database); err != nil {
 		return err
 	}
+	metricsServer, err := startMetrics(configuration.MetricsListen)
+	if err != nil {
+		return err
+	}
+	defer stopMetrics(metricsServer, 5*time.Second)
 	workers, stop := context.WithCancel(ctx)
 	defer stop()
 	var background sync.WaitGroup

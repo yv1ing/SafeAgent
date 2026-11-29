@@ -198,7 +198,7 @@ func TestMediaCapabilityPreflightRejectsUnrepresentableContent(t *testing.T) {
 	request := &model.Request{Source: model.Gemini, Items: []model.Item{
 		{Kind: model.ItemMessage, Role: model.RoleUser, Parts: []model.Part{{Kind: model.PartMedia, Media: &model.Media{Kind: "video", MIMEType: "video/mp4", URL: "https://example.com/a.mp4"}}}},
 	}}
-	losses := model.ValidateRequestCapability(request, messages.New().BaseCapability())
+	losses := model.ValidateRequestCapability(request, testkit.Capability(model.Messages))
 	fatal := false
 	for _, loss := range losses {
 		fatal = fatal || loss.Fatal()
@@ -263,7 +263,7 @@ func TestToolResultMediaReachesGemini(t *testing.T) {
 
 func TestStreamUsageIsOnlyRequestedWhenTheTargetSupportsIt(t *testing.T) {
 	request := &model.Request{Model: "m", Stream: true, Items: []model.Item{model.MessageItem(model.RoleUser, "hi")}}
-	capability := chat.New().BaseCapability()
+	capability := testkit.Capability(model.Chat)
 	capability.StreamUsage = false
 	body, _, _, err := chat.New().EncodeRequest(request, codec.Peer{Side: codec.Upstream, Model: "m", Profile: model.Profile{Capability: capability}})
 	if err != nil {
@@ -283,7 +283,7 @@ func TestStreamUsageIsOnlyRequestedWhenTheTargetSupportsIt(t *testing.T) {
 func TestTopKFollowsTheTargetCapability(t *testing.T) {
 	topK := int64(20)
 	request := &model.Request{Model: "m", Items: []model.Item{model.MessageItem(model.RoleUser, "hi")}, TopK: &topK}
-	capability := chat.New().BaseCapability()
+	capability := testkit.Capability(model.Chat)
 	capability.TopK = true
 	body, _, losses, err := chat.New().EncodeRequest(request, codec.Peer{Side: codec.Upstream, Model: "m", Profile: model.Profile{Capability: capability}})
 	if err != nil {
@@ -309,7 +309,7 @@ func TestParallelToolPolicyFollowsTheTargetCapability(t *testing.T) {
 		Model: "m", Items: []model.Item{model.MessageItem(model.RoleUser, "hi")},
 		Tools: []model.Tool{{Name: "read"}}, ParallelToolCalls: &disabled,
 	}
-	capability := chat.New().BaseCapability()
+	capability := testkit.Capability(model.Chat)
 	capability.Tools.Parallel = false
 	body, _, losses, err := chat.New().EncodeRequest(request, codec.Peer{Side: codec.Upstream, Model: "m", Profile: model.Profile{Capability: capability}})
 	if err != nil {
@@ -325,7 +325,7 @@ func TestDisabledLogprobsAreNotEnabled(t *testing.T) {
 	request := &model.Request{
 		Model: "m", Items: []model.Item{model.MessageItem(model.RoleUser, "hi")}, Logprobs: &disabled,
 	}
-	capability := chat.New().BaseCapability()
+	capability := testkit.Capability(model.Chat)
 	body, _, losses, err := chat.New().EncodeRequest(request, codec.Peer{Side: codec.Upstream, Model: "m", Profile: model.Profile{Capability: capability}})
 	if err != nil {
 		t.Fatal(err)
@@ -336,7 +336,7 @@ func TestDisabledLogprobsAreNotEnabled(t *testing.T) {
 }
 
 func TestUnsupportedStopSequencesAreNotEncoded(t *testing.T) {
-	capability := chat.New().BaseCapability()
+	capability := testkit.Capability(model.Chat)
 	capability.StopSequences = false
 	request := &model.Request{
 		Source: model.Chat, Model: "m",
@@ -367,7 +367,7 @@ func TestResponsesOnlyFieldsAreReportedWhenDropped(t *testing.T) {
 		PromptCacheRetention: "24h",
 		Store:                &store,
 	}
-	_, _, losses, err := chat.New().EncodeRequest(request, codec.Peer{Side: codec.Upstream, Model: "m", Profile: model.Profile{Capability: chat.New().BaseCapability()}})
+	_, _, losses, err := chat.New().EncodeRequest(request, codec.Peer{Side: codec.Upstream, Model: "m", Profile: model.Profile{Capability: testkit.Capability(model.Chat)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +566,7 @@ func TestServerToolsMapByCapabilityOrFail(t *testing.T) {
 	}
 	required := model.CloneRequest(request)
 	required.ToolChoice = &model.ToolChoice{Mode: "tool", Names: []string{"web_search"}}
-	capability := chat.New().BaseCapability()
+	capability := testkit.Capability(model.Chat)
 	fatal := false
 	for _, loss := range model.ValidateRequestCapability(required, capability) {
 		fatal = fatal || loss.Fatal()
@@ -581,14 +581,14 @@ func TestPDFMediaCapabilityDependsOnTheTarget(t *testing.T) {
 		{Kind: model.ItemMessage, Role: model.RoleUser, Parts: []model.Part{{Kind: model.PartMedia, Media: &model.Media{Kind: "document", MIMEType: "application/pdf", URL: "https://example.com/a.pdf"}}}},
 	}}
 	fatal := false
-	for _, loss := range model.ValidateRequestCapability(request, chat.New().BaseCapability()) {
+	for _, loss := range model.ValidateRequestCapability(request, testkit.Capability(model.Chat)) {
 		fatal = fatal || loss.Fatal()
 	}
 	if !fatal {
 		t.Fatal("Chat cannot carry a PDF URL and must reject it")
 	}
 	for _, target := range []model.Format{model.Messages, model.Gemini, model.Responses} {
-		for _, loss := range model.ValidateRequestCapability(request, codecOf(t, target).BaseCapability()) {
+		for _, loss := range model.ValidateRequestCapability(request, testkit.Capability(target)) {
 			if loss.Fatal() {
 				t.Fatalf("%s carries a PDF URL: %+v", target, loss)
 			}
@@ -649,11 +649,11 @@ func TestChatDecodesTopKAndMessageCacheControl(t *testing.T) {
 
 func TestMediaPreflightMatchesEncoderConstraints(t *testing.T) {
 	audio := &model.Request{Model: "m", Items: []model.Item{{Kind: model.ItemMessage, Role: model.RoleUser, Parts: []model.Part{{Kind: model.PartMedia, Media: &model.Media{Kind: "audio", URL: "https://example.com/a.wav", MIMEType: "audio/wav"}}}}}}
-	if losses := model.ValidateRequestCapability(audio, chat.New().BaseCapability()); !hasFatal(losses) {
+	if losses := model.ValidateRequestCapability(audio, testkit.Capability(model.Chat)); !hasFatal(losses) {
 		t.Fatalf("Chat audio input requires inline data: %+v", losses)
 	}
 	geminiImage := &model.Request{Model: "m", Items: []model.Item{{Kind: model.ItemMessage, Role: model.RoleUser, Parts: []model.Part{{Kind: model.PartMedia, Media: &model.Media{Kind: "image", URL: "https://example.com/a"}}}}}}
-	if losses := model.ValidateRequestCapability(geminiImage, gemini.New().BaseCapability()); !hasFatal(losses) {
+	if losses := model.ValidateRequestCapability(geminiImage, testkit.Capability(model.Gemini)); !hasFatal(losses) {
 		t.Fatalf("Gemini media requires a MIME type: %+v", losses)
 	}
 }

@@ -15,5 +15,4 @@ export interface EvidenceCheckpoint {
   signature?: string;
   to_seq?: number;
   trajectory_id?: string;
-  witness_ref?: string;
 }

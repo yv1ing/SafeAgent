@@ -11,30 +11,6 @@ func New() Codec { return Codec{} }
 
 func (Codec) Format() model.Format { return model.Chat }
 
-func (Codec) BaseCapability() model.Capability {
-	return model.Capability{
-		Format: model.Chat,
-		Media: model.MediaCapability{
-			ImageURL: true, ImageData: true,
-			DocumentData: true, DocumentFileID: true,
-			DocumentMIME: []string{"application/pdf", "text/plain", "text/markdown", "application/json"},
-			AudioInput:   true,
-		},
-		Tools: model.ToolCapability{
-			Custom: true, CustomGrammar: true, Strict: true, Parallel: true,
-		},
-		Reasoning:     model.ReasoningCapability{Full: true},
-		Citations:     true,
-		StopSequences: true,
-		StreamUsage:   true,
-		Logprobs:      true,
-		Refusal:       true,
-		MultiChoice:   true,
-		NativeCount:   false,
-		ToolArgStream: true,
-	}
-}
-
 var requestKeys = []string{
 	"model", "messages", "stream", "stream_options", "n", "max_completion_tokens", "max_tokens",
 	"temperature", "top_p", "top_k", "stop", "tools", "tool_choice", "parallel_tool_calls",

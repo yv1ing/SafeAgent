@@ -139,13 +139,14 @@ type trajectorySegmentPath struct {
 	SegmentID string `path:"segment_id" json:"-" required:"true"`
 }
 
+type denyApprovalPath struct {
+	approvalPath
+	Reason string `query:"reason" json:"-"`
+}
+
 type approvalPath struct {
 	trajectoryPath
 	ApprovalID string `path:"approval_id" json:"-" required:"true"`
-}
-
-type denyApprovalInput struct {
-	Reason string `json:"reason"`
 }
 
 type edgePage struct {
@@ -162,13 +163,13 @@ func trajectorySummaryView(value entity.TrajectorySummary) TrajectorySummaryView
 	}
 }
 
-func trajectoryStateView(value *state.State) TrajectoryStateView {
+func trajectoryStateView(value *state.State, administrator bool) TrajectoryStateView {
 	return TrajectoryStateView{
 		TrajectoryID: value.TrajectoryID, Version: value.Version, HeadEvent: value.HeadEvent,
 		Goal: value.Goal, Open: value.Open, Coverage: value.Coverage,
 		CoverageThreshold: value.CoverageThreshold, Expected: value.Expected, Observed: value.Observed,
 		Gaps: value.Gaps, Risk: value.Risk,
-		Capabilities: nonNil(value.Capabilities), Obligations: nonNil(value.Obligations), Approvals: approvalValues(value.Approvals),
+		Capabilities: nonNil(value.Capabilities), Obligations: nonNil(value.Obligations), Approvals: approvalValues(value.Approvals, administrator),
 		PolicyVersion: value.PolicyVersion, Model: value.Model,
 	}
 }
@@ -226,7 +227,7 @@ func (console *Console) registerTrajectories() {
 		if err != nil {
 			return nil, err
 		}
-		return trajectoryStateView(current), nil
+		return trajectoryStateView(current, identity.User.Administrator), nil
 	})
 	console.add("GET", "/projects/{project_id}/trajectories/{trajectory_id}/why/{event_id}", "getTrajectoryWhy", trajectoryEventPath{}, edgePage{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		edges, err := console.Trajectory.Why(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("trajectory_id"), ctx.Param("event_id"))
@@ -262,16 +263,8 @@ func (console *Console) registerTrajectories() {
 		}
 		return nil, nil
 	})
-	console.add("POST", "/projects/{project_id}/trajectories/{trajectory_id}/approvals/{approval_id}/deny", "denyApproval", approvalPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
-		reason := ctx.Query("reason")
-		if ctx.Request.ContentLength != 0 {
-			var input denyApprovalInput
-			if err := decode(ctx, &input); err != nil {
-				return nil, err
-			}
-			reason = input.Reason
-		}
-		if err := console.Trajectory.Deny(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("trajectory_id"), ctx.Param("approval_id"), reason); err != nil {
+	console.add("POST", "/projects/{project_id}/trajectories/{trajectory_id}/approvals/{approval_id}/deny", "denyApproval", denyApprovalPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
+		if err := console.Trajectory.Deny(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("trajectory_id"), ctx.Param("approval_id"), ctx.Query("reason")); err != nil {
 			return nil, err
 		}
 		return nil, nil
@@ -292,7 +285,7 @@ func (console *Console) registerTrajectories() {
 
 func trajectoryDetailView(detail *service.TrajectoryDetail, administrator bool) TrajectoryDetailView {
 	return TrajectoryDetailView{
-		Summary: trajectorySummaryView(*detail.Summary), State: trajectoryStateView(detail.State),
+		Summary: trajectorySummaryView(*detail.Summary), State: trajectoryStateView(detail.State, administrator),
 		Verdict: TrajectoryVerdictView{Value: detail.Verdict.Value, Confidence: detail.Verdict.Confidence, Reason: detail.Verdict.Reason},
 		Calls:   viewAll(detail.Calls, func(call *entity.Call) CallView { return callView(*call) }), Findings: viewAll(detail.Findings, func(finding *entity.Finding) FindingView { return storedFindingView(*finding) }),
 		Events: viewAll(detail.Events, func(event *trajectory.Event) TrajectoryEventView { return trajectoryEventView(*event, administrator) }),
@@ -308,9 +301,14 @@ func trajectoryEdgeView(edge trajectory.Edge) TrajectoryEdgeView {
 	return TrajectoryEdgeView{From: edge.From, To: edge.To, Relation: edge.Relation, EventID: edge.EventID, Confidence: edge.Confidence}
 }
 
-func approvalValues(values map[string]state.Approval) []state.Approval {
+func approvalValues(values map[string]state.Approval, administrator bool) []state.Approval {
 	result := make([]state.Approval, 0, len(values))
 	for _, value := range values {
+		if !administrator {
+			// The hash commits to the raw tool arguments; only an administrator may decide the
+			// approval, so other project members do not need the guessable digest.
+			value.InvocationHash = ""
+		}
 		result = append(result, value)
 	}
 	sort.Slice(result, func(left, right int) bool { return result[left].ID < result[right].ID })

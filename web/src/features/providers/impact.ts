@@ -23,7 +23,6 @@ export function impactReport(
   return {
     routes: impact.routes.map((route) => `${route.route_name} (${projectName(route.project_id)})`),
     projects: impact.projects.map(projectName),
-    liveTraffic: 0,
     replacements: replacements.map((replacement) => replacement.label),
   };
 }

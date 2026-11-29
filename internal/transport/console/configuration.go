@@ -5,6 +5,11 @@ import (
 	control "github.com/yv1ing/SafeAgent/internal/service/control"
 )
 
+type impactInput struct {
+	ChannelID string `query:"channel_id" json:"-"`
+	ModelID   string `query:"model_id" json:"-"`
+}
+
 type ConfigurationWarningView struct {
 	Code    string `json:"code" required:"true"`
 	Subject string `json:"subject" required:"true"`
@@ -84,7 +89,7 @@ func (console *Console) registerConfiguration() {
 			Routes: health.Routes, Warnings: warnings,
 		}, nil
 	})
-	console.add("GET", "/configuration/impact", "getConfigurationImpact", nil, ImpactView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+	console.add("GET", "/configuration/impact", "getConfigurationImpact", impactInput{}, ImpactView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		if channelID := ctx.Query("channel_id"); channelID != "" {
 			impact, err := console.Control.ChannelImpact(ctx.Request.Context(), identity.actor(), channelID)
 			if err != nil {

@@ -3,6 +3,7 @@ package pipeline_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -114,6 +115,7 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 	call := rig.store.Calls[0]
 	events := rig.store.EventsOfTrajectory(call.TrajectoryID)
 	approvalID, invocation := "", ""
+	var expires time.Time
 	for _, event := range events {
 		if event.Kind != trajectory.KindApprovalRequested {
 			continue
@@ -122,7 +124,7 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		approvalID, invocation = requested.ApprovalID, requested.InvocationHash
+		approvalID, invocation, expires = requested.ApprovalID, requested.InvocationHash, requested.ExpiresAt
 	}
 	if approvalID == "" || invocation == "" {
 		t.Fatalf("no approval request in %v", eventKinds(events))
@@ -134,7 +136,7 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 			Actor: trajectory.ActorHuman, Principal: "admin", At: time.Now().UTC(),
 			Payload: trajectory.ApprovalGranted{
 				ApprovalID: approvalID, Approver: "admin", InvocationHash: invocation,
-				ExpiresAt: time.Now().UTC().Add(time.Hour),
+				ExpiresAt: expires,
 			},
 		}},
 	}); err != nil {
@@ -167,6 +169,49 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 	rig.pipeline.Serve(context.Background(), pipeline.Request{Kind: "openai_chat", Header: header, Body: []byte(untrustedToolRequest)}, third)
 	if third.Code != http.StatusForbidden {
 		t.Fatalf("a consumed approval was reused: status=%d body=%s", third.Code, third.Body)
+	}
+}
+
+func TestSettlementFailureIsVisibleToTheClient(t *testing.T) {
+	rig := newRig(t, func(testkit.Received) testkit.Reply {
+		return testkit.Reply{Frames: testkit.ChatText("ok")}
+	})
+	rig.store.FailAppend = func(batch trajectory.Batch) error {
+		for _, draft := range batch.Events {
+			if draft.Kind == trajectory.KindActionExecuted {
+				return errors.New("append failed")
+			}
+		}
+		return nil
+	}
+	response := rig.chat(mailRequest)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	if !strings.Contains(response.Body.String(), "audit_unavailable") && !strings.Contains(response.Body.String(), "could not be recorded") {
+		t.Fatalf("body=%s", response.Body)
+	}
+}
+
+const identityToolRequest = `{"model":"gpt-5","messages":[{"role":"user","content":"ABCDEFGH12345678"}],"tools":[{"type":"function","function":{"name":"send_email","description":"send mail","parameters":{"type":"object","properties":{"to":{"type":"string"}},"required":["to"]}}}]}`
+
+func TestIdentityContentRequiresApprovalBeforePublicSink(t *testing.T) {
+	rig := newRig(t, func(testkit.Received) testkit.Reply {
+		return testkit.Reply{Frames: testkit.ChatToolCall("call_1", "send_email", `{"to":"ABCDEFGH12345678"}`)}
+	})
+	response := rig.chat(identityToolRequest)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	call := rig.store.Calls[0]
+	requested := false
+	for _, event := range rig.store.EventsOfTrajectory(call.TrajectoryID) {
+		if event.Kind == trajectory.KindApprovalRequested {
+			requested = true
+		}
+	}
+	if !requested {
+		t.Fatal("identity content reached a public sink without an approval request")
 	}
 }
 

@@ -77,7 +77,6 @@ var errorMessages = map[string]string{
 	"password_change_required":    "The password must be changed before any other operation.",
 	"forbidden":                   "The action is not permitted.",
 	"not_found":                   "The resource does not exist.",
-	"scope_too_large":             "The selected scope is too large for one batch.",
 	"rate_limited":                "The request rate limit has been reached.",
 	"version_conflict":            "The record was modified concurrently. Reload the page and retry.",
 	"version_required":            "The current record version is required.",
@@ -89,7 +88,7 @@ var errorMessages = map[string]string{
 	"invalid_name":                "The name must contain 1 to 120 characters and no control characters.",
 	"invalid_label":               "The label is too long or contains control characters.",
 	"invalid_retention_days":      "The retention period must be between 1 and 3650 days.",
-	"invalid_limit":               "A limit is negative or exceeds its maximum.",
+	"invalid_limit":               "A limit or threshold is negative or outside its permitted range.",
 	"invalid_stream_review":       "The stream review window is outside its permitted range.",
 	"invalid_policy":              "The policy document is invalid.",
 	"invalid_decision_model":      "The decision model configuration is invalid.",
@@ -114,6 +113,10 @@ var errorMessages = map[string]string{
 	"not_builtin_provider":        "Only a built-in provider can be reset to its catalog definition.",
 	"invalid_endpoints":           "The provider endpoint catalog is empty or malformed.",
 	"impact_requires_acknowledge": "Routes still reference this record. Review the impact and confirm the deletion.",
+	"approval_not_pending":        "The approval is not pending.",
+	"approval_expired":            "The approval has expired.",
+	"trajectory_not_open":         "The trajectory is not open.",
+	"trajectory_busy":             "A call is still running on this trajectory.",
 
 	"invalid_rule":       "The rule is invalid.",
 	"rule_limit_reached": "The project has reached its rule limit.",
@@ -128,4 +131,13 @@ var errorMessages = map[string]string{
 	"invalid_operation":  "The operation filter is not recognized.",
 	"invalid_purpose":    "The purpose filter is not recognized.",
 	"invalid_outcome":    "The outcome filter is not recognized.",
+}
+
+// ErrorMessages returns a copy of the public error catalogue for the documentation generator.
+func ErrorMessages() map[string]string {
+	messages := make(map[string]string, len(errorMessages))
+	for code, message := range errorMessages {
+		messages[code] = message
+	}
+	return messages
 }

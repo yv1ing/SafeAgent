@@ -16,12 +16,12 @@ import (
 // auxiliaryCall is the event stream of one auxiliary endpoint call. It is a standalone trajectory:
 // it never joins an agent session and ends with the call.
 type auxiliaryCall struct {
-	recorder  *Recorder
-	project   *entity.Project
-	principal string
-	rules     []redact.Rule
-	scope     *redact.Scope
-	started   time.Time
+	recorder        *Recorder
+	project         *entity.Project
+	rules           []redact.Rule
+	scope           *redact.Scope
+	started         time.Time
+	responseSegment string
 }
 
 func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity, operation classify.Operation, input Request, publicModel string) (*auxiliaryCall, *model.Error) {
@@ -53,17 +53,23 @@ func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity
 	engine, rules, err := pipeline.redactionEngine(ctx, identity.Project)
 	if err != nil {
 		failure := internal("rules_unavailable", "The redaction rules are unavailable.")
-		_ = pipeline.endAuxiliary(ctx, &auxiliaryCall{recorder: recorder, project: identity.Project, started: now}, failure)
+		if audit := pipeline.endAuxiliary(ctx, &auxiliaryCall{recorder: recorder, project: identity.Project, started: now}, failure); audit != nil {
+			return nil, audit
+		}
 		return nil, failure
 	}
 	policy, version, err := pipeline.compiledPolicy(ctx, identity.Project.ID)
 	if err == nil {
 		rulesJSON, _ := json.Marshal(rules)
 		recorder.SetPolicy(version, policy.Hash(), identity.Project.RulesVersion, trajectory.ContentHash(rulesJSON), rules)
+	} else {
+		// The auxiliary call is not gated, so it continues; the missing policy version stays visible
+		// in the warning rather than being silently replaced by a zero version.
+		pipeline.logger.Warn("auxiliary policy could not be compiled", "project", identity.Project.ID, "error", err)
 	}
 	return &auxiliaryCall{
 		recorder: recorder, project: identity.Project, rules: rules, scope: engine.NewScope(),
-		principal: identity.AgentKey.ID, started: now,
+		started: now,
 	}, nil
 }
 
@@ -96,6 +102,15 @@ func (pipeline *Pipeline) beginLifecycle(ctx context.Context, identity *Identity
 	return auxiliary, nil
 }
 
+// recordResponse stores the auxiliary response body as a segment so the projection has a terminal
+// content reference instead of only a request.
+func (auxiliary *auxiliaryCall) recordResponse(content []byte) {
+	if len(content) == 0 {
+		return
+	}
+	auxiliary.responseSegment = auxiliary.recorder.Segment(trajectory.NewID("evt"), content, "application/json", trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate)
+}
+
 func (pipeline *Pipeline) endAuxiliary(ctx context.Context, auxiliary *auxiliaryCall, failure *model.Error) *model.Error {
 	if auxiliary == nil {
 		return failure
@@ -110,7 +125,7 @@ func (pipeline *Pipeline) endAuxiliary(ctx context.Context, auxiliary *auxiliary
 		code = failure.Code
 		record.ErrorCode = code
 	}
-	err := auxiliary.recorder.Finish(ctx, settled.state, string(settled.outcome), code, nil, nil, "", record.DurationMilliseconds, 0, nil, nil, nil, false, false, false, failure != nil && failure.Class == model.ClassPolicy, "")
+	err := auxiliary.recorder.Finish(ctx, settled.state, string(settled.outcome), code, nil, nil, "", record.DurationMilliseconds, 0, nil, nil, nil, false, false, false, failure != nil && failure.Class == model.ClassPolicy, auxiliary.responseSegment)
 	if err != nil {
 		pipeline.logger.Error("auxiliary call could not be recorded", "call", record.ID, "error", err)
 		return internal("audit_unavailable", "The auxiliary call could not be recorded.")

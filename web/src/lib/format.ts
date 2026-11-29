@@ -12,7 +12,11 @@ export function formatLimit(value: number | undefined, unlimited: string) {
 
 export function formatTokens(value: number) {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  if (value >= 1_000) {
+    const thousands = value / 1_000;
+    if (Number(thousands.toFixed(1)) >= 1_000) return `${(value / 1_000_000).toFixed(1)}M`;
+    return `${thousands.toFixed(1)}k`;
+  }
   return String(value);
 }
 
@@ -57,6 +61,7 @@ export function formatDate(value: string | undefined, locale: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString(locale, {
+    ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -65,11 +70,17 @@ export function formatDate(value: string | undefined, locale: string) {
   });
 }
 
-export function formatBucket(value: string, locale: string, withDate: boolean) {
+export type BucketGranularity = '15m' | '1h' | '6h' | '1d';
+
+// Buckets shorter than six hours live inside one day of the 24h view, so only the clock time is
+// shown. Six-hour buckets span a day boundary, and daily buckets are a date, so those carry the
+// date themselves. The granularity decides the layout; the timestamp suffix does not.
+export function formatBucket(value: string, locale: string, bucket: BucketGranularity) {
   const date = new Date(value);
+  const withDate = bucket === '6h' || bucket === '1d';
   return date.toLocaleString(locale, {
     ...(withDate ? { month: 'short', day: 'numeric' } : {}),
-    ...(withDate && value.endsWith('T00:00:00Z') ? {} : { hour: '2-digit', minute: '2-digit' }),
+    ...(bucket === '1d' ? {} : { hour: '2-digit', minute: '2-digit' }),
   });
 }
 

@@ -12,12 +12,9 @@ type Start struct {
 	AgentKeyID        string        `json:"agent_key_id"`
 	SessionID         string        `json:"session_id,omitempty"`
 	Goal              string        `json:"goal,omitempty"`
-	Harness           string        `json:"harness,omitempty"`
 	Lane              classify.Lane `json:"lane"`
 	Model             string        `json:"model,omitempty"`
 	Operation         string        `json:"operation,omitempty"`
-	PolicyVersion     int64         `json:"policy_version,omitempty"`
-	PolicyHash        string        `json:"policy_hash,omitempty"`
 	CoverageThreshold float64       `json:"coverage_threshold"`
 	StartedAt         time.Time     `json:"started_at"`
 }
@@ -289,7 +286,6 @@ type ResponseDeleted struct {
 type CaptureHeartbeat struct {
 	Recorder  string     `json:"recorder"`
 	Placement string     `json:"placement"`
-	Attested  bool       `json:"attested"`
 	Coverage  []Boundary `json:"coverage"`
 	Sequence  int64      `json:"sequence"`
 	Gap       int64      `json:"gap,omitempty"`

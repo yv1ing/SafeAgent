@@ -78,7 +78,7 @@ function ProjectSettingsForm({ project }: { project: ConsoleProjectView }) {
             onClick={() =>
               update.mutate({
                 ...draft,
-                default_route_id: draft.default_route_id || undefined,
+                default_route_id: draft.default_route_id,
                 version: project.version,
               })
             }
@@ -306,8 +306,8 @@ export function ProjectSettingsPage() {
   return (
     <Page>
       <PageHeader title={t.common.settings} description={t.projects.settingsDescription} />
-      <ProjectSettingsForm key={project.version} project={project} />
-      {user.administrator && <DecisionModelForm projectId={project.id} />}
+      <ProjectSettingsForm key={`${project.id}:${project.version}`} project={project} />
+      {user.administrator && <DecisionModelForm key={project.id} projectId={project.id} />}
       {user.administrator && <DeleteProject project={project} />}
     </Page>
   );

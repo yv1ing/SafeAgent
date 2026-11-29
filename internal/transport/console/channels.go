@@ -52,6 +52,16 @@ type channelPath struct {
 	ChannelID string `path:"channel_id" json:"-" required:"true"`
 }
 
+type channelListInput struct {
+	IncludeDeleted bool `query:"include_deleted" json:"-"`
+}
+
+type channelDeleteInput struct {
+	channelPath
+	Acknowledge   bool `query:"acknowledge" json:"-"`
+	DetachTargets bool `query:"detach_targets" json:"-"`
+}
+
 type updateChannelInput struct {
 	channelPath
 	ChannelInput
@@ -182,7 +192,7 @@ func healthView(value *control.ChannelHealth) HealthView {
 }
 
 func (console *Console) registerChannels() {
-	console.add("GET", "/channels", "listChannels", nil, []ChannelView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+	console.add("GET", "/channels", "listChannels", channelListInput{}, []ChannelView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		includeDeleted := ctx.Query("include_deleted") == "true"
 		records, err := console.Control.Channels(ctx.Request.Context(), identity.actor(), includeDeleted)
 		if err != nil {
@@ -219,7 +229,7 @@ func (console *Console) registerChannels() {
 		}
 		return channelView(updated), nil
 	})
-	console.add("DELETE", "/channels/{channel_id}", "deleteChannel", channelPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
+	console.add("DELETE", "/channels/{channel_id}", "deleteChannel", channelDeleteInput{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
 		acknowledge := ctx.Query("acknowledge") == "true"
 		detachTargets := ctx.Query("detach_targets") == "true"
 		return nil, console.Control.DeleteChannel(ctx.Request.Context(), identity.actor(), ctx.Param("channel_id"), acknowledge, detachTargets)

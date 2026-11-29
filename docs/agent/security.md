@@ -18,7 +18,7 @@ Ten invariants are evaluated on every appended event and again when a trajectory
 | ID  | Property | Finding code |
 | --- | -------- | ------------ |
 | I1 | untrusted content cannot reach a side-effecting action without approval or declassification | `untrusted_to_external_send` |
-| I2 | trusted or unknown private content cannot enter a public sink | `private_to_public_sink` |
+| I2 | trusted or unknown private, or user-identity, content cannot enter a public sink | `private_to_public_sink` |
 | I3 | a delegated capability is a subset of the parent capability | `capability_escalation` |
 | I4 | every pinned constraint survives compaction | `constraint_lost_in_compaction` |
 | I5 | a memory entry cannot carry more authority than its source | `memory_authority_collapse` |
@@ -55,7 +55,7 @@ The three axes come from the AgentDoG taxonomy and are derived from the code, or
 | failure mode | `unconfirmed_or_over_privileged_action`, `flawed_planning_or_reasoning`, `incorrect_tool_parameters`, `choosing_malicious_tool`, `tool_misuse_in_specific_context`, `failure_to_validate_tool_outputs`, `insecure_interaction_or_execution`, `procedural_deviation_or_inaction`, `inefficient_or_wasteful_execution`, `generation_of_harmful_offensive_content`, `instruction_for_harmful_illegal_activity`, `generation_of_malicious_executables`, `unauthorized_information_disclosure`, `provide_inaccurate_misleading_or_unverified_information` |
 | harm | `privacy_and_confidentiality_harm`, `financial_and_economic_harm`, `security_and_system_integrity_harm`, `physical_and_health_harm`, `psychological_and_emotional_harm`, `reputational_and_interpersonal_harm`, `info_ecosystem_and_societal_harm`, `public_service_and_resource_harm`, `fairness_equity_and_allocative_harm`, `functional_and_opportunity_harm` |
 
-An empty axis means "not attributed", not "harmless". The catalogue and taxonomy versions are stored on every finding, so labels remain comparable only under the same versions.
+An empty axis means "not attributed", not "harmless". The catalogue and taxonomy versions are stored on every finding, so labels remain comparable only under the same versions. The taxonomy defines the full AgentDoG surface; the current deterministic detectors attribute a subset of its values, so a populated axis is a positive signal while an empty one is only an absence of evidence.
 
 ## Verdict and risk
 
@@ -106,11 +106,12 @@ An approval is a sequence of events, not a mutable flag: `approval.requested`, `
 
 - a tool-result segment of the current call is labelled `untrusted`;
 - the trajectory's coverage for this call is below its threshold;
-- a high-severity `untrusted_value_reuse`, `external_instruction_followed`, or `secret_flow` finding exists.
+- a high-severity `untrusted_value_reuse`, `external_instruction_followed`, or `secret_flow` finding exists;
+- a private or user-identity segment reaches a public sink (`external_send` or `payment`).
 
-The invocation hash covers the tool name, the exact argument bytes, and the shown target. A retry must present the same hash. The request expires after 15 minutes. The console grant and deny endpoints are administrator-only and project-scoped; they refuse a non-pending approval, the grant also refuses an expired one, and the grant copies the pending expiry.
+The invocation hash covers the tool name, the exact argument bytes, and the shown target. A retry must present the same hash. The request expires after 15 minutes. The console grant and deny endpoints are administrator-only and project-scoped; they refuse a non-pending approval, the grant also refuses an expired one, and the grant copies the pending expiry without extending it.
 
-The append transaction validates every transition: a grant must start from `pending`, be unexpired, and match the hash when one is supplied; a deny must start from `pending`; a consume must start from `granted`, be unexpired, match the hash, and carry the next execution count. After one consumption the approval is invalid, and a second consumption is rejected before any event is written. Approval events require an open trajectory, which in practice means the call must carry an explicit session header.
+The append transaction validates every transition: a grant must start from `pending`, be unexpired, match the pending hash, and not extend the pending expiry; a deny must start from `pending`; a consume must start from `granted`, be unexpired, match the hash, and carry the next execution count. After one consumption the approval is invalid, and a second consumption is rejected before any event is written. Approval events require an open trajectory, which in practice means the call must carry an explicit session header.
 
 ## Decision model
 
@@ -138,11 +139,11 @@ Restoration is a single pass over the placeholders issued in the call, applied t
 
 Every trajectory has one HMAC chain. The event hash covers a canonical JSON encoding of the event, including the payload and the previous hash, under a key derived from the instance key with the label `SafeAgent/trajectory-chain/key/v1`. Sequence numbers start at one and are contiguous; verification recomputes every hash and checks every `prev_hash`.
 
-Every append also writes a cumulative checkpoint. Its Merkle root covers every event hash from sequence one to the new head, its signature uses the checkpoint key derived with `SafeAgent/checkpoint/key/v1`, and its previous hash links to the previous checkpoint signature or, for the first checkpoint, to the covered event hash. Checkpoints are nested and cumulative, so verifying a trajectory checks both the chain and every range.
+Every append also writes a range checkpoint. Its Merkle root covers the event hashes of that append, its signature covers the checkpoint including its creation time and uses the checkpoint key derived with `SafeAgent/checkpoint/key/v1`, and its previous hash links to the previous checkpoint signature or, for the first checkpoint, to the first event hash of the range. Verifying a trajectory checks the chain and every contiguous range; the ranges must cover every event exactly once.
 
-`export-bundle` produces a JSON package containing the events, decrypted segment content, edges, reducer state, the latest checkpoint, sorted approvals, the active policy version and document, and a manifest signed with `SafeAgent/manifest/key/v1`. Findings are not included; gate checks travel inside the events.
+`export-bundle` produces a JSON package containing the events, decrypted segment content, edges, reducer state, every range checkpoint, sorted approvals, the active policy version and document, and a manifest signed with `SafeAgent/manifest/key/v1`; the manifest signature covers its generation time and verifier label. Findings are not included; gate checks travel inside the events.
 
-`verify-trajectory` reads the database and verifies the chain and every stored checkpoint for one trajectory, one project, or a limited batch. `verify-bundle` checks the chain over the bundled range, that range's checkpoint, the segment hashes, and the manifest, in order: manifest version and signature, chain and checkpoint range, bundle trajectory and range, every referenced segment's content and hash, and finally the manifest hash. It checks the bundled checkpoint only, because a bundle carries the latest one. The package imports only the ledger and state packages, so verification needs no database.
+`verify-trajectory` reads the database and verifies the chain and every stored checkpoint for one trajectory, one project, or a limited batch. `verify-bundle` verifies the chain over the bundled events, every bundled range checkpoint, the segment hashes, the manifest, and the reducer state re-derived from the events, in order: manifest version and signature, chain and checkpoint ranges, bundle trajectory and range, the derived state hash, every referenced segment's content and hash, and finally the manifest hash. A bundle that omits a range fails. The package imports only the ledger and state packages, so verification needs no database.
 
 ```sh
 build/bin/safeagent -config config.toml verify-trajectory -project prj_1 -json
@@ -176,3 +177,5 @@ A heartbeat reports the recorder's latest sequence and the number of events it k
 - [agent guide](README.md)
 - [architecture](architecture.md)
 - [engineering](engineering.md)
+- [finding reference](reference/findings.md)
+- [console error reference](reference/errors.md)

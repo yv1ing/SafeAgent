@@ -31,12 +31,11 @@ CREATE TABLE IF NOT EXISTS projects (
     concurrency integer NOT NULL DEFAULT 0,
     daily_token_quota bigint NOT NULL DEFAULT 0,
     default_max_output_tokens integer NOT NULL DEFAULT 0,
-    stream_review_bytes integer NOT NULL DEFAULT 0,
+    stream_review_bytes integer NOT NULL DEFAULT 8192,
     stream_review_timeout_ms integer NOT NULL DEFAULT 300,
     coverage_threshold double precision NOT NULL DEFAULT 0.9,
     default_route_id text NOT NULL DEFAULT '',
     rules_version bigint NOT NULL DEFAULT 0,
-    active_policy_version bigint NOT NULL DEFAULT 0,
     version bigint NOT NULL DEFAULT 1,
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT projects_retention CHECK (retention_days BETWEEN 1 AND 3650),
@@ -231,7 +230,6 @@ CREATE TABLE IF NOT EXISTS trajectory_events (
     inputs jsonb NOT NULL DEFAULT '[]',
     outputs jsonb NOT NULL DEFAULT '[]',
     checks jsonb NOT NULL DEFAULT '[]',
-    snapshot jsonb,
     capture jsonb NOT NULL DEFAULT '{}',
     payload jsonb NOT NULL,
     prev_hash text NOT NULL,
@@ -296,7 +294,6 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     merkle_root text NOT NULL,
     signature text NOT NULL,
     prev_hash text NOT NULL,
-    witness_ref text,
     created_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS checkpoints_trajectory ON checkpoints (trajectory_id, to_seq DESC);
@@ -393,6 +390,7 @@ CREATE TABLE IF NOT EXISTS calls (
     )),
     CONSTRAINT calls_resolution CHECK (resolution IN ('','exact','alias','explicit','fallback'))
 );
+CREATE INDEX IF NOT EXISTS calls_created ON calls (created_at);
 CREATE INDEX IF NOT EXISTS calls_project_created ON calls (project_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS calls_project_lane_created ON calls (project_id, lane, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS calls_project_operation ON calls (project_id, operation, created_at DESC);

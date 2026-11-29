@@ -10,6 +10,7 @@ import {
 } from '../../api/generated/trajectories/trajectories';
 import { useCurrentUser, useProjectId } from '../../app/context';
 import { DataTable } from '../../components/data/DataTable';
+import { OutcomeBadge, SeverityBadge, StateBadge } from '../../components/feedback/Badges';
 import { JsonView } from '../../components/feedback/JsonView';
 import { GraphView } from '../../components/graph/GraphView';
 import { QueryState } from '../../components/feedback/QueryState';
@@ -243,7 +244,7 @@ export function TrajectoryPage() {
                   {
                     key: 'state',
                     header: t.trajectory.state,
-                    cell: (call) => <Badge>{call.state}</Badge>,
+                    cell: (call) => <StateBadge state={call.state} />,
                   },
                   {
                     key: 'model',
@@ -253,7 +254,7 @@ export function TrajectoryPage() {
                   {
                     key: 'outcome',
                     header: t.trajectory.outcome,
-                    cell: (call) => call.outcome || '—',
+                    cell: (call) => (call.outcome ? <OutcomeBadge outcome={call.outcome} /> : '—'),
                   },
                   {
                     key: 'duration',
@@ -284,17 +285,7 @@ export function TrajectoryPage() {
                 <ul className="divide-y text-xs">
                   {detail.findings.map((finding) => (
                     <li key={finding.id} className="flex flex-wrap items-center gap-2 p-3">
-                      <Badge
-                        tone={
-                          finding.severity === 'high'
-                            ? 'danger'
-                            : finding.severity === 'medium'
-                              ? 'warning'
-                              : 'neutral'
-                        }
-                      >
-                        {finding.severity}
-                      </Badge>
+                      <SeverityBadge severity={finding.severity} />
                       <span className="font-mono">{finding.code}</span>
                       <span className="text-muted">
                         {finding.invariant} · {finding.transfer}
@@ -320,13 +311,15 @@ export function TrajectoryPage() {
               <CardHeader
                 title={t.call.events}
                 actions={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setShowPayload((value) => !value)}
-                  >
-                    {showPayload ? t.call.shownView : t.call.rawView}
-                  </Button>
+                  user.administrator ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setShowPayload((value) => !value)}
+                    >
+                      {showPayload ? t.call.shownView : t.call.rawView}
+                    </Button>
+                  ) : undefined
                 }
               />
               <ul className="divide-y text-xs">

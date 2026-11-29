@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { getListChannelsQueryKey } from '../../api/generated/channels/channels';
 import {
   connectProvider,
+  getConfigurationImpact,
   getGetConfigurationHealthQueryKey,
   getGetConfigurationImpactQueryKey,
-  getGetConfigurationImpactUrl,
 } from '../../api/generated/configuration/configuration';
 import type { ConsoleImpactView } from '../../api/generated/models';
 import { getListModelsQueryKey } from '../../api/generated/models/models';
@@ -21,7 +21,6 @@ import type {
   ConsoleProviderInput,
   ConsoleUpdateProviderInput,
 } from '../../api/generated/models';
-import { request } from '../../api/client';
 import { useLocale } from '../../i18n';
 import { useConsoleMutation } from '../../lib/mutation';
 
@@ -83,13 +82,13 @@ export function useConnectProvider() {
 export function useConfigurationImpact(target: { channelId: string } | { modelId: string } | null) {
   const params =
     target && 'channelId' in target
-      ? `channel_id=${encodeURIComponent(target.channelId)}`
+      ? { channel_id: target.channelId }
       : target
-        ? `model_id=${encodeURIComponent(target.modelId)}`
-        : '';
+        ? { model_id: target.modelId }
+        : {};
   return useQuery<ConsoleImpactView>({
-    queryKey: [...getGetConfigurationImpactQueryKey(), target],
-    enabled: params !== '',
-    queryFn: () => request<ConsoleImpactView>(`${getGetConfigurationImpactUrl()}?${params}`),
+    queryKey: getGetConfigurationImpactQueryKey(params),
+    enabled: target !== null,
+    queryFn: () => getConfigurationImpact(params),
   });
 }

@@ -33,9 +33,6 @@ func (peer Peer) Unseal(item *model.Item) []model.Loss {
 		return []model.Loss{unverified("tool arguments no longer match the call the signature was issued for")}
 	}
 	*signature = opened
-	if item.Kind == model.ItemReasoning && item.Text() == "" && opened.Text != "" {
-		item.Parts = append(item.Parts, model.Part{Kind: model.PartReasoningText, Text: opened.Text})
-	}
 	return nil
 }
 

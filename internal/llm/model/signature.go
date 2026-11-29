@@ -21,7 +21,6 @@ type Signature struct {
 	Model      string `json:"m,omitempty"`
 	Blob       string `json:"b"`
 	TextDigest string `json:"d,omitempty"`
-	Text       string `json:"-"`
 }
 
 type signaturePayload struct {
@@ -30,7 +29,7 @@ type signaturePayload struct {
 	Model      string `json:"m,omitempty"`
 	Blob       string `json:"b"`
 	TextDigest string `json:"d,omitempty"`
-	Text       string `json:"t,omitempty"`
+	Binding    string `json:"x,omitempty"`
 }
 
 func TextDigest(text string) string {
@@ -38,8 +37,10 @@ func TextDigest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func SealSignature(secret []byte, signature Signature) (string, error) {
-	payload, err := json.Marshal(signaturePayload{Version: signaturePrefix, Vendor: string(signature.Vendor), Model: signature.Model, Blob: signature.Blob, TextDigest: signature.TextDigest, Text: signature.Text})
+// SealSignature authenticates a signature envelope. Binding ties the envelope to the caller context
+// (the agent key today), so a signature issued to one tenant cannot be replayed by another.
+func SealSignature(secret []byte, binding string, signature Signature) (string, error) {
+	payload, err := json.Marshal(signaturePayload{Version: signaturePrefix, Vendor: string(signature.Vendor), Model: signature.Model, Blob: signature.Blob, TextDigest: signature.TextDigest, Binding: binding})
 	if err != nil {
 		return "", err
 	}
@@ -51,7 +52,7 @@ func SealSignature(secret []byte, signature Signature) (string, error) {
 	return base64.StdEncoding.EncodeToString(raw), nil
 }
 
-func OpenSignature(secret []byte, encoded string) (Signature, bool) {
+func OpenSignature(secret []byte, binding, encoded string) (Signature, bool) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
 	if err != nil || len(raw) < len(signaturePrefix)+1+signatureMACBytes {
 		return Signature{}, false
@@ -71,7 +72,10 @@ func OpenSignature(secret []byte, encoded string) (Signature, bool) {
 	if decoded.Version != signaturePrefix || decoded.Blob == "" {
 		return Signature{}, false
 	}
-	return Signature{Vendor: Vendor(decoded.Vendor), Model: decoded.Model, Blob: decoded.Blob, TextDigest: decoded.TextDigest, Text: decoded.Text}, true
+	if subtle.ConstantTimeCompare([]byte(decoded.Binding), []byte(binding)) != 1 {
+		return Signature{}, false
+	}
+	return Signature{Vendor: Vendor(decoded.Vendor), Model: decoded.Model, Blob: decoded.Blob, TextDigest: decoded.TextDigest}, true
 }
 
 func signatureMAC(secret, payload []byte) []byte {

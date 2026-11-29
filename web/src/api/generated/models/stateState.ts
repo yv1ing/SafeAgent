@@ -10,6 +10,7 @@ import type { StateObligation } from './stateObligation.ts';
 import type { StateRisk } from './stateRisk.ts';
 import type { StateStateActions } from './stateStateActions.ts';
 import type { StateStateApprovals } from './stateStateApprovals.ts';
+import type { StateStateDeletedResponses } from './stateStateDeletedResponses.ts';
 import type { StateStateLabels } from './stateStateLabels.ts';
 import type { StateStateMemories } from './stateStateMemories.ts';
 
@@ -21,6 +22,7 @@ export interface StateState {
   capture_gaps?: number;
   coverage?: number;
   coverage_threshold?: number;
+  deleted_responses?: StateStateDeletedResponses;
   expected_boundaries?: number;
   goal?: string;
   head_event?: string;
@@ -36,6 +38,7 @@ export interface StateState {
   policy_version?: number;
   project_id?: string;
   redaction_rules?: unknown;
+  registry_hash?: string;
   risk?: StateRisk;
   rules_hash?: string;
   rules_version?: number;

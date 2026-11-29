@@ -54,3 +54,11 @@ func TestInstanceKeyIsNotReadFromTheEnvironment(t *testing.T) {
 		t.Fatal("an environment variable must not satisfy the instance key")
 	}
 }
+
+func TestMetricsListenMustBeAnAddress(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32)))
+	body := "database_url = \"postgres://localhost/test\"\ninstance_key = \"" + key + "\"\nmetrics_listen = \"not-an-address\"\n"
+	if _, err := config.Load(writeConfig(t, body)); err == nil {
+		t.Fatal("an invalid metrics address was accepted")
+	}
+}

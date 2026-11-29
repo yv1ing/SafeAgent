@@ -31,8 +31,10 @@ import type {
   ConsoleHealthView,
   ConsoleImportModelsView,
   ConsoleUpdateChannelInput,
+  DeleteChannelParams,
   DiscoverChannelModelsBody,
   ImportChannelModelsBody,
+  ListChannelsParams,
 } from '../models';
 
 import { request } from '../../client.ts';
@@ -83,36 +85,52 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getListChannelsUrl = () => {
-  return `/console/api/channels`;
+export const getListChannelsUrl = (params?: ListChannelsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/channels?${stringifiedParams}`
+    : `/console/api/channels`;
 };
 
 export const listChannels = async (
+  params?: ListChannelsParams,
   options?: Parameters<typeof request>[1],
 ): Promise<ConsoleChannelView[]> => {
-  return request<ConsoleChannelView[]>(getListChannelsUrl(), {
+  return request<ConsoleChannelView[]>(getListChannelsUrl(params), {
     ...options,
     method: 'GET',
   });
 };
 
-export const getListChannelsQueryKey = () => {
-  return [`/console/api/channels`] as const;
+export const getListChannelsQueryKey = (params?: ListChannelsParams) => {
+  return [`/console/api/channels`, ...(params ? [params] : [])] as const;
 };
 
 export const getListChannelsQueryOptions = <
   TData = Awaited<ReturnType<typeof listChannels>>,
   TError = ConsoleAPIError,
->(options?: {
-  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listChannels>>, TError, TData>>;
-  request?: SecondParameter<typeof request>;
-}) => {
+>(
+  params?: ListChannelsParams,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listChannels>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+) => {
   const { query: queryOptions, request: requestOptions } = options ?? {};
 
-  const queryKey = queryOptions?.queryKey ?? getListChannelsQueryKey();
+  const queryKey = queryOptions?.queryKey ?? getListChannelsQueryKey(params);
 
   const queryFn: QueryFunction<Awaited<ReturnType<typeof listChannels>>> = ({ signal }) =>
-    listChannels({ signal, ...requestOptions });
+    listChannels(params, { signal, ...requestOptions });
 
   return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
     Awaited<ReturnType<typeof listChannels>>,
@@ -128,6 +146,7 @@ export function useListChannels<
   TData = Awaited<ReturnType<typeof listChannels>>,
   TError = ConsoleAPIError,
 >(
+  params: undefined | ListChannelsParams,
   options: {
     query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listChannels>>, TError, TData>> &
       Pick<
@@ -146,6 +165,7 @@ export function useListChannels<
   TData = Awaited<ReturnType<typeof listChannels>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListChannelsParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listChannels>>, TError, TData>> &
       Pick<
@@ -164,6 +184,7 @@ export function useListChannels<
   TData = Awaited<ReturnType<typeof listChannels>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListChannelsParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listChannels>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
@@ -174,13 +195,14 @@ export function useListChannels<
   TData = Awaited<ReturnType<typeof listChannels>>,
   TError = ConsoleAPIError,
 >(
+  params?: ListChannelsParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listChannels>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-  const queryOptions = getListChannelsQueryOptions(options);
+  const queryOptions = getListChannelsQueryOptions(params, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;
@@ -267,15 +289,28 @@ export const useCreateChannel = <TError = ConsoleAPIError, TContext = unknown>(
 > => {
   return useMutation(getCreateChannelMutationOptions(options), queryClient);
 };
-export const getDeleteChannelUrl = (channelId: string) => {
-  return `/console/api/channels/${channelId}`;
+export const getDeleteChannelUrl = (channelId: string, params?: DeleteChannelParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/channels/${channelId}?${stringifiedParams}`
+    : `/console/api/channels/${channelId}`;
 };
 
 export const deleteChannel = async (
   channelId: string,
+  params?: DeleteChannelParams,
   options?: Parameters<typeof request>[1],
 ): Promise<void> => {
-  return request<void>(getDeleteChannelUrl(channelId), {
+  return request<void>(getDeleteChannelUrl(channelId, params), {
     ...options,
     method: 'DELETE',
   });
@@ -311,9 +346,9 @@ export const getDeleteChannelMutationOptions = <
     Awaited<ReturnType<typeof deleteChannel>>,
     DeleteChannelMutationVariables
   > = (props) => {
-    const { channelId } = props ?? {};
+    const { channelId, params } = props ?? {};
 
-    return deleteChannel(channelId, requestOptions);
+    return deleteChannel(channelId, params, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -322,7 +357,7 @@ export const getDeleteChannelMutationOptions = <
 export type DeleteChannelMutationResult = NonNullable<Awaited<ReturnType<typeof deleteChannel>>>;
 
 export type DeleteChannelMutationError = ConsoleAPIError;
-export type DeleteChannelMutationVariables = { channelId: string };
+export type DeleteChannelMutationVariables = { channelId: string; params?: DeleteChannelParams };
 
 export const useDeleteChannel = <TError = ConsoleAPIError, TContext = unknown>(
   options?: {

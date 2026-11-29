@@ -2207,9 +2207,6 @@
       },
       "ConsoleProjectView": {
         "properties": {
-          "active_policy_version": {
-            "type": "integer"
-          },
           "auxiliary_retention_days": {
             "description": "Days auxiliary calls are kept; 0 keeps them as long as the project retention",
             "type": "integer"
@@ -2288,7 +2285,6 @@
           "stream_review_bytes",
           "stream_review_timeout_ms",
           "coverage_threshold",
-          "active_policy_version",
           "version",
           "created_at"
         ],
@@ -3809,8 +3805,11 @@
             },
             "type": "array"
           },
-          "checkpoint": {
-            "$ref": "#/components/schemas/EvidenceCheckpoint"
+          "checkpoints": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceCheckpoint"
+            },
+            "type": "array"
           },
           "edges": {
             "items": {
@@ -3876,9 +3875,6 @@
             "type": "integer"
           },
           "trajectory_id": {
-            "type": "string"
-          },
-          "witness_ref": {
             "type": "string"
           }
         },
@@ -4102,6 +4098,12 @@
           "coverage_threshold": {
             "type": "number"
           },
+          "deleted_responses": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
           "expected_boundaries": {
             "type": "integer"
           },
@@ -4154,6 +4156,9 @@
             "type": "string"
           },
           "redaction_rules": {},
+          "registry_hash": {
+            "type": "string"
+          },
           "risk": {
             "$ref": "#/components/schemas/StateRisk"
           },
@@ -4181,9 +4186,6 @@
       },
       "TrajectoryCapture": {
         "properties": {
-          "attested": {
-            "type": "boolean"
-          },
           "coverage": {
             "items": {
               "type": "string"
@@ -4324,9 +4326,6 @@
           "seq": {
             "type": "integer"
           },
-          "snapshot": {
-            "$ref": "#/components/schemas/TrajectorySnapshot"
-          },
           "trajectory_id": {
             "type": "string"
           }
@@ -4339,29 +4338,6 @@
             "type": "string"
           },
           "segment": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "TrajectorySnapshot": {
-        "properties": {
-          "cache": {
-            "type": "string"
-          },
-          "environment": {
-            "type": "string"
-          },
-          "memory": {
-            "type": "string"
-          },
-          "opaque": {
-            "type": "boolean"
-          },
-          "session": {
-            "type": "string"
-          },
-          "transcript": {
             "type": "string"
           }
         },
@@ -4387,6 +4363,15 @@
     "/console/api/channels": {
       "get": {
         "operationId": "listChannels",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4469,6 +4454,20 @@
       "delete": {
         "operationId": "deleteChannel",
         "parameters": [
+          {
+            "in": "query",
+            "name": "acknowledge",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "detach_targets",
+            "schema": {
+              "type": "boolean"
+            }
+          },
           {
             "in": "path",
             "name": "channel_id",
@@ -5093,6 +5092,22 @@
     "/console/api/configuration/impact": {
       "get": {
         "operationId": "getConfigurationImpact",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "channel_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5204,6 +5219,29 @@
     "/console/api/models": {
       "get": {
         "operationId": "listModels",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unassociated",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5334,6 +5372,20 @@
       "delete": {
         "operationId": "deleteModel",
         "parameters": [
+          {
+            "in": "query",
+            "name": "acknowledge",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "detach_targets",
+            "schema": {
+              "type": "boolean"
+            }
+          },
           {
             "in": "path",
             "name": "model_id",
@@ -6961,6 +7013,13 @@
         "operationId": "listRoutes",
         "parameters": [
           {
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "in": "path",
             "name": "project_id",
             "required": true,
@@ -7827,6 +7886,13 @@
         "operationId": "denyApproval",
         "parameters": [
           {
+            "in": "query",
+            "name": "reason",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "project_id",
             "required": true,
@@ -8423,6 +8489,15 @@
     "/console/api/providers": {
       "get": {
         "operationId": "listProviders",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,8 +69,12 @@ func (store *Store) Trajectories(ctx context.Context, projectID string, filter T
 }
 
 func (store *Store) TrajectoryEvents(ctx context.Context, projectID, trajectoryID string) ([]trajectory.Event, error) {
+	return trajectoryEvents(ctx, store.DB, projectID, trajectoryID)
+}
+
+func trajectoryEvents(ctx context.Context, db bun.IDB, projectID, trajectoryID string) ([]trajectory.Event, error) {
 	rows := []entity.TrajectoryEvent{}
-	if err := store.DB.NewSelect().Model(&rows).
+	if err := db.NewSelect().Model(&rows).
 		Where("trajectory_id = ? AND project_id = ?", trajectoryID, projectID).
 		Order("seq ASC").Scan(ctx); err != nil {
 		return nil, err
@@ -86,8 +91,12 @@ func (store *Store) TrajectoryEvents(ctx context.Context, projectID, trajectoryI
 }
 
 func (store *Store) TrajectoryState(ctx context.Context, projectID, trajectoryID string) (*state.State, error) {
+	return trajectoryState(ctx, store.DB, projectID, trajectoryID)
+}
+
+func trajectoryState(ctx context.Context, db bun.IDB, projectID, trajectoryID string) (*state.State, error) {
 	row := new(entity.TrajectoryStateRow)
-	if err := store.DB.NewSelect().Model(row).Where("trajectory_id = ? AND project_id = ?", trajectoryID, projectID).Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(row).Where("trajectory_id = ? AND project_id = ?", trajectoryID, projectID).Scan(ctx); err != nil {
 		return nil, missing(err)
 	}
 	current := state.New(trajectoryID, projectID)
@@ -101,8 +110,12 @@ func (store *Store) TrajectoryState(ctx context.Context, projectID, trajectoryID
 }
 
 func (store *Store) SegmentsOfTrajectory(ctx context.Context, projectID, trajectoryID string) ([]entity.Segment, error) {
+	return segmentsOfTrajectory(ctx, store.DB, projectID, trajectoryID)
+}
+
+func segmentsOfTrajectory(ctx context.Context, db bun.IDB, projectID, trajectoryID string) ([]entity.Segment, error) {
 	rows := []entity.Segment{}
-	if err := store.DB.NewRaw(`SELECT s.* FROM segments s
+	if err := db.NewRaw(`SELECT s.* FROM segments s
 			WHERE s.trajectory_id = ? AND EXISTS (
 				SELECT 1 FROM trajectory_summaries t WHERE t.id = s.trajectory_id AND t.project_id = ?
 			) ORDER BY s.created_at ASC`, trajectoryID, projectID).Scan(ctx, &rows); err != nil {
@@ -127,12 +140,16 @@ func (store *Store) Segment(ctx context.Context, projectID, trajectoryID, segmen
 }
 
 func (store *Store) SegmentContent(ctx context.Context, trajectoryID, segmentID string) ([]byte, string, error) {
+	return store.segmentContent(ctx, store.DB, trajectoryID, segmentID)
+}
+
+func (store *Store) segmentContent(ctx context.Context, db bun.IDB, trajectoryID, segmentID string) ([]byte, string, error) {
 	row := new(entity.Segment)
-	if err := store.DB.NewSelect().Model(row).Where("trajectory_id = ? AND id = ?", trajectoryID, segmentID).Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(row).Where("trajectory_id = ? AND id = ?", trajectoryID, segmentID).Scan(ctx); err != nil {
 		return nil, "", missing(err)
 	}
 	blob := new(entity.Blob)
-	if err := store.DB.NewSelect().Model(blob).Where("hash = ?", row.BytesRef).Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(blob).Where("hash = ?", row.BytesRef).Scan(ctx); err != nil {
 		return nil, "", missing(err)
 	}
 	content := blob.Bytes
@@ -147,8 +164,12 @@ func (store *Store) SegmentContent(ctx context.Context, trajectoryID, segmentID 
 }
 
 func (store *Store) EdgesOfTrajectory(ctx context.Context, projectID, trajectoryID string) ([]trajectory.Edge, error) {
+	return edgesOfTrajectory(ctx, store.DB, projectID, trajectoryID)
+}
+
+func edgesOfTrajectory(ctx context.Context, db bun.IDB, projectID, trajectoryID string) ([]trajectory.Edge, error) {
 	rows := []entity.Edge{}
-	if err := store.DB.NewRaw(`SELECT e.* FROM edges e
+	if err := db.NewRaw(`SELECT e.* FROM edges e
 			WHERE e.trajectory_id = ? AND EXISTS (
 				SELECT 1 FROM trajectory_summaries t WHERE t.id = e.trajectory_id AND t.project_id = ?
 			) ORDER BY e.relation ASC`, trajectoryID, projectID).Scan(ctx, &rows); err != nil {
@@ -170,19 +191,35 @@ func (store *Store) FindingsOfTrajectory(ctx context.Context, projectID, traject
 }
 
 func (store *Store) CheckpointsOfTrajectory(ctx context.Context, trajectoryID string) ([]entity.Checkpoint, error) {
+	return checkpointsOfTrajectory(ctx, store.DB, trajectoryID)
+}
+
+func checkpointsOfTrajectory(ctx context.Context, db bun.IDB, trajectoryID string) ([]entity.Checkpoint, error) {
 	rows := []entity.Checkpoint{}
-	if err := store.DB.NewSelect().Model(&rows).Where("trajectory_id = ?", trajectoryID).Order("to_seq ASC").Scan(ctx); err != nil {
+	if err := db.NewSelect().Model(&rows).Where("trajectory_id = ?", trajectoryID).Order("to_seq ASC").Scan(ctx); err != nil {
 		return nil, err
 	}
 	return rows, nil
 }
 
 func (store *Store) VerifyTrajectory(ctx context.Context, projectID, trajectoryID string) (trajectory.ChainReport, error) {
-	summary, err := store.Trajectory(ctx, projectID, trajectoryID)
-	if err != nil {
-		return trajectory.ChainReport{Status: trajectory.StatusUnavailable, Error: "trajectory_unavailable"}, err
+	var report trajectory.ChainReport
+	err := store.DB.RunInTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(ctx context.Context, tx bun.Tx) error {
+		var verifyErr error
+		report, verifyErr = store.verifyTrajectory(ctx, tx, projectID, trajectoryID)
+		return verifyErr
+	})
+	return report, err
+}
+
+// verifyTrajectory reads the event log and its checkpoints from one snapshot. A live append between
+// two separate reads would otherwise look like a broken checkpoint range.
+func (store *Store) verifyTrajectory(ctx context.Context, db bun.IDB, projectID, trajectoryID string) (trajectory.ChainReport, error) {
+	summary := new(entity.TrajectorySummary)
+	if err := db.NewSelect().Model(summary).Where("id = ? AND project_id = ?", trajectoryID, projectID).Scan(ctx); err != nil {
+		return trajectory.ChainReport{Status: trajectory.StatusUnavailable, Error: "trajectory_unavailable"}, missing(err)
 	}
-	events, err := store.TrajectoryEvents(ctx, projectID, trajectoryID)
+	events, err := trajectoryEvents(ctx, db, projectID, trajectoryID)
 	if err != nil {
 		return trajectory.ChainReport{Status: trajectory.StatusUnavailable, Error: "events_unavailable"}, err
 	}
@@ -192,19 +229,14 @@ func (store *Store) VerifyTrajectory(ctx context.Context, projectID, trajectoryI
 	if events[0].Seq != 1 {
 		return trajectory.ChainReport{Status: trajectory.StatusIncomplete, Events: int64(len(events)), Error: "pruned_range"}, nil
 	}
-	checkpoints, err := store.CheckpointsOfTrajectory(ctx, trajectoryID)
-	if err != nil || len(checkpoints) == 0 {
+	checkpoints, err := checkpointsOfTrajectory(ctx, db, trajectoryID)
+	if err != nil {
+		return trajectory.ChainReport{Status: trajectory.StatusUnavailable, Events: int64(len(events)), Error: "checkpoints_unavailable"}, err
+	}
+	if len(checkpoints) == 0 {
 		return trajectory.ChainReport{Status: trajectory.StatusIncomplete, Events: int64(len(events)), Error: "checkpoint_missing"}, nil
 	}
-	converted := make([]evidence.Checkpoint, 0, len(checkpoints))
-	for _, checkpoint := range checkpoints {
-		converted = append(converted, evidence.Checkpoint{
-			ID: checkpoint.ID, TrajectoryID: checkpoint.TrajectoryID, FromSeq: checkpoint.FromSeq,
-			ToSeq: checkpoint.ToSeq, MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature,
-			PrevHash: checkpoint.PrevHash, WitnessRef: checkpoint.WitnessRef, CreatedAt: checkpoint.CreatedAt,
-		})
-	}
-	verification := evidence.VerifyCheckpoints(events, converted, store.Secret)
+	verification := evidence.VerifyCheckpoints(events, evidenceCheckpoints(checkpoints), store.Secret)
 	if !verification.Valid {
 		return trajectory.ChainReport{Status: trajectory.StatusBroken, Events: int64(len(events)), Error: verification.Failures[0]}, nil
 	}
@@ -215,17 +247,38 @@ func (store *Store) VerifyTrajectory(ctx context.Context, projectID, trajectoryI
 	return report, nil
 }
 
+func evidenceCheckpoints(checkpoints []entity.Checkpoint) []evidence.Checkpoint {
+	converted := make([]evidence.Checkpoint, 0, len(checkpoints))
+	for _, checkpoint := range checkpoints {
+		converted = append(converted, evidence.Checkpoint{
+			ID: checkpoint.ID, TrajectoryID: checkpoint.TrajectoryID, FromSeq: checkpoint.FromSeq,
+			ToSeq: checkpoint.ToSeq, MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature,
+			PrevHash: checkpoint.PrevHash, CreatedAt: checkpoint.CreatedAt,
+		})
+	}
+	return converted
+}
+
 // RebuildTrajectory deletes every projection of a trajectory and replays the log. It is the only
 // write path for projections outside Append, and it never touches trajectory_events.
 func (store *Store) RebuildTrajectory(ctx context.Context, projectID, trajectoryID string) error {
-	events, err := store.TrajectoryEvents(ctx, projectID, trajectoryID)
-	if err != nil {
-		return err
-	}
-	if len(events) == 0 {
-		return ErrTrajectoryNotFound
-	}
 	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Take the writer lock before reading the log: an append that commits while a stale range
+		// is replayed would otherwise be overwritten by projections computed from fewer events.
+		summary := new(entity.TrajectorySummary)
+		if err := tx.NewSelect().Model(summary).Where("id = ? AND project_id = ?", trajectoryID, projectID).For("UPDATE").Scan(ctx); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrTrajectoryNotFound
+			}
+			return err
+		}
+		events, err := trajectoryEvents(ctx, tx, projectID, trajectoryID)
+		if err != nil {
+			return err
+		}
+		if len(events) == 0 {
+			return ErrTrajectoryNotFound
+		}
 		if _, err := tx.NewDelete().Model((*entity.Finding)(nil)).Where("trajectory_id = ?", trajectoryID).Exec(ctx); err != nil {
 			return err
 		}
@@ -236,10 +289,6 @@ func (store *Store) RebuildTrajectory(ctx context.Context, projectID, trajectory
 			return err
 		}
 		if _, err := tx.NewDelete().Model((*entity.TrajectoryStateRow)(nil)).Where("trajectory_id = ?", trajectoryID).Exec(ctx); err != nil {
-			return err
-		}
-		summary := new(entity.TrajectorySummary)
-		if err := tx.NewSelect().Model(summary).Where("id = ?", trajectoryID).For("UPDATE").Scan(ctx); err != nil {
 			return err
 		}
 		current := state.New(trajectoryID, projectID)
@@ -283,35 +332,52 @@ func (store *Store) RebuildTrajectory(ctx context.Context, projectID, trajectory
 // EvidenceBundle returns a portable bundle for an event range. Segment content is included so a
 // verifier can recompute every segment id without the database.
 func (store *Store) EvidenceBundle(ctx context.Context, projectID, trajectoryID string) (evidence.Bundle, error) {
-	events, err := store.TrajectoryEvents(ctx, projectID, trajectoryID)
+	var bundle evidence.Bundle
+	err := store.DB.RunInTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(ctx context.Context, tx bun.Tx) error {
+		built, err := store.evidenceBundle(ctx, tx, projectID, trajectoryID)
+		if err != nil {
+			return err
+		}
+		bundle = built
+		return nil
+	})
+	return bundle, err
+}
+
+// evidenceBundle reads every part of the bundle from one snapshot so an append that lands during
+// the export cannot produce events without their segment, checkpoint, or state.
+func (store *Store) evidenceBundle(ctx context.Context, db bun.IDB, projectID, trajectoryID string) (evidence.Bundle, error) {
+	events, err := trajectoryEvents(ctx, db, projectID, trajectoryID)
 	if err != nil {
 		return evidence.Bundle{}, err
 	}
 	if len(events) == 0 {
 		return evidence.Bundle{}, ErrTrajectoryNotFound
 	}
-	segments, err := store.SegmentsOfTrajectory(ctx, projectID, trajectoryID)
+	segments, err := segmentsOfTrajectory(ctx, db, projectID, trajectoryID)
 	if err != nil {
 		return evidence.Bundle{}, err
 	}
 	bundleSegments := make([]evidence.Segment, 0, len(segments))
 	for _, segment := range segments {
-		content, _, err := store.SegmentContent(ctx, trajectoryID, segment.ID)
+		content, _, err := store.segmentContent(ctx, db, trajectoryID, segment.ID)
 		if err != nil {
 			return evidence.Bundle{}, fmt.Errorf("segment %s: %w", segment.ID, err)
 		}
 		bundleSegments = append(bundleSegments, evidence.Segment{ID: segment.ID, MediaType: segment.MediaType, Content: content, Integrity: segment.Integrity, Confidentiality: segment.Confidentiality})
 	}
-	edges, err := store.EdgesOfTrajectory(ctx, projectID, trajectoryID)
+	edges, err := edgesOfTrajectory(ctx, db, projectID, trajectoryID)
 	if err != nil {
 		return evidence.Bundle{}, err
 	}
-	checkpoints, err := store.CheckpointsOfTrajectory(ctx, trajectoryID)
-	if err != nil || len(checkpoints) == 0 {
+	checkpoints, err := checkpointsOfTrajectory(ctx, db, trajectoryID)
+	if err != nil {
+		return evidence.Bundle{}, err
+	}
+	if len(checkpoints) == 0 {
 		return evidence.Bundle{}, errors.New("the trajectory has no checkpoint")
 	}
-	checkpoint := checkpoints[len(checkpoints)-1]
-	current, err := store.TrajectoryState(ctx, projectID, trajectoryID)
+	current, err := trajectoryState(ctx, db, projectID, trajectoryID)
 	if err != nil {
 		return evidence.Bundle{}, err
 	}
@@ -323,13 +389,14 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, trajectoryID 
 	policy := evidence.Policy{}
 	if current.PolicyVersion > 0 {
 		policy.Version, policy.Hash = current.PolicyVersion, current.PolicyHash
-		if version, err := store.PolicyVersion(ctx, projectID, current.PolicyVersion); err == nil {
-			policy.Rules = version.Document
+		version, err := policyVersion(ctx, db, projectID, current.PolicyVersion)
+		if err != nil {
+			return evidence.Bundle{}, fmt.Errorf("policy version %d: %w", current.PolicyVersion, err)
 		}
+		policy.Rules = version.Document
 	}
 	return evidence.Build(trajectoryID, events, bundleSegments, edges, current,
-		evidence.Checkpoint{ID: checkpoint.ID, TrajectoryID: checkpoint.TrajectoryID, FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq, MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature, PrevHash: checkpoint.PrevHash, WitnessRef: checkpoint.WitnessRef, CreatedAt: checkpoint.CreatedAt},
-		approvals, policy, store.Secret), nil
+		evidenceCheckpoints(checkpoints), approvals, policy, store.Secret), nil
 }
 
 func (store *Store) AppendApproval(ctx context.Context, projectID, trajectoryID, actor, eventKind string, payload any) error {

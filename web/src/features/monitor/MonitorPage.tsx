@@ -16,10 +16,16 @@ import { Card, CardHeader } from '../../components/ui/card';
 import { Empty } from '../../components/ui/empty';
 import { Skeleton } from '../../components/ui/skeleton';
 import { interpolate, useLocale } from '../../i18n';
-import { formatBucket, formatDate, formatNumber } from '../../lib/format';
+import { formatBucket, formatDate, formatNumber, type BucketGranularity } from '../../lib/format';
 import { usePollingInterval } from '../../hooks/usePolling';
 
 const windows: GetMonitorWindow[] = ['24h', '7d', '30d'];
+
+const bucketOf: Record<GetMonitorWindow, BucketGranularity> = {
+  '24h': '1h',
+  '7d': '6h',
+  '30d': '1d',
+};
 
 export function MonitorPage() {
   const { t, locale } = useLocale();
@@ -55,7 +61,7 @@ export function MonitorPage() {
       <QueryState query={monitor} loading={<Skeleton className="h-96" />}>
         {(snapshot) => {
           const rows = snapshot.series.map((bucket) => ({
-            time: formatBucket(bucket.start, locale, timeWindow !== '24h'),
+            time: formatBucket(bucket.start, locale, bucketOf[timeWindow]),
             requests: bucket.requests,
             errors: bucket.errors,
             blocked: bucket.blocked,

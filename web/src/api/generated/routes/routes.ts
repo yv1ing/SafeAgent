@@ -26,6 +26,7 @@ import type {
   ConsoleCreateRouteInput,
   ConsoleRouteView,
   ConsoleUpdateRouteInput,
+  ListRoutesParams,
 } from '../models';
 
 import { request } from '../../client.ts';
@@ -76,22 +77,35 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export const getListRoutesUrl = (projectId: string) => {
-  return `/console/api/projects/${projectId}/routes`;
+export const getListRoutesUrl = (projectId: string, params?: ListRoutesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/projects/${projectId}/routes?${stringifiedParams}`
+    : `/console/api/projects/${projectId}/routes`;
 };
 
 export const listRoutes = async (
   projectId: string,
+  params?: ListRoutesParams,
   options?: Parameters<typeof request>[1],
 ): Promise<ConsoleRouteView[]> => {
-  return request<ConsoleRouteView[]>(getListRoutesUrl(projectId), {
+  return request<ConsoleRouteView[]>(getListRoutesUrl(projectId, params), {
     ...options,
     method: 'GET',
   });
 };
 
-export const getListRoutesQueryKey = (projectId: string) => {
-  return [`/console/api/projects/${projectId}/routes`] as const;
+export const getListRoutesQueryKey = (projectId: string, params?: ListRoutesParams) => {
+  return [`/console/api/projects/${projectId}/routes`, ...(params ? [params] : [])] as const;
 };
 
 export const getListRoutesQueryOptions = <
@@ -99,6 +113,7 @@ export const getListRoutesQueryOptions = <
   TError = ConsoleAPIError,
 >(
   projectId: string,
+  params?: ListRoutesParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listRoutes>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
@@ -106,10 +121,10 @@ export const getListRoutesQueryOptions = <
 ) => {
   const { query: queryOptions, request: requestOptions } = options ?? {};
 
-  const queryKey = queryOptions?.queryKey ?? getListRoutesQueryKey(projectId);
+  const queryKey = queryOptions?.queryKey ?? getListRoutesQueryKey(projectId, params);
 
   const queryFn: QueryFunction<Awaited<ReturnType<typeof listRoutes>>> = ({ signal }) =>
-    listRoutes(projectId, { signal, ...requestOptions });
+    listRoutes(projectId, params, { signal, ...requestOptions });
 
   return {
     queryKey,
@@ -129,6 +144,7 @@ export function useListRoutes<
   TError = ConsoleAPIError,
 >(
   projectId: string,
+  params: undefined | ListRoutesParams,
   options: {
     query: Partial<UseQueryOptions<Awaited<ReturnType<typeof listRoutes>>, TError, TData>> &
       Pick<
@@ -148,6 +164,7 @@ export function useListRoutes<
   TError = ConsoleAPIError,
 >(
   projectId: string,
+  params?: ListRoutesParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listRoutes>>, TError, TData>> &
       Pick<
@@ -167,6 +184,7 @@ export function useListRoutes<
   TError = ConsoleAPIError,
 >(
   projectId: string,
+  params?: ListRoutesParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listRoutes>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
@@ -178,13 +196,14 @@ export function useListRoutes<
   TError = ConsoleAPIError,
 >(
   projectId: string,
+  params?: ListRoutesParams,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof listRoutes>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-  const queryOptions = getListRoutesQueryOptions(projectId, options);
+  const queryOptions = getListRoutesQueryOptions(projectId, params, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;

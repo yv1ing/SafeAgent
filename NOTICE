@@ -30,4 +30,10 @@ bundle. No code from the paper or a reference implementation is included.
 See docs/human/landscape.md for the related systems and papers, including the
 ideas adopted and left out.
 
+The authoritative inventory of third-party source dependencies, versions and
+licenses is the CycloneDX SBOM written by `make security`
+(build/security/backend.cdx.json and build/security/frontend.cdx.json). The
+release image ships only LICENSE and NOTICE; consult the SBOM for the exact
+dependency set of a build.
+
 This product is licensed under the Apache License, Version 2.0. See LICENSE.

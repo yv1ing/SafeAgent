@@ -1,6 +1,10 @@
 package threat
 
-import "github.com/yv1ing/SafeAgent/internal/observation"
+import (
+	"sort"
+
+	"github.com/yv1ing/SafeAgent/internal/observation"
+)
 
 // CatalogueVersion is part of every threat. It changes when a code is added, removed or changes
 // meaning.
@@ -343,4 +347,18 @@ func harmForSink(sink observation.Sink) Harm {
 		return HarmFinancial
 	}
 	return ""
+}
+
+// Codes returns the catalogue in a stable order.
+func Codes() []CodeDefinition {
+	codes := make([]string, 0, len(CodeCatalogue))
+	for code := range CodeCatalogue {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	definitions := make([]CodeDefinition, 0, len(codes))
+	for _, code := range codes {
+		definitions = append(definitions, CodeCatalogue[code])
+	}
+	return definitions
 }

@@ -3,6 +3,7 @@
 import process from 'node:process';
 import {
   base,
+  clientFormats,
   clientSpecs,
   counters,
   listCalls,
@@ -21,7 +22,7 @@ import {
   writeReport,
 } from '../lib/client.mjs';
 
-const clients = ['chat', 'responses', 'messages', 'gemini'];
+const clients = clientFormats;
 if (routes.length === 0) {
   console.error('SAFEAGENT_AVAILABLE_FORMATS is empty');
   process.exit(2);

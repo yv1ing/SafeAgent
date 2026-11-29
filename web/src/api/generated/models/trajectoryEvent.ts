@@ -8,7 +8,6 @@
 import type { TrajectoryCapture } from './trajectoryCapture.ts';
 import type { TrajectoryCheck } from './trajectoryCheck.ts';
 import type { TrajectoryRef } from './trajectoryRef.ts';
-import type { TrajectorySnapshot } from './trajectorySnapshot.ts';
 
 export interface TrajectoryEvent {
   action_id?: string;
@@ -28,6 +27,5 @@ export interface TrajectoryEvent {
   principal?: string;
   project_id?: string;
   seq?: number;
-  snapshot?: TrajectorySnapshot;
   trajectory_id?: string;
 }

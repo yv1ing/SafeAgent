@@ -6,8 +6,6 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 )
 
-const defaultMessagesMaxTokens = 8192
-
 func generationConfig(root map[string]any) map[string]any {
 	config := model.Object(root["generationConfig"])
 	if config == nil {
@@ -34,8 +32,8 @@ func EncodeParams(request *model.Request, target model.Format, root map[string]a
 			generationConfig(root)["maxOutputTokens"] = *request.MaxOutputTokens
 		}
 	} else if target == model.Messages {
-		root["max_tokens"] = defaultMessagesMaxTokens
-		losses = append(losses, model.Loss{Path: "max_output_tokens", Code: model.LossDefaultTokenLimit, Detail: "Messages requires a token limit; 8192 was applied", To: target})
+		root["max_tokens"] = model.DefaultMaxOutputTokens
+		losses = append(losses, model.Loss{Path: "max_output_tokens", Code: model.LossDefaultTokenLimit, Detail: "Messages requires a token limit; the default was applied", To: target})
 	}
 	compat := profile.Compat
 	setSampling := func(chatKey, geminiKey string, value any) {

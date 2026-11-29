@@ -9,28 +9,6 @@ func New() Codec { return Codec{} }
 
 func (Codec) Format() model.Format { return model.Responses }
 
-func (Codec) BaseCapability() model.Capability {
-	return model.Capability{
-		Format: model.Responses,
-		Media: model.MediaCapability{
-			ImageURL: true, ImageData: true, ImageFileID: true,
-			DocumentURL: true, DocumentData: true, DocumentFileID: true,
-		},
-		Tools: model.ToolCapability{
-			Custom: true, CustomGrammar: true, Strict: true, Parallel: true,
-			ServerCapabilities: []string{"web_search", "code_execution"},
-		},
-		Reasoning:     model.ReasoningCapability{Full: true, Summary: true, Signatures: true},
-		Citations:     true,
-		StopSequences: false,
-		StreamUsage:   true,
-		Refusal:       true,
-		MultiChoice:   false,
-		NativeCount:   true,
-		ToolArgStream: true,
-	}
-}
-
 var requestKeys = []string{
 	"model", "previous_response_id", "stream", "instructions", "input", "max_output_tokens",
 	"temperature", "top_p", "parallel_tool_calls", "tools", "tool_choice", "reasoning.effort",

@@ -32,7 +32,8 @@ func (state *call) blockReviewedStream(session *stream.Session, upstream *upstre
 func (state *call) recordBlockedResponse(response *model.Response, ledger model.Ledger, failure *model.Error, upstream *upstreamCall) *model.Error {
 	state.recordResponse(response, ledger, responseMeta{Blocked: true})
 	state.applyLossHeaders(ledger.Losses)
-	if !state.settle(failure, response.Usage, upstream.endpoint.model) {
+	if err := state.settle(failure, response.Usage, upstream.endpoint.model); err != nil {
+		state.pipeline.logger.Error("blocked response could not be settled", "call", state.recorder.Call().ID, "error", err)
 		failure = internal("audit_unavailable", "The response could not be recorded.")
 	}
 	state.reply(failure)
@@ -41,6 +42,7 @@ func (state *call) recordBlockedResponse(response *model.Response, ledger model.
 
 func (state *call) completeStream(session *stream.Session, upstream *upstreamCall) (attemptResult, *model.Error) {
 	journal := session.Journal()
+	state.streamCommitted = session.Committed()
 	if journal.Failure() != nil {
 		if !session.Committed() {
 			session.Close()
@@ -65,13 +67,13 @@ func (state *call) completeStream(session *stream.Session, upstream *upstreamCal
 			state.failStream(session, upstream, failure)
 		} else {
 			session.Close()
-			state.finish(failure)
+			return attemptEnded, state.finish(failure)
 		}
 		return attemptEnded, failure
 	}
 	ledger := state.ledger(journal)
-	state.recordResponse(response, ledger, responseMeta{Committed: true, Identify: true, Stored: state.responseStore()})
-	if !state.settle(nil, response.Usage, upstream.endpoint.model) {
+	state.recordResponse(response, ledger, responseMeta{Identify: true, Stored: state.responseStore()})
+	if err := state.settle(nil, response.Usage, upstream.endpoint.model); err != nil {
 		failure := internal("audit_unavailable", "The response could not be recorded.")
 		if session.Committed() {
 			session.StageFailure(failure)
@@ -100,13 +102,11 @@ func (state *call) finishStream(session *stream.Session, upstream *upstreamCall,
 	state.streamCommitted = session.Committed()
 	state.streamTruncated = failure != nil && failure.Code == "upstream_stream_truncated"
 	ledger := state.ledger(session.Journal())
-	state.recordResponse(response, ledger, responseMeta{
-		Committed: state.streamCommitted,
-		Partial:   state.streamCommitted,
-		Truncated: state.streamTruncated,
-	})
-	if !state.settle(failure, response.Usage, upstream.endpoint.model) {
-		state.pipeline.logger.Error("failed stream could not be sealed", "call", state.recorder.Call().ID)
+	state.recordResponse(response, ledger, responseMeta{})
+	if err := state.settle(failure, response.Usage, upstream.endpoint.model); err != nil {
+		state.pipeline.logger.Error("failed stream could not be settled", "call", state.recorder.Call().ID, "error", err)
+		failure = internal("audit_unavailable", "The call could not be recorded.")
+		session.StageFailure(failure)
 	}
 	session.WriteStaged()
 }
@@ -151,17 +151,17 @@ func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, 
 	}
 	payload, losses, err := state.coder.EncodeResponse(response, state.clientPeer())
 	if err != nil {
-		return attemptEnded, internal("encode_failed", "The response could not be encoded.")
+		return attemptEnded, state.finish(internal("encode_failed", "The response could not be encoded."))
 	}
 	state.failureLedger.Losses = append(state.failureLedger.Losses, losses...)
 	if limit := state.pipeline.settings.MaxResponseBytes; limit > 0 && int64(len(payload)) > limit {
-		return attemptEnded, failure("upstream_failure", model.ClassTransient, "response_too_large", "The upstream response exceeded the size limit.", http.StatusBadGateway)
+		return attemptEnded, state.finish(failure("upstream_failure", model.ClassTransient, "response_too_large", "The upstream response exceeded the size limit.", http.StatusBadGateway))
 	}
 	state.recordFirstToken()
 	ledger := model.Ledger{Losses: mergeLosses(state.failureLedger.Losses, nil), Repairs: mergeRepairs(state.failureLedger.Repairs, nil)}
 	state.recordResponse(response, ledger, responseMeta{Identify: true, Stored: state.responseStore()})
 	state.applyLossHeaders(ledger.Losses)
-	if !state.settle(nil, response.Usage, upstream.endpoint.model) {
+	if err := state.settle(nil, response.Usage, upstream.endpoint.model); err != nil {
 		failure := internal("audit_unavailable", "The response could not be recorded.")
 		state.reply(failure)
 		return attemptEnded, failure
@@ -283,12 +283,9 @@ func (state *call) ledger(journal *model.Journal) model.Ledger {
 }
 
 type responseMeta struct {
-	Committed bool
-	Partial   bool
-	Truncated bool
-	Blocked   bool
-	Identify  bool
-	Stored    bool
+	Blocked  bool
+	Identify bool
+	Stored   bool
 }
 
 func (state *call) recordResponse(response *model.Response, ledger model.Ledger, meta responseMeta) {

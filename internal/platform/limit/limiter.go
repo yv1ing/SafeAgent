@@ -29,9 +29,10 @@ type window struct {
 }
 
 type Limiter struct {
-	mu      sync.Mutex
-	windows map[string]*window
-	clock   func() time.Time
+	mu          sync.Mutex
+	windows     map[string]*window
+	nextCleanup time.Time
+	clock       func() time.Time
 }
 
 func New(clock func() time.Time) *Limiter {
@@ -47,10 +48,14 @@ func (limiter *Limiter) Acquire(limits ...Scoped) (func(), error) {
 	limiter.mu.Lock()
 	defer limiter.mu.Unlock()
 	now := limiter.clock()
-	for scope, entry := range limiter.windows {
-		if entry.active == 0 && now.Sub(entry.started) > 2*time.Minute {
-			delete(limiter.windows, scope)
+	// Amortize the expired-window sweep: it is a full map scan that must not run on every call.
+	if !now.Before(limiter.nextCleanup) {
+		for scope, entry := range limiter.windows {
+			if entry.active == 0 && now.Sub(entry.started) > 2*time.Minute {
+				delete(limiter.windows, scope)
+			}
 		}
+		limiter.nextCleanup = now.Add(time.Minute)
 	}
 	for _, scoped := range limits {
 		entry := limiter.entry(scoped.Scope, now)

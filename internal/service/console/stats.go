@@ -32,8 +32,10 @@ var bucketLengths = map[string]time.Duration{
 // defaultBuckets is the bucket length a window uses when the caller names none.
 var defaultBuckets = map[string]string{"24h": bucketQuarter, "7d": bucketSixHours, "30d": bucketDay}
 
-// ChannelHealth is the live breaker state of one channel model format.
-type ChannelHealth struct {
+// SeriesHealth is the project-facing health of one channel model format in a traffic series. It is
+// deliberately distinct from control.ChannelHealth, which the administrator channel page uses for
+// the process-local breaker state.
+type SeriesHealth struct {
 	ChannelID   string
 	ChannelName string
 	ModelID     string
@@ -55,7 +57,7 @@ type StatsSeries struct {
 	Window string
 	Bucket string
 	Series entity.Series
-	Health []ChannelHealth
+	Health []SeriesHealth
 }
 
 // resolveBucket picks the bucket for a window and rejects combinations that would draw too few or
@@ -116,7 +118,7 @@ func (service *StatsService) Series(ctx context.Context, actor access.Actor, pro
 	if err != nil {
 		return nil, access.Translate(err)
 	}
-	health, err := service.health(ctx, projectID)
+	health, err := service.seriesHealth(ctx, projectID)
 	if err != nil {
 		return nil, access.Translate(err)
 	}
@@ -126,13 +128,13 @@ func (service *StatsService) Series(ctx context.Context, actor access.Actor, pro
 // health walks the project's route targets. A route target names a channel, a catalog model and
 // optionally one format; the formats a target may serve are derived from the provider endpoints and
 // the model kind, exactly like the runtime resolver does.
-func (service *StatsService) health(ctx context.Context, projectID string) ([]ChannelHealth, error) {
+func (service *StatsService) seriesHealth(ctx context.Context, projectID string) ([]SeriesHealth, error) {
 	routes, err := service.store.Routes(ctx, projectID, false)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[[3]string]bool{}
-	health := []ChannelHealth{}
+	health := []SeriesHealth{}
 	for _, route := range routes {
 		if !route.Route.Enabled {
 			continue
@@ -159,7 +161,7 @@ func (service *StatsService) health(ctx context.Context, projectID string) ([]Ch
 					continue
 				}
 				seen[key] = true
-				health = append(health, ChannelHealth{
+				health = append(health, SeriesHealth{
 					ChannelID: target.Channel.ID, ChannelName: target.Channel.Name,
 					ModelID: target.Model.ID, ModelName: target.Model.UpstreamName, Format: format,
 					Health: service.selector.Health(target.Channel.ID, target.Model.ID, format),

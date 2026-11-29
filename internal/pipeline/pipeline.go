@@ -117,15 +117,16 @@ func persistenceContext() (context.Context, context.CancelFunc) {
 
 // Envelope seals reasoning signatures towards clients so they can be verified when echoed back.
 type Envelope struct {
-	Secret []byte
+	Secret  []byte
+	Binding string
 }
 
 func (envelope Envelope) Seal(signature model.Signature) (string, error) {
-	return model.SealSignature(envelope.Secret, signature)
+	return model.SealSignature(envelope.Secret, envelope.Binding, signature)
 }
 
 func (envelope Envelope) Open(encoded string) (model.Signature, bool) {
-	return model.OpenSignature(envelope.Secret, encoded)
+	return model.OpenSignature(envelope.Secret, envelope.Binding, encoded)
 }
 
 // endpoint is one enabled format of one channel with its catalog defaults and operator overrides.

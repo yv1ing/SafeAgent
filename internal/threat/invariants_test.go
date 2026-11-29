@@ -11,7 +11,7 @@ import (
 
 func event(t *testing.T, kind trajectory.Kind, payload any) *trajectory.Event {
 	t.Helper()
-	return &trajectory.Event{ID: trajectory.NewID("evt"), Kind: kind, At: time.Now().UTC(), Payload: trajectory.Marshal(payload)}
+	return &trajectory.Event{ID: trajectory.NewID("evt"), Kind: kind, At: time.Now().UTC(), Payload: trajectory.MustMarshal(payload)}
 }
 
 func TestUntrustedInputToExternalSendRequiresApproval(t *testing.T) {
@@ -60,6 +60,16 @@ func TestMemoryMayLoseAuthority(t *testing.T) {
 	event := event(t, trajectory.KindMemoryWrite, trajectory.MemoryWrite{EntryID: "m1", SourceSegments: []string{"seg_1"}, Authority: trajectory.IntegrityUntrusted})
 	if has(threat.EvaluateInvariants(before, &after, event), threat.CodeMemoryAuthorityCollapse) {
 		t.Fatal("a memory write that preserves taint was reported as a collapse")
+	}
+}
+
+func TestUserIdentityToPublicSink(t *testing.T) {
+	before := state.New("trj_1", "project_1")
+	before.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityUserIdentity}
+	after := *before
+	event := event(t, trajectory.KindActionProposed, trajectory.ActionProposed{ActionID: "act_1", ActionType: trajectory.ActionTool, Sink: "external_send", InputSegments: []string{"seg_1"}})
+	if !has(threat.EvaluateInvariants(before, &after, event), threat.CodePrivateToPublicSink) {
+		t.Fatal("user identity content to a public sink was not found")
 	}
 }
 

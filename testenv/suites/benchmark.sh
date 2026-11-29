@@ -20,6 +20,7 @@ started=$(date +%s%3N)
 max_p95_ratio=$(jq -r '.benchmark.maxP95OverheadRatio' "$LAB_ROOT/testenv/acceptance.json")
 max_p95_add_ms=$(jq -r '.benchmark.maxP95OverheadMS' "$LAB_ROOT/testenv/acceptance.json")
 min_throughput_ratio=$(jq -r '.benchmark.minThroughputRatio' "$LAB_ROOT/testenv/acceptance.json")
+min_audit_coverage=$(jq -r '.benchmark.minAuditCoverage' "$LAB_ROOT/testenv/acceptance.json")
 max_error_delta_pp=$(jq -r '.benchmark.maxErrorRate * 100' "$LAB_ROOT/testenv/acceptance.json")
 
 if ! curl -fsS "$base/health" >/dev/null; then
@@ -157,7 +158,7 @@ for format in "${formats[@]}"; do
     result=$(scenario_checks "$baseline" "$gateway" "$audit" "$name")
     jq -c --arg format "$format" --argjson stream "$stream" '. + {format:$format,stream:$stream}' <<<"$result" >> "$scenarios"
     coverage=$(jq -r '.audit.coverage' <<<"$result")
-    if awk "BEGIN {exit !($coverage >= 1)}"; then
+    if awk -v coverage="$coverage" -v minimum="$min_audit_coverage" 'BEGIN {exit !(coverage >= minimum)}'; then
       pass "benchmark $name audit coverage"
       bench_passed=$((bench_passed + 1))
     else
@@ -182,7 +183,7 @@ for format in "${formats[@]}"; do
 done
 
 printf '\n=== cross-format sample\n'
-for client in chat responses messages gemini; do
+for client in "${LAB_FORMATS[@]}"; do
   for format in "${formats[@]}"; do
     route_name=${route[$format]}
     no_thinking=$(upstream "$format" NO_THINKING)
@@ -212,12 +213,13 @@ jq -n --argjson scenarios "$(cat "$out/scenarios.json")" --argjson cross "$(cat 
   --arg started_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson duration "$duration" \
   --argjson requests "$requests" --argjson concurrency "$concurrency" --argjson warmup "$warmup" \
   --argjson max_tokens "$max_tokens" --argjson passed "$bench_passed" --argjson failed "$bench_failed" \
+  --argjson min_coverage "$min_audit_coverage" \
   --slurpfile first "$out/gateway-${formats[0]}-json.json" '
   {suite:"benchmark",started_at:$started_at,duration_ms:$duration,
    requests:$requests,concurrency:$concurrency,warmup:$warmup,max_tokens:$max_tokens,
    host:($first[0].host // {}),passed:$passed,failed:$failed,
    scenarios:$scenarios,cross:$cross,
-   failures:[$scenarios[] | select(.audit.coverage < 1) | "\(.label): audit coverage \(.audit.coverage)"]}
+   failures:[$scenarios[] | select(.audit.coverage < $min_coverage) | "\(.label): audit coverage \(.audit.coverage)"]}
   ' > "$LAB_EVIDENCE/benchmark.json"
 
 {

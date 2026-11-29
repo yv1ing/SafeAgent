@@ -44,6 +44,18 @@ func (restorer replaceRestorer) Push(text string) string {
 }
 func (replaceRestorer) Flush() string { return "" }
 
+type holdRestorer struct{ hold string }
+
+func (restorer holdRestorer) Push(text string) string {
+	return strings.TrimSuffix(text, restorer.hold)
+}
+func (restorer holdRestorer) Flush() string { return restorer.hold }
+
+type holdRestorers struct{ hold string }
+
+func (restorers holdRestorers) Text() stream.Restorer { return holdRestorer(restorers) }
+func (restorers holdRestorers) JSON() stream.Restorer { return holdRestorer(restorers) }
+
 type replaceRestorers struct{ from, to string }
 
 func (restorers replaceRestorers) Text() stream.Restorer {
@@ -570,5 +582,35 @@ func TestRawChatForwardsAUsageOnlyChunkWhenRequested(t *testing.T) {
 	feedRawChat(t, session)
 	if body := writer.body.String(); !strings.Contains(body, `"total_tokens":5`) {
 		t.Fatalf("a requested usage chunk must reach the client: %s", body)
+	}
+}
+
+func TestReviewSeesTheFlushedRestorerTail(t *testing.T) {
+	response := &model.Response{
+		Meta:  model.ResponseMeta{ID: "chatcmpl-1", Model: "m"},
+		Items: []model.Item{{Kind: model.ItemMessage, Role: model.RoleAssistant, Parts: []model.Part{{Kind: model.PartText, Text: "safe dangerous"}}}},
+	}
+	writer := &collector{header: http.Header{}}
+	reviewed := ""
+	session := stream.New(stream.Options{
+		Encoder:   chat.New().NewStreamEncoder(response.Meta, codec.Peer{Side: codec.Client, Vendor: model.VendorOpenAI, Model: "m"}),
+		Writer:    writer,
+		Journal:   model.NewJournal(),
+		Restorers: holdRestorers{hold: "dangerous"},
+		Review: func(input stream.ReviewInput) *model.Error {
+			reviewed = input.Text
+			return nil
+		},
+		ReviewBytes: 1 << 10, ReviewTimeout: time.Hour,
+		ResponseID: "chatcmpl-1", ResponseModel: "m", HoldLimit: 1 << 20,
+	})
+	if failure := feed(t, session, response); failure != nil {
+		t.Fatal(failure)
+	}
+	if failure := session.ReviewNow(); failure != nil {
+		t.Fatal(failure)
+	}
+	if !strings.Contains(reviewed, "dangerous") {
+		t.Fatalf("the release review missed the flushed tail: %q", reviewed)
 	}
 }

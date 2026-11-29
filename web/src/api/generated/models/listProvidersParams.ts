@@ -6,11 +6,6 @@
  * OpenAPI spec version: 0.2.0
  */
 
-export interface TrajectorySnapshot {
-  cache?: string;
-  environment?: string;
-  memory?: string;
-  opaque?: boolean;
-  session?: string;
-  transcript?: string;
-}
+export type ListProvidersParams = {
+  include_deleted?: boolean;
+};
