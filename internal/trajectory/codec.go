@@ -22,8 +22,6 @@ const (
 	chainKeyLabel  = "SafeAgent/trajectory-chain/key/v1"
 )
 
-var ErrInvalidPayload = errors.New("trajectory: invalid event payload")
-
 func Canonicalize(raw []byte) ([]byte, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -155,14 +153,13 @@ func Sign(event *Event, secret []byte) error {
 	event.Inputs = nonNilRefs(event.Inputs)
 	event.Outputs = nonNilRefs(event.Outputs)
 	event.Checks = nonNilChecks(event.Checks)
-	event.Obligations = nonNilObligations(event.Obligations)
 	material, err := marshalCanonical(hashMaterial{
 		Algorithm: chainAlgorithm, Version: chainVersion,
 		ID: event.ID, Trajectory: event.TrajectoryID, ProjectID: event.ProjectID,
 		Seq: event.Seq, Kind: event.Kind, Boundary: event.Boundary, Actor: event.Actor,
 		Principal: event.Principal, CallID: event.CallID, ActionID: event.ActionID,
 		AtMicros: event.At.UnixMicro(), Inputs: event.Inputs, Outputs: event.Outputs,
-		Auth: event.Auth, Checks: event.Checks, Obligations: event.Obligations,
+		Checks:   event.Checks,
 		Snapshot: event.Snapshot, Capture: event.Capture, Payload: event.Payload,
 		PrevHash: event.PrevHash,
 	})
@@ -176,28 +173,26 @@ func Sign(event *Event, secret []byte) error {
 }
 
 type hashMaterial struct {
-	Algorithm   string          `json:"alg"`
-	Version     int             `json:"v"`
-	ID          string          `json:"id"`
-	Trajectory  string          `json:"trajectory_id"`
-	ProjectID   string          `json:"project_id"`
-	Seq         int64           `json:"seq"`
-	Kind        Kind            `json:"kind"`
-	Boundary    Boundary        `json:"boundary"`
-	Actor       Actor           `json:"actor"`
-	Principal   string          `json:"principal"`
-	CallID      string          `json:"call_id,omitempty"`
-	ActionID    string          `json:"action_id,omitempty"`
-	AtMicros    int64           `json:"occurred_at_micros"`
-	Inputs      []Ref           `json:"inputs"`
-	Outputs     []Ref           `json:"outputs"`
-	Auth        *Auth           `json:"auth,omitempty"`
-	Checks      []Check         `json:"checks"`
-	Obligations []Obligation    `json:"obligations"`
-	Snapshot    *Snapshot       `json:"snapshot,omitempty"`
-	Capture     Capture         `json:"capture"`
-	Payload     json.RawMessage `json:"payload"`
-	PrevHash    string          `json:"prev_hash"`
+	Algorithm  string          `json:"alg"`
+	Version    int             `json:"v"`
+	ID         string          `json:"id"`
+	Trajectory string          `json:"trajectory_id"`
+	ProjectID  string          `json:"project_id"`
+	Seq        int64           `json:"seq"`
+	Kind       Kind            `json:"kind"`
+	Boundary   Boundary        `json:"boundary"`
+	Actor      Actor           `json:"actor"`
+	Principal  string          `json:"principal"`
+	CallID     string          `json:"call_id,omitempty"`
+	ActionID   string          `json:"action_id,omitempty"`
+	AtMicros   int64           `json:"occurred_at_micros"`
+	Inputs     []Ref           `json:"inputs"`
+	Outputs    []Ref           `json:"outputs"`
+	Checks     []Check         `json:"checks"`
+	Snapshot   *Snapshot       `json:"snapshot,omitempty"`
+	Capture    Capture         `json:"capture"`
+	Payload    json.RawMessage `json:"payload"`
+	PrevHash   string          `json:"prev_hash"`
 }
 
 func VerifyChain(events []Event, secret []byte) ChainReport {
@@ -241,13 +236,6 @@ func nonNilRefs(values []Ref) []Ref {
 func nonNilChecks(values []Check) []Check {
 	if values == nil {
 		return []Check{}
-	}
-	return values
-}
-
-func nonNilObligations(values []Obligation) []Obligation {
-	if values == nil {
-		return []Obligation{}
 	}
 	return values
 }

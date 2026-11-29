@@ -16,7 +16,7 @@ const (
 
 // Series aggregates one project's traffic over [now-window, now] into fixed buckets. Empty buckets are
 // present with zero counts so the caller can chart them without gap handling. Traffic counters use
-// the main lane only; cost keeps the reported cost of side calls because a background call still
+// the main lane only; cost keeps the reported cost of side calls because a side call still
 // spends money.
 func (store *Store) Series(ctx context.Context, projectID string, window, bucket time.Duration) (entity.Series, error) {
 	now := time.Now().UTC()

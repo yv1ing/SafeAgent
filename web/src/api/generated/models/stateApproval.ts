@@ -7,10 +7,10 @@
  */
 
 export interface StateApproval {
+  approver?: string;
   execution_count?: number;
   expires_at?: string;
   id?: string;
   invocation_hash?: string;
-  scope?: string;
   state?: string;
 }

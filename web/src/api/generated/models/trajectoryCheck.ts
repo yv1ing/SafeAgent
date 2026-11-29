@@ -13,6 +13,8 @@ export interface TrajectoryCheck {
   evidence?: string[];
   id?: string;
   kind?: string;
+  origin?: string;
   severity?: string;
+  sink?: string;
   status?: string;
 }

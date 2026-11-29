@@ -4,12 +4,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git jq procps ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
-ARG CLAUDE_CODE_VERSION=latest
-ARG CODEX_VERSION=latest
-ARG GEMINI_CLI_VERSION=latest
-ARG PI_VERSION=latest
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG CLAUDE_CODE_VERSION=2.1.332
+ARG CODEX_VERSION=0.172.0
+ARG GEMINI_CLI_VERSION=0.71.1
+ARG PI_VERSION=0.73.1
 
-RUN npm install --global --no-fund --no-audit \
+RUN npm config set registry "$NPM_REGISTRY" \
+    && npm install --global --no-fund --no-audit --dangerously-allow-all-scripts \
     @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     @openai/codex@${CODEX_VERSION} \
     @google/gemini-cli@${GEMINI_CLI_VERSION} \
@@ -18,7 +20,7 @@ RUN npm install --global --no-fund --no-audit \
 COPY config/codex.toml /home/node/.codex/config.toml
 COPY config/gemini-settings.json /home/node/.gemini/settings.json
 RUN mkdir -p /home/node/.pi/agent /home/node/.cache /home/node/.config /home/node/.local \
-    && printf '#!/bin/sh\nnpm ls -g --depth=0\n' > /usr/local/bin/agent-versions \
+    && printf '#!/bin/sh\nprintf "claude "\nclaude --version\nprintf "codex "\ncodex --version\nprintf "gemini "\ngemini --version\nprintf "pi "\npi --version\nnpm ls -g --depth=0\n' > /usr/local/bin/agent-versions \
     && chmod +x /usr/local/bin/agent-versions \
     && chmod -R 0777 /home/node
 

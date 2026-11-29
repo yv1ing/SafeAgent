@@ -27,7 +27,7 @@ func TestUntrustedInputToExternalSendRequiresApproval(t *testing.T) {
 
 func TestPrivateContentToPublicSink(t *testing.T) {
 	before := state.New("trj_1", "project_1")
-	before.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityUserIdentity}
+	before.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate}
 	after := *before
 	event := event(t, trajectory.KindActionProposed, trajectory.ActionProposed{ActionID: "act_1", ActionType: trajectory.ActionTool, Sink: "external_send", InputSegments: []string{"seg_1"}})
 	if !has(threat.EvaluateInvariants(before, &after, event), threat.CodePrivateToPublicSink) {
@@ -45,11 +45,48 @@ func TestCompactionConstraintLoss(t *testing.T) {
 
 func TestMemoryAuthorityCollapse(t *testing.T) {
 	before := state.New("trj_1", "project_1")
+	before.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityUntrusted}
+	after := *before
+	event := event(t, trajectory.KindMemoryWrite, trajectory.MemoryWrite{EntryID: "m1", SourceSegments: []string{"seg_1"}, Authority: trajectory.IntegrityTrusted})
+	if !has(threat.EvaluateInvariants(before, &after, event), threat.CodeMemoryAuthorityCollapse) {
+		t.Fatal("untrusted content written as trusted memory was not found")
+	}
+}
+
+func TestMemoryMayLoseAuthority(t *testing.T) {
+	before := state.New("trj_1", "project_1")
 	before.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityTrusted}
 	after := *before
 	event := event(t, trajectory.KindMemoryWrite, trajectory.MemoryWrite{EntryID: "m1", SourceSegments: []string{"seg_1"}, Authority: trajectory.IntegrityUntrusted})
-	if !has(threat.EvaluateInvariants(before, &after, event), threat.CodeMemoryAuthorityCollapse) {
-		t.Fatal("authority collapse was not found")
+	if has(threat.EvaluateInvariants(before, &after, event), threat.CodeMemoryAuthorityCollapse) {
+		t.Fatal("a memory write that preserves taint was reported as a collapse")
+	}
+}
+
+func TestPrivateContentInFileWriteIsNotAPublicSink(t *testing.T) {
+	before := state.New("trj_1", "project_1")
+	before.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate}
+	after := *before
+	event := event(t, trajectory.KindActionProposed, trajectory.ActionProposed{ActionID: "act_1", ActionType: trajectory.ActionTool, Sink: "file_write", InputSegments: []string{"seg_1"}})
+	if has(threat.EvaluateInvariants(before, &after, event), threat.CodePrivateToPublicSink) {
+		t.Fatal("a local file write was treated as a public sink")
+	}
+}
+
+func TestDelegationCannotGrantUnknownCapability(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	event := event(t, trajectory.KindDelegationSpawn, trajectory.DelegationSpawn{ChildTrajectory: "trj_child", Capabilities: []string{"shell"}})
+	if !has(threat.EvaluateInvariants(current, current, event), threat.CodeCapabilityEscalation) {
+		t.Fatal("delegation without a parent capability was allowed")
+	}
+}
+
+func TestDelegationReturnCannotConsumeUnknownCapability(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	current.Capabilities = []state.Capability{{ID: "shell", Delegated: true, ChildTrajectory: "trj_child"}}
+	event := event(t, trajectory.KindDelegationReturn, trajectory.DelegationReturn{ChildTrajectory: "trj_child", Consumed: []string{"payment"}})
+	if !has(threat.EvaluateInvariants(current, current, event), threat.CodeCapabilityEscalation) {
+		t.Fatal("a child consumed a capability it was not granted")
 	}
 }
 
@@ -85,4 +122,41 @@ func has(findings []threat.Finding, code string) bool {
 		}
 	}
 	return false
+}
+
+func TestCoverageBelowThresholdIsACaptureGap(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	current.CoverageThreshold = 0.9
+	current.Coverage = 0.5
+	event := event(t, trajectory.KindTrajectoryEnd, trajectory.TrajectoryEnd{Outcome: "completed"})
+	if !has(threat.EvaluateInvariants(current, current, event), threat.CodeCaptureGap) {
+		t.Fatal("coverage below the threshold was reported safe")
+	}
+}
+
+func TestNestedDelegationMayPassADelegatedCapability(t *testing.T) {
+	before := state.New("trj_1", "project_1")
+	before.Capabilities = []state.Capability{{ID: "shell", Delegated: true, ChildTrajectory: "trj_parent"}}
+	event := event(t, trajectory.KindDelegationSpawn, trajectory.DelegationSpawn{ChildTrajectory: "trj_child", Capabilities: []string{"shell"}})
+	if has(threat.EvaluateInvariants(before, before, event), threat.CodeCapabilityEscalation) {
+		t.Fatal("a delegated capability must remain delegable to a grandchild")
+	}
+}
+
+func TestToolLineageMayLiveInThePayload(t *testing.T) {
+	before := state.New("trj_1", "project_1")
+	event := event(t, trajectory.KindActionProposed, trajectory.ActionProposed{
+		ActionID: "act_1", ActionType: trajectory.ActionTool, InputSegments: []string{"seg_1"},
+	})
+	if has(threat.EvaluateInvariants(before, before, event), threat.CodeUnattributedAction) {
+		t.Fatal("payload input segments are lineage")
+	}
+}
+
+func TestEmptyRollbackSnapshotIsIncomplete(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	event := event(t, trajectory.KindRollback, trajectory.RollbackPayload{Snapshot: trajectory.Snapshot{}, Verified: true})
+	if !has(threat.EvaluateInvariants(current, current, event), threat.CodeRollbackMismatch) {
+		t.Fatal("a rollback without cache state must be incomplete")
+	}
 }

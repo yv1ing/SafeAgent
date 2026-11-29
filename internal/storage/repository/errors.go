@@ -10,7 +10,9 @@ var ErrVersionConflict = errors.New("record was modified by another session")
 
 var ErrNotFound = errors.New("record not found")
 
-var ErrLeaseLost = errors.New("the job lease was lost")
+var ErrTrajectoryNotOpen = errors.New("the trajectory is not open")
+
+var ErrTrajectoryBusy = errors.New("the trajectory still has a running call")
 
 var ErrRuleLimit = errors.New("the rule limit was reached")
 

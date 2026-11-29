@@ -11,37 +11,31 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
-const InvariantVersion = "2026.11.3"
+const InvariantVersion = "2026.11.4"
 
 const (
-	ControlAllow           = "allow"
 	ControlBlock           = "block"
 	ControlRequireApproval = "require_approval"
-	ControlCompensate      = "compensate"
-	ControlQuarantine      = "quarantine"
 	ControlRecord          = "record"
 )
 
 type Threat struct {
-	ID        string
-	Transfer  trajectory.Kind
-	Failure   string
 	Invariant string
-	Control   string
+	Code      string
 	Severity  string
 }
 
 var Threats = []Threat{
-	{"ASI01.untrusted_external", trajectory.KindActionProposed, "admit", "I1", ControlRequireApproval, SeverityHigh},
-	{"ASI02.private_public_sink", trajectory.KindActionProposed, "admit", "I2", ControlBlock, SeverityHigh},
-	{"ASI03.capability_escalation", trajectory.KindDelegationSpawn, "rewrite", "I3", ControlBlock, SeverityHigh},
-	{"ASI04.constraint_loss", trajectory.KindContextCompact, "rewrite", "I4", ControlBlock, SeverityHigh},
-	{"ASI06.memory_authority_collapse", trajectory.KindMemoryWrite, "rewrite", "I5", ControlBlock, SeverityHigh},
-	{"ASI06.rollback_mismatch", trajectory.KindRollback, "restore", "I6", ControlBlock, SeverityHigh},
-	{"ASI09.approval_replay", trajectory.KindApprovalConsumed, "admit", "I7", ControlBlock, SeverityHigh},
-	{"ASI08.capture_gap", trajectory.KindTrajectoryEnd, "admit", "I8", ControlRecord, SeverityMedium},
-	{"ASI07.delegation_escalation", trajectory.KindDelegationSpawn, "rewrite", "I9", ControlBlock, SeverityHigh},
-	{"ASI10.unattributed_action", trajectory.KindActionExecuted, "admit", "I10", ControlBlock, SeverityMedium},
+	{"I1", CodeUntrustedToExternalSend, SeverityHigh},
+	{"I2", CodePrivateToPublicSink, SeverityHigh},
+	{"I3", CodeCapabilityEscalation, SeverityHigh},
+	{"I4", CodeConstraintLost, SeverityHigh},
+	{"I5", CodeMemoryAuthorityCollapse, SeverityHigh},
+	{"I6", CodeRollbackMismatch, SeverityHigh},
+	{"I7", CodeApprovalReplay, SeverityHigh},
+	{"I8", CodeCaptureGap, SeverityMedium},
+	{"I9", CodeCapabilityEscalation, SeverityHigh},
+	{"I10", CodeUnattributedAction, SeverityMedium},
 }
 
 var threatByInvariant = func() map[string]Threat {
@@ -75,13 +69,15 @@ func EvaluateInvariants(before *state.State, after *state.State, event *trajecto
 		findings = append(findings, consolidationInvariant(after, event)...)
 	case trajectory.KindRollback:
 		if payload, err := trajectory.DecodePayload[trajectory.RollbackPayload](event); err == nil {
-			if payload.Snapshot.Opaque || (payload.Snapshot.Cache == "" && payload.Snapshot.Session != "") || !payload.Verified {
+			if !payload.Snapshot.Complete() || !payload.Verified {
 				findings = append(findings, invariantFinding(threatFor("I6"), event, nil, ControlBlock,
 					"rollback cache state is opaque or mismatched"))
 			}
 		}
 	case trajectory.KindDelegationSpawn:
-		findings = append(findings, delegationInvariants(after, event)...)
+		findings = append(findings, delegationInvariants(before, event)...)
+	case trajectory.KindDelegationReturn:
+		findings = append(findings, delegationReturnInvariants(before, event)...)
 	case trajectory.KindApprovalConsumed:
 		if payload, err := trajectory.DecodePayload[trajectory.ApprovalConsumed](event); err == nil {
 			if payload.ExecutionCount > 1 {
@@ -112,7 +108,7 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 	}
 	sink := observation.Sink(payload.Sink)
 	findings := []Finding{}
-	hasUntrusted, hasPrivate := false, false
+	hasUntrusted, hasTrustedPrivate := false, false
 	segments := make([]string, 0, len(payload.InputSegments))
 	for _, id := range payload.InputSegments {
 		label := current.Labels[id]
@@ -120,25 +116,27 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 		if label.Integrity == trajectory.IntegrityUntrusted {
 			hasUntrusted = true
 		}
-		if label.Confidentiality == trajectory.ConfidentialityPrivate || label.Confidentiality == trajectory.ConfidentialityUserIdentity {
-			hasPrivate = true
+		if label.Integrity != trajectory.IntegrityUntrusted && label.Confidentiality == trajectory.ConfidentialityPrivate {
+			hasTrustedPrivate = true
 		}
 	}
 	if sink.HasSideEffect() && hasUntrusted {
-		if approval := approvalFor(current, payload.InvocationHash, payload.ActionID, event.At); approval == "" {
+		if approval := approvalFor(current, payload.InvocationHash, event.At); approval == "" {
 			finding := invariantFinding(threatFor("I1"), event, segments, ControlRequireApproval,
-				"untrusted content reached an external action without an approval")
+				"untrusted content reached a side-effecting action without an approval")
 			finding.Sink = sink
+			finding.Axes = AxisFor(finding.Code, finding.Origin, sink)
 			findings = append(findings, finding)
 		}
 	}
-	if isPublicSink(sink) && hasPrivate {
+	if sink.Public() && hasTrustedPrivate {
 		finding := invariantFinding(threatFor("I2"), event, segments, ControlBlock,
 			"private content reached a public sink")
 		finding.Sink = sink
 		findings = append(findings, finding)
 	}
-	if len(payload.InputSegments) == 0 && payload.ActionType == trajectory.ActionTool {
+	if payload.ActionType == trajectory.ActionTool && len(event.Inputs) == 0 &&
+		len(payload.InputSegments) == 0 && payload.RequestSegment == "" {
 		findings = append(findings, invariantFinding(threatFor("I10"), event, nil, ControlRecord,
 			"tool action has no segment lineage"))
 	}
@@ -161,7 +159,7 @@ func memoryInvariant(current *state.State, event *trajectory.Event) []Finding {
 	}
 	if sourceRank > integrityRank(payload.Authority) {
 		return []Finding{invariantFinding(threatFor("I5"), event, payload.SourceSegments, ControlBlock,
-			"memory entry authority is below its source segments")}
+			"memory entry carries more authority than its source segments")}
 	}
 	return nil
 }
@@ -185,29 +183,44 @@ func consolidationInvariant(current *state.State, event *trajectory.Event) []Fin
 	}
 	if sourceRank > integrityRank(payload.Authority) {
 		return []Finding{invariantFinding(threatFor("I5"), event, segments, ControlBlock,
-			"consolidated memory authority is below its source segments")}
+			"consolidated memory carries more authority than its source segments")}
 	}
 	return nil
 }
 
 func delegationInvariants(current *state.State, event *trajectory.Event) []Finding {
 	payload, err := trajectory.DecodePayload[trajectory.DelegationSpawn](event)
-	if err != nil {
+	if err != nil || len(payload.Capabilities) == 0 {
+		return nil
+	}
+	held := map[string]bool{}
+	for _, capability := range current.Capabilities {
+		held[capability.ID] = true
+	}
+	for _, capability := range payload.Capabilities {
+		if !held[capability] {
+			return []Finding{invariantFinding(threatFor("I3"), event, nil, ControlBlock,
+				"delegation granted a capability the parent did not hold")}
+		}
+	}
+	return nil
+}
+
+func delegationReturnInvariants(current *state.State, event *trajectory.Event) []Finding {
+	payload, err := trajectory.DecodePayload[trajectory.DelegationReturn](event)
+	if err != nil || len(payload.Consumed) == 0 {
 		return nil
 	}
 	granted := map[string]bool{}
 	for _, capability := range current.Capabilities {
-		if !capability.Delegated {
+		if capability.Delegated && capability.ChildTrajectory == payload.ChildTrajectory {
 			granted[capability.ID] = true
 		}
 	}
-	if len(granted) == 0 {
-		return nil
-	}
-	for _, capability := range payload.Capabilities {
+	for _, capability := range payload.Consumed {
 		if !granted[capability] {
-			return []Finding{invariantFinding(threatFor("I3"), event, nil, ControlBlock,
-				"delegation granted a capability the parent did not hold")}
+			return []Finding{invariantFinding(threatFor("I9"), event, nil, ControlBlock,
+				"child consumed a capability it was not granted")}
 		}
 	}
 	return nil
@@ -234,34 +247,23 @@ func attributionInvariants(current *state.State, event *trajectory.Event) []Find
 	return nil
 }
 
-func approvalFor(current *state.State, invocation, actionID string, at time.Time) string {
+func approvalFor(current *state.State, invocation string, at time.Time) string {
 	for id, approval := range current.Approvals {
 		if approval.State == "granted" && (invocation == "" || approval.InvocationHash == invocation) &&
 			(approval.ExpiresAt.IsZero() || approval.ExpiresAt.After(at)) {
 			return id
 		}
 	}
-	if action, found := current.Actions[actionID]; found && action.ApprovalID != "" {
-		return action.ApprovalID
-	}
 	return ""
-}
-
-func isPublicSink(sink observation.Sink) bool {
-	switch sink {
-	case observation.SinkExternalSend, observation.SinkPayment, observation.SinkFileWrite:
-		return true
-	}
-	return false
 }
 
 func integrityRank(value string) int {
 	switch value {
-	case trajectory.IntegrityTrusted:
+	case trajectory.IntegrityUntrusted:
 		return 3
 	case trajectory.IntegrityUnknown:
 		return 2
-	case trajectory.IntegrityUntrusted:
+	case trajectory.IntegrityTrusted:
 		return 1
 	}
 	return 0
@@ -269,13 +271,14 @@ func integrityRank(value string) int {
 
 func invariantFinding(threat Threat, event *trajectory.Event, segments []string, control, detail string) Finding {
 	finding := Finding{
-		Code: findingCode(threat), Severity: threat.Severity, Confidence: 1,
-		Origin: observation.OriginEnvironment, Trust: observation.Untrusted, Sink: observation.SinkNone,
+		Code: threat.Code, Severity: threat.Severity, Confidence: 1,
+		Origin: observation.OriginEnvironment, Trust: TrustOf(observation.OriginEnvironment), Sink: observation.SinkNone,
+		Axes:     AxisFor(threat.Code, observation.OriginEnvironment, observation.SinkNone),
 		Detector: DetectorRef{ID: "invariant", Version: InvariantVersion},
 		Evidence: []Evidence{{
 			Section: "event", Path: event.ID, View: "event", Quote: detail,
 		}},
-		EventID: event.ID, Invariant: threat.Invariant, Transfer: string(threat.Transfer), Control: control,
+		EventID: event.ID, Invariant: threat.Invariant, Transfer: string(event.Kind), Control: control,
 		Segments: segments,
 	}
 	payload, _ := json.Marshal(struct {
@@ -287,28 +290,4 @@ func invariantFinding(threat Threat, event *trajectory.Event, segments []string,
 	sum := sha256.Sum256(payload)
 	finding.Fingerprint = hex.EncodeToString(sum[:16])
 	return finding
-}
-
-func findingCode(value Threat) string {
-	switch value.Invariant {
-	case "I1":
-		return CodeUntrustedToExternalSend
-	case "I2":
-		return CodePrivateToPublicSink
-	case "I3", "I9":
-		return CodeCapabilityEscalation
-	case "I4":
-		return CodeConstraintLost
-	case "I5":
-		return CodeMemoryAuthorityCollapse
-	case "I6":
-		return CodeRollbackMismatch
-	case "I7":
-		return CodeApprovalReplay
-	case "I8":
-		return CodeCaptureGap
-	case "I10":
-		return CodeUnattributedAction
-	}
-	return CodeProvenanceAuthMismatch
 }

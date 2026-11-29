@@ -10,7 +10,7 @@ import { Empty } from '../../components/ui/empty';
 import { TableSkeleton } from '../../components/data/DataTable';
 import { useLocale } from '../../i18n';
 import { useCursorPages } from '../../lib/cursor';
-import { OperationTable } from '../operations/components/OperationTable';
+import { OperationTable } from '../../components/data/OperationTable';
 
 export function ProjectActivityPage() {
   const { t } = useLocale();

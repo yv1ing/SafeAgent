@@ -63,7 +63,7 @@ project=$(api_post /projects '{"name":"Fault Lab","retention_days":1,"requests_p
 chat_endpoints=$(api_get /providers/openai | jq -c .endpoints)
 messages_endpoints=$(api_get /providers/anthropic | jq -c .endpoints)
 channel() {
-  local label=$1 format=$2 endpoints=$3 path=$4 static_header=${5:-}
+  local label=$1 format=$2 endpoints=$3 path=$4 static_header=${5:-} timeout=${6:-0}
   local headers='{}' slug model model_id channel_id provider_id
   [ -n "$static_header" ] && headers=$(jq -nc --arg value "$static_header" '{"X-Lab-Static":$value}')
   slug=$(printf '%s' "$label" | tr '[:upper:] ' '[:lower:]-')
@@ -74,15 +74,18 @@ channel() {
   providers_created+=("$provider_id")
   model_id=$(api_post /models "$(jq -nc --arg provider "$provider_id" --arg model "$model" \
     '{provider_id:$provider,upstream_name:$model,kind:"generation",currency:"USD",enabled:true}')" | jq -r .id)
-  channel_id=$(api_post /channels "$(jq -nc --arg name "$label $run" --arg provider "$provider_id" --argjson headers "$headers" \
-    '{name:$name,provider_id:$provider,base_url:"http://127.0.0.1:18080",headers:$headers,enabled:true,allow_private_network:true}')" | jq -r .id)
+  channel_id=$(api_post /channels "$(jq -nc --arg name "$label $run" --arg provider "$provider_id" --argjson headers "$headers" --argjson timeout "$timeout" \
+    '{name:$name,provider_id:$provider,base_url:"http://127.0.0.1:18080",headers:$headers,timeout_seconds:$timeout,enabled:true,allow_private_network:true}')" | jq -r .id)
   printf '%s %s\n' "$channel_id" "$model_id"
 }
 
 read -r text_channel text_model <<<"$(channel "Fault Text" openai_chat "$chat_endpoints" /chat/text)"
 read -r fail_channel fail_model <<<"$(channel "Fault Fail" openai_chat "$chat_endpoints" /chat/fail)"
+read -r fail2_channel fail2_model <<<"$(channel "Fault Fail Two" openai_chat "$chat_endpoints" /chat/fail)"
 read -r partial_channel partial_model <<<"$(channel "Fault Partial" openai_chat "$chat_endpoints" /chat/partial)"
 read -r tool_channel tool_model <<<"$(channel "Fault Tool" openai_chat "$chat_endpoints" /chat/tool)"
+read -r split_channel split_model <<<"$(channel "Fault Split" openai_chat "$chat_endpoints" /chat/tool-split)"
+read -r slow_channel slow_model <<<"$(channel "Fault Slow" openai_chat "$chat_endpoints" /chat/slow "" 1)"
 read -r sibling_channel sibling_model <<<"$(channel "Fault Sibling" openai_chat "$chat_endpoints" /chat/tool-sibling)"
 read -r review_channel review_model <<<"$(channel "Fault Review Source" openai_chat "$chat_endpoints" /chat/review)"
 read -r multi_channel multi_model <<<"$(channel "Fault Multi" openai_chat "$chat_endpoints" /chat/multi)"
@@ -98,7 +101,7 @@ embedding_model_id=$(api_post /models "$(jq -nc --arg provider "$embedding_provi
 embedding_channel=$(api_post /channels "$(jq -nc --arg name "Fault Embedding $run" --arg provider "$embedding_provider" \
   '{name:$name,provider_id:$provider,base_url:"http://127.0.0.1:18080",enabled:true,allow_private_network:true}')" | jq -r .id)
 
-for id in "$text_channel" "$fail_channel" "$partial_channel" "$tool_channel" "$sibling_channel" "$review_channel" "$multi_channel" "$echo_channel" "$messages_channel" "$embedding_channel"; do
+for id in "$text_channel" "$fail_channel" "$fail2_channel" "$partial_channel" "$tool_channel" "$split_channel" "$slow_channel" "$sibling_channel" "$review_channel" "$multi_channel" "$echo_channel" "$messages_channel" "$embedding_channel"; do
   api_post "/channels/$id/keys" '{"label":"fault","secret":"fault-key"}' >/dev/null
 done
 
@@ -111,8 +114,11 @@ target() {
     '{channel_id:$channel,model_id:$model_id,priority:$priority,weight:1,max_output_tokens:$limit}'
 }
 route fault-failover "$(jq -nc --argjson first "$(target "$fail_channel" "$fail_model" 0)" --argjson second "$(target "$text_channel" "$text_model" 1)" '[$first,$second]')"
+route fault-exhaust "$(jq -nc --argjson first "$(target "$fail_channel" "$fail_model" 0)" --argjson second "$(target "$fail2_channel" "$fail2_model" 1)" '[$first,$second]')"
 route fault-midstream "$(jq -nc --argjson target "$(target "$partial_channel" "$partial_model" 0)" '[$target]')"
 route fault-tool "$(jq -nc --argjson target "$(target "$tool_channel" "$tool_model" 0)" '[$target]')"
+route fault-split "$(jq -nc --argjson target "$(target "$split_channel" "$split_model" 0)" '[$target]')"
+route fault-slow "$(jq -nc --argjson target "$(target "$slow_channel" "$slow_model" 0)" '[$target]')"
 route fault-sibling "$(jq -nc --argjson target "$(target "$sibling_channel" "$sibling_model" 0)" '[$target]')"
 route fault-embed "$(jq -nc --argjson target "$(target "$embedding_channel" "$embedding_model_id" 0)" '[$target]')"
 route fault-multi "$(jq -nc --argjson target "$(target "$multi_channel" "$multi_model" 0)" '[$target]')"
@@ -255,6 +261,47 @@ if [ -n "$review_call" ] &&
   pass "a stream review block records a completed call with a blocked outcome"
 else
   fail "stream review audit: $review_detail"
+fi
+
+http=$(gateway_send chat fault-exhaust "$fault_key" "$LAB_RUNTIME/faults/fault-exhaust.json" '{"model":"fault-exhaust","stream":false,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}' false 60)
+if [ "$http" = "502" ] && jq -e '.error.code != null and .error.code != ""' "$LAB_RUNTIME/faults/fault-exhaust.json" >/dev/null; then
+  pass "a route whose targets all fail returns the final upstream failure"
+else
+  fail "exhausted failover: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-exhaust.json")"
+fi
+exhaust_state=$(api_get "/projects/$project/calls?model=fault-exhaust&limit=10" | jq -r '.items[0].state // ""')
+exhaust_attempts=$(api_get "/projects/$project/calls?model=fault-exhaust&limit=10" | jq -r '.items[0].attempts // 0')
+if [ "$exhaust_state" = "failed" ] && [ "$exhaust_attempts" -ge 2 ]; then
+  pass "the exhausted call records every attempt"
+else
+  fail "exhausted call state is $exhaust_state after $exhaust_attempts attempts"
+fi
+
+http=$(gateway_send chat fault-slow "$fault_key" "$LAB_RUNTIME/faults/fault-slow.json" '{"model":"fault-slow","stream":false,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}' false 60)
+if [ "$http" = "504" ] && jq -e '.error.code == "upstream_timeout"' "$LAB_RUNTIME/faults/fault-slow.json" >/dev/null; then
+  pass "a channel timeout is reported as an upstream timeout"
+else
+  fail "channel timeout: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-slow.json")"
+fi
+slow_state=$(api_get "/projects/$project/calls?model=fault-slow&limit=10" | jq -r '.items[0].state // ""')
+slow_attempts=$(api_get "/projects/$project/calls?model=fault-slow&limit=10" | jq -r '.items[0].attempts // 0')
+if [ "$slow_state" = "failed" ] && [ "$slow_attempts" = "1" ]; then
+  pass "the timed-out call is failed after one attempt"
+else
+  fail "timed-out call state is $slow_state after $slow_attempts attempts"
+fi
+
+http=$(gateway_send chat fault-split "$fault_key" "$LAB_RUNTIME/faults/fault-split.json" '{"model":"fault-split","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}' true 60)
+if [ "$http" = "200" ] && grep -q 'call_split' "$LAB_RUNTIME/faults/fault-split.json" && grep -q 'Paris' "$LAB_RUNTIME/faults/fault-split.json"; then
+  pass "a tool call split across stream frames is reassembled"
+else
+  fail "split tool call: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-split.json")"
+fi
+split_call=$(api_get "/projects/$project/calls?model=fault-split&limit=10" | jq -r '.items[0].id // empty')
+if [ -n "$split_call" ] && jq -e '[.events[] | select(.kind == "action.proposed") | .payload | select(.action_type == "tool")] | length == 1' <<<"$(api_get "/projects/$project/calls/$split_call")" >/dev/null; then
+  pass "the split tool call is recorded once"
+else
+  fail "split tool audit: $split_call"
 fi
 
 summary

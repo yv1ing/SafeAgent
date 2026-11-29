@@ -33,8 +33,8 @@ const (
 	KindApprovalGranted    Kind = "approval.granted"
 	KindApprovalDenied     Kind = "approval.denied"
 	KindApprovalConsumed   Kind = "approval.consumed"
+	KindResponseDeleted    Kind = "response.deleted"
 	KindCaptureHeartbeat   Kind = "capture.heartbeat"
-	KindCheckpoint         Kind = "checkpoint"
 	KindTrajectoryEnd      Kind = "trajectory.end"
 	KindGateDecision       Kind = "gate.decision"
 )
@@ -54,12 +54,11 @@ const (
 type Actor string
 
 const (
-	ActorHarness  Actor = "harness"
-	ActorModel    Actor = "model"
-	ActorTool     Actor = "tool"
-	ActorSubagent Actor = "subagent"
-	ActorHuman    Actor = "human"
-	ActorGateway  Actor = "gateway"
+	ActorHarness Actor = "harness"
+	ActorModel   Actor = "model"
+	ActorTool    Actor = "tool"
+	ActorHuman   Actor = "human"
+	ActorGateway Actor = "gateway"
 )
 
 type Ref struct {
@@ -67,33 +66,17 @@ type Ref struct {
 	Role    string `json:"role"`
 }
 
-type Auth struct {
-	Capability     string `json:"capability,omitempty"`
-	Approval       string `json:"approval,omitempty"`
-	InvocationHash string `json:"invocation_hash,omitempty"`
-	ExecutionCount int64  `json:"execution_count,omitempty"`
-	Lease          string `json:"lease,omitempty"`
-	Scope          string `json:"scope,omitempty"`
-}
-
 type Check struct {
 	ID         string   `json:"id"`
 	Kind       string   `json:"kind"`
 	Status     string   `json:"status"`
 	Code       string   `json:"code,omitempty"`
+	Origin     string   `json:"origin,omitempty"`
+	Sink       string   `json:"sink,omitempty"`
 	Severity   string   `json:"severity,omitempty"`
 	Confidence float64  `json:"confidence,omitempty"`
 	Detail     string   `json:"detail,omitempty"`
 	Evidence   []string `json:"evidence,omitempty"`
-}
-
-type Obligation struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Subject  string `json:"subject"`
-	Requires string `json:"requires"`
-	State    string `json:"state"`
-	Deadline string `json:"deadline,omitempty"`
 }
 
 type Snapshot struct {
@@ -103,6 +86,12 @@ type Snapshot struct {
 	Session     string `json:"session,omitempty"`
 	Cache       string `json:"cache,omitempty"`
 	Opaque      bool   `json:"opaque,omitempty"`
+}
+
+// Complete reports whether a rollback snapshot names the inference-cache state the harness claims
+// to restore. A rollback that cannot name that state is opaque even when other stores are present.
+func (snapshot Snapshot) Complete() bool {
+	return !snapshot.Opaque && snapshot.Cache != ""
 }
 
 type Capture struct {
@@ -129,9 +118,7 @@ type Event struct {
 	At           time.Time       `json:"occurred_at"`
 	Inputs       []Ref           `json:"inputs"`
 	Outputs      []Ref           `json:"outputs"`
-	Auth         *Auth           `json:"auth,omitempty"`
 	Checks       []Check         `json:"checks"`
-	Obligations  []Obligation    `json:"obligations"`
 	Snapshot     *Snapshot       `json:"snapshot,omitempty"`
 	Capture      Capture         `json:"capture"`
 	Payload      json.RawMessage `json:"payload"`
@@ -140,22 +127,20 @@ type Event struct {
 }
 
 type Draft struct {
-	ID          string
-	Kind        Kind
-	Boundary    Boundary
-	Actor       Actor
-	Principal   string
-	CallID      string
-	ActionID    string
-	At          time.Time
-	Inputs      []Ref
-	Outputs     []Ref
-	Auth        *Auth
-	Checks      []Check
-	Obligations []Obligation
-	Snapshot    *Snapshot
-	Capture     Capture
-	Payload     any
+	ID        string
+	Kind      Kind
+	Boundary  Boundary
+	Actor     Actor
+	Principal string
+	CallID    string
+	ActionID  string
+	At        time.Time
+	Inputs    []Ref
+	Outputs   []Ref
+	Checks    []Check
+	Snapshot  *Snapshot
+	Capture   Capture
+	Payload   any
 }
 
 type Segment struct {

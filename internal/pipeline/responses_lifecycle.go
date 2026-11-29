@@ -96,15 +96,7 @@ func (pipeline *Pipeline) CancelResponse(ctx context.Context, key, responseID st
 		return false, pipeline.endAuxiliary(ctx, auxiliary, nil)
 	}
 	cancelled := pipeline.inflight.Cancel(call.ID)
-	if cancelled {
-		if err := pipeline.repository.MarkCallCancelled(ctx, call.ID); err != nil {
-			pipeline.logger.Error("cancelled call could not be marked", "call", call.ID, "error", err)
-		}
-	}
-	if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
-		return cancelled, failure
-	}
-	return cancelled, nil
+	return cancelled, pipeline.endAuxiliary(ctx, auxiliary, nil)
 }
 
 // registerInflight lets CancelResponse reach a running call.

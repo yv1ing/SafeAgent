@@ -32,6 +32,9 @@ func (store *Store) CreateProject(ctx context.Context, project *entity.Project, 
 	if policy != nil {
 		project.ActivePolicyVersion = 1
 	}
+	if len(rules) > 0 {
+		project.RulesVersion = 1
+	}
 	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
 		if _, err := transaction.NewInsert().Model(project).Exec(ctx); err != nil {
 			return err

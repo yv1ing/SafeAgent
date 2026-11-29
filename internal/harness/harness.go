@@ -6,7 +6,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
@@ -74,6 +73,16 @@ func (recorder *Recorder) Heartbeat(ctx context.Context, payload trajectory.Capt
 	return recorder.event(ctx, trajectory.KindCaptureHeartbeat, trajectory.BoundaryControl, payload)
 }
 
+func (recorder *Recorder) ExternalEffect(ctx context.Context, payload trajectory.ExternalEffect) error {
+	return recorder.event(ctx, trajectory.KindExternalEffect, trajectory.BoundaryAction, payload)
+}
+
+// End closes the trajectory the recorder owns. A harness may end its own session; it cannot end
+// another trajectory because the writer is scoped to the id given at construction.
+func (recorder *Recorder) End(ctx context.Context, outcome, reason string) error {
+	return recorder.event(ctx, trajectory.KindTrajectoryEnd, trajectory.BoundaryRoot, trajectory.TrajectoryEnd{Outcome: outcome, Reason: reason})
+}
+
 func (recorder *Recorder) Event(ctx context.Context, kind trajectory.Kind, boundary trajectory.Boundary, payload any) error {
 	return recorder.event(ctx, kind, boundary, payload)
 }
@@ -90,15 +99,6 @@ func (recorder *Recorder) append(ctx context.Context, draft trajectory.Draft) er
 		TrajectoryID: recorder.trajectoryID, ProjectID: recorder.projectID,
 		Events: []trajectory.Draft{draft},
 	})
-}
-
-func LabelsFor(state *state.State, segments []string) []trajectory.LabelRef {
-	labels := make([]trajectory.LabelRef, 0, len(segments))
-	for _, id := range segments {
-		label := state.Label(id)
-		labels = append(labels, trajectory.LabelRef{Segment: id, Integrity: label.Integrity, Confidentiality: label.Confidentiality})
-	}
-	return labels
 }
 
 func nonNil(values []string) []string {

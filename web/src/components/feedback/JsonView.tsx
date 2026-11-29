@@ -8,7 +8,7 @@ export function JsonView({ summary, value }: { summary: string; value: unknown }
   const { copied, copy } = useCopy();
   const text = JSON.stringify(value, null, 2) ?? 'null';
   return (
-    <details className="group rounded-md border bg-surface">
+    <details className="group w-full rounded-md border bg-surface">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm">
         <ChevronRight
           aria-hidden

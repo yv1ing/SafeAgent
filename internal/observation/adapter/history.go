@@ -3,7 +3,7 @@ package adapter
 import "github.com/yv1ing/SafeAgent/internal/llm/model"
 
 const (
-	// MaximumHistoryBytes bounds the decoded ancestor conversation one request or replay expands.
+	// MaximumHistoryBytes bounds the decoded ancestor conversation one request expands.
 	MaximumHistoryBytes = 32 << 20
 	// MaximumHistoryDepth bounds the number of ancestor calls; an older chain is truncated rather
 	// than replayed as if it were complete.
@@ -12,7 +12,7 @@ const (
 
 // TrimAncestors keeps the nearest ancestors that fit the shared depth and byte budget. Entries are
 // oldest first; a non-empty result means everything kept, and the flag reports whether the oldest
-// turns were dropped. The online gate and the replay path call it so both see the same history.
+// turns were dropped. The online gate calls it so history expansion and stored findings agree.
 func TrimAncestors(entries []Ancestor) ([]Ancestor, bool) {
 	start := 0
 	if len(entries) > MaximumHistoryDepth {

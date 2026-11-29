@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -13,8 +14,6 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
-
-const CodeAuditFailed = "audit_failed"
 
 type Recorder struct {
 	writer            Repository
@@ -38,6 +37,8 @@ type Recorder struct {
 	rules             []redact.Rule
 	request           string
 	observed          []string
+	observedText      map[string]string
+	toolResults       []string
 	actionID          string
 	finishEventID     string
 	EndOnFinish       bool
@@ -49,12 +50,11 @@ func NewRecorder(writer Repository, logger *slog.Logger, call *entity.Call, summ
 		writer: writer, logger: logger, call: call, summary: summary, principal: principal,
 		trajectoryID: summary.ID, modelAction: "act_model_" + call.ID, actionID: "act_model_" + call.ID,
 		segments: map[string]trajectory.Segment{}, blobs: map[string]trajectory.Blob{},
+		observedText: map[string]string{},
 	}
 }
 
 func (recorder *Recorder) Call() *entity.Call { return recorder.call }
-
-func (recorder *Recorder) TrajectoryID() string { return recorder.trajectoryID }
 
 func (recorder *Recorder) SetAction(actionID string) { recorder.actionID = actionID }
 
@@ -62,12 +62,16 @@ func (recorder *Recorder) ResetAction() { recorder.actionID = recorder.modelActi
 
 func (recorder *Recorder) CurrentAction() string { return recorder.actionID }
 
-func (recorder *Recorder) InputSegments() []string {
-	values := append([]string(nil), recorder.observed...)
-	if recorder.request != "" {
-		values = append(values, recorder.request)
-	}
-	return values
+// ObservedSegments is the content the model actually saw, without the request envelope segment. A
+// tool call's lineage points at this content, not at the JSON body that stores it.
+func (recorder *Recorder) ObservedSegments() []string {
+	return append([]string(nil), recorder.observed...)
+}
+
+// ToolResultSegments is the subset produced by tool results. The action gate reads it for the
+// untrusted-influence rule: system instructions and user text are context, not external data.
+func (recorder *Recorder) ToolResultSegments() []string {
+	return append([]string(nil), recorder.toolResults...)
 }
 
 // Open emits the trajectory start for a new trajectory. It performs no call-level write: the model
@@ -136,6 +140,10 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 				refs = append(refs, trajectory.Ref{Segment: segment, Role: "observation"})
 				labels = append(labels, trajectory.LabelRef{Segment: segment, Integrity: integrity, Confidentiality: confidentiality})
 				recorder.markObserved(segment)
+				recorder.observedText[segment] = part.Text
+				if item.Kind == model.ItemToolResult {
+					recorder.markToolResult(segment)
+				}
 			}
 		}
 	}
@@ -178,23 +186,31 @@ func (recorder *Recorder) AssembleTools(tools []model.Tool) {
 	})
 }
 
-func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments string, target, sink string, inputSegments []string, blocked bool) {
+func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments string, target, sink string, capabilities, inputSegments []string) {
 	actionID := recorder.toolAction(toolCallID)
 	argumentsHash := trajectory.ContentHash([]byte(arguments))
+	inputs := make([]trajectory.Ref, 0, len(inputSegments))
+	for _, segment := range inputSegments {
+		inputs = append(inputs, trajectory.Ref{Segment: segment, Role: "tool_input"})
+	}
+	used := recorder.usedSegments(arguments, target)
+	for _, segment := range recorder.toolResults {
+		if !containsSegment(used, segment) {
+			used = append(used, segment)
+		}
+	}
+	sort.Strings(used)
 	recorder.append(trajectory.Draft{
 		ID: trajectory.NewID("evt"), Kind: trajectory.KindActionProposed, Boundary: trajectory.BoundaryAction,
 		Actor: trajectory.ActorModel, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
-		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
+		At: time.Now().UTC(), Inputs: inputs, Capture: captureFor(trajectory.BoundaryAction),
 		Payload: trajectory.ActionProposed{
 			ActionID: actionID, ActionType: trajectory.ActionTool, CallID: recorder.call.ID,
 			ToolCallID: toolCallID, ToolName: name, ToolKind: kind, ArgumentsHash: argumentsHash,
-			Target: target, Sink: sink, InputSegments: inputSegments,
+			Target: target, Sink: sink, InputSegments: used, RequiredCapabilities: capabilities,
 			InvocationHash: trajectory.ContentHash([]byte(name + "\x00" + arguments + "\x00" + target)),
 		},
 	})
-	if blocked {
-		recorder.GateDecision("action", "block", true, false, "", "tool_call_blocked", "high", "the tool call was blocked", nil)
-	}
 }
 
 func (recorder *Recorder) ToolResult(actionCallID, toolCallID string, isError bool, item model.Item) {
@@ -211,6 +227,7 @@ func (recorder *Recorder) ToolResult(actionCallID, toolCallID string, isError bo
 	if segment != "" {
 		refs = append(refs, trajectory.Ref{Segment: segment, Role: "tool_result"})
 		recorder.markObserved(segment)
+		recorder.markToolResult(segment)
 	}
 	recorder.append(trajectory.Draft{
 		ID: eventID, Kind: trajectory.KindActionExecuted, Boundary: trajectory.BoundaryAction,
@@ -374,153 +391,13 @@ func (recorder *Recorder) append(draft trajectory.Draft) {
 	recorder.pending = append(recorder.pending, draft)
 }
 
-func (recorder *Recorder) segment(eventID string, content []byte, mediaType, integrity, confidentiality string) string {
-	if len(content) == 0 {
-		return ""
-	}
-	id := trajectory.ContentHash(content)
-	recorder.mu.Lock()
-	defer recorder.mu.Unlock()
-	if existing, found := recorder.segments[id]; found {
-		if integrityRank(integrity) > integrityRank(existing.Integrity) {
-			existing.Integrity = integrity
-		}
-		if confidentialityRank(confidentiality) > confidentialityRank(existing.Confidentiality) {
-			existing.Confidentiality = confidentiality
-		}
-		recorder.segments[id] = existing
-		return id
-	}
-	recorder.segments[id] = trajectory.Segment{
-		ID: id, TrajectoryID: recorder.trajectoryID, MediaType: mediaType, BytesRef: id, Size: int64(len(content)),
-		Integrity: integrity, Confidentiality: confidentiality, SourceEvent: eventID, CreatedAt: time.Now().UTC(),
-	}
-	recorder.blobs[id] = trajectory.Blob{Hash: id, Bytes: content, MediaType: mediaType, CreatedAt: time.Now().UTC()}
-	return id
-}
-
-func (recorder *Recorder) Segment(eventID string, content []byte, mediaType, integrity, confidentiality string) string {
-	return recorder.segment(eventID, content, mediaType, integrity, confidentiality)
-}
-
-func (recorder *Recorder) toolAction(toolCallID string) string {
-	return "act_tool_" + recorder.call.ID + "_" + toolCallID
-}
-
-func captureFor(boundary trajectory.Boundary) trajectory.Capture {
-	return trajectory.Capture{Recorder: "gateway", Placement: "gateway", Attested: false, Coverage: []trajectory.Boundary{boundary}}
-}
-
-func boundaryForGate(gate string) trajectory.Boundary {
-	switch gate {
-	case "ingress":
-		return trajectory.BoundaryIngress
-	case "release":
-		return trajectory.BoundaryAction
-	case "recovery":
-		return trajectory.BoundaryRecovery
-	default:
-		return trajectory.BoundaryAction
-	}
-}
-
-func labelsForItem(item model.Item) (string, string) {
-	switch item.Kind {
-	case model.ItemToolResult:
-		return trajectory.IntegrityUntrusted, trajectory.ConfidentialityPrivate
-	case model.ItemToolCall:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityPublic
-	}
-	switch item.Role {
-	case model.RoleSystem, model.RoleDeveloper:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate
-	case model.RoleUser:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityUserIdentity
-	case model.RoleAssistant:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate
-	}
-	return trajectory.IntegrityUnknown, trajectory.ConfidentialityPrivate
-}
-
-func strongestLabels(labels []trajectory.LabelRef, integrity, confidentiality string) (string, string) {
-	for _, label := range labels {
-		if integrityRank(label.Integrity) > integrityRank(integrity) {
-			integrity = label.Integrity
-		}
-		if confidentialityRank(label.Confidentiality) > confidentialityRank(confidentiality) {
-			confidentiality = label.Confidentiality
-		}
-	}
-	return integrity, confidentiality
-}
-
-func integrityRank(value string) int {
-	switch value {
-	case trajectory.IntegrityUntrusted:
-		return 3
-	case trajectory.IntegrityUnknown:
-		return 2
-	case trajectory.IntegrityTrusted:
-		return 1
-	}
-	return 0
-}
-
-func confidentialityRank(value string) int {
-	switch value {
-	case trajectory.ConfidentialityUserIdentity:
-		return 3
-	case trajectory.ConfidentialityPrivate:
-		return 2
-	case trajectory.ConfidentialityPublic:
-		return 1
-	}
-	return 0
-}
-
-func trajectoryLosses(losses []model.Loss) []trajectory.Loss {
-	converted := make([]trajectory.Loss, 0, len(losses))
-	for _, loss := range losses {
-		converted = append(converted, trajectory.Loss{
-			Path: loss.Path, Code: string(loss.Code), Class: string(loss.Class), Detail: loss.Detail,
-			From: string(loss.From), To: string(loss.To), ItemKey: loss.ItemKey,
-		})
-	}
-	return converted
-}
-
-func trajectoryRepairs(repairs []model.Repair) []trajectory.Repair {
-	converted := make([]trajectory.Repair, 0, len(repairs))
-	for _, repair := range repairs {
-		converted = append(converted, trajectory.Repair{Kind: repair.Kind, Path: repair.Path, Detail: repair.Detail, ItemKey: repair.ItemKey})
-	}
-	return converted
-}
-
-func (recorder *Recorder) markObserved(segment string) {
-	for _, existing := range recorder.observed {
-		if existing == segment {
-			return
-		}
-	}
-	recorder.observed = append(recorder.observed, segment)
-}
-
-func segmentIDs(refs []trajectory.Ref) []string {
-	ids := make([]string, 0, len(refs))
-	for _, ref := range refs {
-		ids = append(ids, ref.Segment)
-	}
-	return ids
-}
-
 func (recorder *Recorder) RequestApproval(actionID, invocationHash, reason string) string {
 	approvalID := trajectory.NewID("apv")
 	recorder.append(trajectory.Draft{
 		ID: trajectory.NewID("evt"), Kind: trajectory.KindApprovalRequested, Boundary: trajectory.BoundaryAction,
 		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
 		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ApprovalRequested{ApprovalID: approvalID, ActionID: actionID, InvocationHash: invocationHash, ExpiresAt: time.Now().UTC().Add(15 * time.Minute), Scope: "tool_call", Reason: reason},
+		Payload: trajectory.ApprovalRequested{ApprovalID: approvalID, ActionID: actionID, InvocationHash: invocationHash, ExpiresAt: time.Now().UTC().Add(15 * time.Minute), Reason: reason},
 	})
 	return approvalID
 }
@@ -534,14 +411,13 @@ func (recorder *Recorder) ConsumeApproval(approvalID, invocationHash string, exe
 	})
 }
 
-func (recorder *Recorder) Authorize(actionID, approvalID, invocationHash string) {
+func (recorder *Recorder) Authorize(actionID, capability, approvalID, invocationHash string) {
 	recorder.append(trajectory.Draft{
 		ID: trajectory.NewID("evt"), Kind: trajectory.KindActionAuthorized, Boundary: trajectory.BoundaryAction,
 		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
 		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
-		Auth: &trajectory.Auth{Approval: approvalID, InvocationHash: invocationHash, ExecutionCount: 1},
 		Payload: trajectory.ActionAuthorized{
-			ActionID: actionID, Decision: "allow", ApprovalID: approvalID,
+			ActionID: actionID, Decision: "allow", Capability: capability, ApprovalID: approvalID,
 			InvocationHash: invocationHash, ExecutionCount: 1,
 		},
 	})

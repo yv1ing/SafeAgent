@@ -83,7 +83,7 @@ func (store *Store) TopAgents(ctx context.Context, projectIDs []string, since ti
 		FROM calls c LEFT JOIN agent_keys k ON k.id = c.agent_key_id
 		WHERE c.project_id IN (?) AND c.created_at >= ? AND c.lane = 'main'
 		GROUP BY c.project_id, c.agent_key_id, k.label
-		ORDER BY high_findings DESC, calls DESC LIMIT ?`, bunIn(projectIDs), since, limit).Scan(ctx, &rows)
+		ORDER BY high_findings DESC, calls DESC LIMIT ?`, bun.In(projectIDs), since, limit).Scan(ctx, &rows)
 	return rows, err
 }
 
@@ -109,6 +109,6 @@ func (store *Store) CallStats(ctx context.Context, projectIDs []string, since ti
 			count(*) FILTER (WHERE max_severity = 'high') AS high_findings,
 			max(created_at) AS last_at
 		FROM calls WHERE project_id IN (?) AND created_at >= ? AND lane = 'main'
-		GROUP BY project_id`, bunIn(projectIDs), since).Scan(ctx, &rows)
+		GROUP BY project_id`, bun.In(projectIDs), since).Scan(ctx, &rows)
 	return rows, err
 }

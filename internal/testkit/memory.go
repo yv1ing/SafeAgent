@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
+	"github.com/yv1ing/SafeAgent/internal/storage/projection"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
@@ -37,6 +37,7 @@ type Memory struct {
 	Registry  *provider.Registry
 
 	Trajectories map[string]*entity.TrajectorySummary
+	States       map[string]*state.State
 	Sessions     map[string]string
 	Calls        []*entity.Call
 	Events       []trajectory.Event
@@ -73,7 +74,8 @@ func NewMemory(upstreamURL, upstreamFormat string) *Memory {
 		Channel:  []entity.Channel{{ID: "channel_1", Name: "mock", ProviderID: "test", Enabled: true, Version: 1, AllowPrivateNetwork: true}},
 		Secrets:  []entity.ChannelKey{{ID: "ck_1", ChannelID: "channel_1", Secret: sealed, Enabled: true}},
 		Registry: registry, ToolCalls: map[string]string{},
-		Trajectories: map[string]*entity.TrajectorySummary{}, Sessions: map[string]string{},
+		Trajectories: map[string]*entity.TrajectorySummary{}, States: map[string]*state.State{},
+		Sessions: map[string]string{},
 		Segments: map[string]map[string]trajectory.Segment{}, Blobs: map[string][]byte{},
 	}
 }
@@ -234,29 +236,20 @@ func (store *Memory) AddCapabilityOverride(_ context.Context, override entity.Ca
 	return nil
 }
 
-func (store *Memory) DeleteResponse(_ context.Context, _, responseID string) error {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	for _, call := range store.Calls {
-		if call.ResponseID == responseID && responseID != "" && call.ResponseDeletedAt == nil {
-			now := time.Now().UTC()
-			call.ResponseDeletedAt = &now
-			return nil
-		}
+func (store *Memory) DeleteResponse(ctx context.Context, _, responseID string) error {
+	call, err := store.CallByResponseID(ctx, "", responseID)
+	if err != nil {
+		return err
 	}
-	return repository.ErrNotFound
-}
-
-func (store *Memory) MarkCallCancelled(_ context.Context, callID string) error {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if call := store.callByID(callID); call != nil {
-		now := time.Now().UTC()
-		call.CancelledAt = &now
-		call.State, call.Outcome = "cancelled", "cancelled"
-		call.UpdatedAt = now
-	}
-	return nil
+	_, err = store.Append(ctx, trajectory.Batch{
+		TrajectoryID: call.TrajectoryID, ProjectID: call.ProjectID,
+		Events: []trajectory.Draft{{
+			Kind: trajectory.KindResponseDeleted, Boundary: trajectory.BoundaryControl,
+			Actor: trajectory.ActorGateway, CallID: call.ID, At: time.Now().UTC(),
+			Payload: trajectory.ResponseDeleted{ResponseID: responseID},
+		}},
+	})
+	return err
 }
 
 func (store *Memory) ReserveTokens(_ context.Context, _ string, estimate, limit int64) (bool, time.Time, error) {
@@ -280,7 +273,7 @@ func (store *Memory) ActivePolicy(context.Context, string) (*entity.PolicyVersio
 	return store.Policy, nil
 }
 
-func (store *Memory) EnsureTrajectory(_ context.Context, projectID, agentKeyID, sessionID, goal string, threshold float64) (*entity.TrajectorySummary, error) {
+func (store *Memory) EnsureTrajectory(_ context.Context, projectID, agentKeyID, sessionID, goal string) (*entity.TrajectorySummary, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if store.FailCreate {
@@ -299,6 +292,7 @@ func (store *Memory) EnsureTrajectory(_ context.Context, projectID, agentKeyID, 
 		Goal: goal, State: "open", Coverage: 1, FirstEventAt: now, LastEventAt: now, CreatedAt: now,
 	}
 	store.Trajectories[summary.ID] = summary
+	store.States[summary.ID] = state.New(summary.ID, projectID)
 	if sessionID != "" {
 		store.Sessions[sessionID] = summary.ID
 	}
@@ -317,6 +311,9 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 	summary := store.Trajectories[batch.TrajectoryID]
 	if summary == nil {
 		return repository.AppendResult{}, repository.ErrNotFound
+	}
+	if summary.State != "open" {
+		return repository.AppendResult{}, repository.ErrTrajectoryNotOpen
 	}
 	if store.Segments[batch.TrajectoryID] == nil {
 		store.Segments[batch.TrajectoryID] = map[string]trajectory.Segment{}
@@ -344,7 +341,7 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 			ID: id, TrajectoryID: batch.TrajectoryID, ProjectID: batch.ProjectID, Seq: seq,
 			Kind: draft.Kind, Boundary: draft.Boundary, Actor: draft.Actor, Principal: draft.Principal,
 			CallID: draft.CallID, ActionID: draft.ActionID, At: draft.At, Inputs: draft.Inputs,
-			Outputs: draft.Outputs, Auth: draft.Auth, Checks: draft.Checks, Obligations: draft.Obligations,
+			Outputs: draft.Outputs, Checks: draft.Checks,
 			Snapshot: draft.Snapshot, Capture: draft.Capture, Payload: trajectory.Marshal(draft.Payload), PrevHash: previous,
 		}
 		if event.At.IsZero() {
@@ -353,117 +350,65 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 		if err := trajectory.Sign(&event, []byte(InstanceSecret)); err != nil {
 			return repository.AppendResult{}, err
 		}
+		if err := repository.ValidateApprovalTransition(store.States[batch.TrajectoryID], &event); err != nil {
+			return repository.AppendResult{}, err
+		}
 		store.Events = append(store.Events, event)
 		previous = event.Hash
-		store.applyEvent(event)
+		if err := store.project(event); err != nil {
+			return repository.AppendResult{}, err
+		}
 	}
 	summary.EventCount = int64(seq)
 	summary.LastEventAt = time.Now().UTC()
+	if current := store.States[batch.TrajectoryID]; current != nil {
+		summary.Coverage, summary.Risk = current.Coverage, current.Risk.Score
+		summary.MaxSeverity = current.Risk.MaxSeverity
+		if !current.Open {
+			summary.State = "ended"
+			if current.Interrupted {
+				summary.State = "interrupted"
+			}
+			ended := summary.LastEventAt
+			summary.EndedAt = &ended
+		}
+	}
 	return repository.AppendResult{Summary: *summary, Events: len(batch.Events)}, nil
 }
 
-func (store *Memory) applyEvent(event trajectory.Event) {
-	switch event.Kind {
-	case trajectory.KindActionProposed:
-		proposed, err := trajectory.DecodePayload[trajectory.ActionProposed](&event)
-		if err != nil || proposed.CallID == "" {
-			return
-		}
-		call := store.callByID(proposed.CallID)
-		if call == nil {
-			call = &entity.Call{
-				ID: proposed.CallID, TrajectoryID: event.TrajectoryID, ProjectID: store.Proj.ID,
-				AgentKeyID: event.Principal, ClientFormat: proposed.ClientFormat, Operation: proposed.Operation,
-				Purpose: proposed.Purpose, PurposeSource: proposed.PurposeSource, Lane: proposed.Lane,
-				PublicModel: proposed.PublicModel, Stream: proposed.Stream, SessionID: proposed.SessionID,
-				ParentCallID: proposed.ParentCallID, State: "running", CreatedAt: event.At, UpdatedAt: event.At,
-				ToolCallIDs: []string{}, RedactionLabels: []string{}, RedactionValueIDs: []string{}, Losses: []entity.Loss{}, Repairs: []entity.Repair{},
-			}
-			call.CallSeq = int64(len(store.Calls) + 1)
-			store.Calls = append(store.Calls, call)
-		}
-		if proposed.ActionType == trajectory.ActionTool && proposed.ToolCallID != "" {
-			call.ToolCallIDs = append(call.ToolCallIDs, proposed.ToolCallID)
-			store.ToolCalls[proposed.ToolCallID] = call.ID
-		}
-		if proposed.ChannelID != "" {
-			call.ChannelID, call.ModelID, call.UpstreamModel, call.UpstreamFormat = proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel, proposed.Format
-		}
-		if proposed.ActionType == trajectory.ActionProviderAttempt {
-			call.Attempts++
-		}
-		call.UpdatedAt = event.At
-	case trajectory.KindModelChange:
-		change, err := trajectory.DecodePayload[trajectory.ModelChange](&event)
-		if err != nil || event.CallID == "" {
-			return
-		}
-		if call := store.callByID(event.CallID); call != nil {
-			call.RouteID, call.Resolution = change.RouteID, change.Resolution
-			if change.PublicModel != "" {
-				call.PublicModel = change.PublicModel
-			}
-		}
-	case trajectory.KindActionExecuted:
-		executed, err := trajectory.DecodePayload[trajectory.ActionExecuted](&event)
-		if err != nil || executed.CallID == "" {
-			return
-		}
-		call := store.callByID(executed.CallID)
-		if call == nil || executed.ActionType != trajectory.ActionModel {
-			return
-		}
-		call.State, call.Outcome, call.ErrorCode = executed.State, executed.Outcome, executed.ErrorCode
-		call.DurationMilliseconds = executed.DurationMS
-		call.FirstTokenMilliseconds = executed.FirstTokenMS
-		call.InputTokens, call.OutputTokens = executed.Usage.Input, executed.Usage.Output
-		call.UsageKnown = executed.Usage.Known
-		call.CostMicros, call.Currency = executed.CostMicros, executed.Currency
-		call.ResponseID, call.ResponseStore = executed.ResponseID, executed.ResponseStore
-		call.ConversationHash = executed.ConversationHash
-		for _, id := range executed.ToolCallIDs {
-			call.ToolCallIDs = append(call.ToolCallIDs, id)
-			store.ToolCalls[id] = call.ID
-		}
-		terminated := event.At
-		call.TerminatedAt = &terminated
-		store.Sealed = append(store.Sealed, call.ID)
+func (store *Memory) project(event trajectory.Event) error {
+	current := store.States[event.TrajectoryID]
+	if current == nil {
+		current = state.New(event.TrajectoryID, store.Proj.ID)
+	}
+	after, err := state.Reduce(current, &event)
+	if err != nil {
+		return err
+	}
+	store.States[event.TrajectoryID] = after
+	id := projection.CallID(event)
+	if id == "" {
+		return nil
+	}
+	call := store.callByID(id)
+	terminated := call != nil && call.TerminatedAt != nil
+	updated, changed, err := projection.ApplyCall(call, store.Trajectories[event.TrajectoryID], event, after)
+	if err != nil || !changed || updated == nil {
+		return err
+	}
+	if call == nil {
+		store.Calls = append(store.Calls, updated)
+	}
+	for _, toolCallID := range updated.ToolCallIDs {
+		store.ToolCalls[toolCallID] = updated.ID
+	}
+	if updated.TerminatedAt != nil && !terminated {
+		store.Sealed = append(store.Sealed, updated.ID)
 		if store.OnSeal != nil {
-			store.OnSeal(call)
-		}
-	case trajectory.KindGateDecision:
-		decision, err := trajectory.DecodePayload[trajectory.GateDecision](&event)
-		if err != nil || decision.CallID == "" {
-			return
-		}
-		call := store.callByID(decision.CallID)
-		if call == nil {
-			return
-		}
-		if decision.Terminal && call.State == "running" {
-			call.State, call.Outcome, call.ErrorCode = decision.CallState, classify.Outcome(decision.Outcome), decision.Code
-			if call.State == "" {
-				call.State = "completed"
-			}
-			terminated := event.At
-			call.TerminatedAt = &terminated
-			store.Sealed = append(store.Sealed, call.ID)
-		}
-	case trajectory.KindObservation:
-		observation, err := trajectory.DecodePayload[trajectory.Observation](&event)
-		if err != nil || observation.CallID == "" {
-			return
-		}
-		if call := store.callByID(observation.CallID); call != nil {
-			seen := map[string]bool{}
-			for _, hit := range observation.Redactions {
-				if hit.ValueID != "" {
-					seen[hit.ValueID] = true
-				}
-			}
-			call.RedactionValues += len(seen)
+			store.OnSeal(updated)
 		}
 	}
+	return nil
 }
 
 func (store *Memory) SegmentContent(_ context.Context, _, segmentID string) ([]byte, string, error) {
@@ -584,6 +529,12 @@ func (store *Memory) EventsOfTrajectory(trajectoryID string) []trajectory.Event 
 	return events
 }
 
-func (store *Memory) TrajectoryState(context.Context, string, string) (*state.State, error) {
-	return state.New("trj_test", store.Proj.ID), nil
+func (store *Memory) TrajectoryState(_ context.Context, _, trajectoryID string) (*state.State, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	current, found := store.States[trajectoryID]
+	if !found {
+		return nil, repository.ErrNotFound
+	}
+	return current, nil
 }

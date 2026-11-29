@@ -1,12 +1,17 @@
 import { Link, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import {
+  closeTrajectory,
+  denyApproval,
+  getGetTrajectoryQueryKey,
+  getListTrajectoriesQueryKey,
+  grantApproval,
   useGetTrajectory,
-  useGrantApproval,
-  useDenyApproval,
 } from '../../api/generated/trajectories/trajectories';
 import { useCurrentUser, useProjectId } from '../../app/context';
 import { DataTable } from '../../components/data/DataTable';
+import { JsonView } from '../../components/feedback/JsonView';
+import { GraphView } from '../../components/graph/GraphView';
 import { QueryState } from '../../components/feedback/QueryState';
 import { Page } from '../../components/layout/Page';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -16,6 +21,8 @@ import { Card, CardHeader } from '../../components/ui/card';
 import { Progress } from '../../components/ui/progress';
 import { Skeleton } from '../../components/ui/skeleton';
 import { interpolate, useLocale } from '../../i18n';
+import { useConsoleMutation } from '../../lib/mutation';
+import { approvalDecidable, coverageTone, verdictTone } from './view';
 import { formatDate, formatNumber, shortId } from '../../lib/format';
 
 export function TrajectoryPage() {
@@ -27,25 +34,57 @@ export function TrajectoryPage() {
   const { t, locale } = useLocale();
   const [showPayload, setShowPayload] = useState(false);
   const query = useGetTrajectory(projectId, trajectoryId);
-  const grant = useGrantApproval();
-  const deny = useDenyApproval();
+  const grant = useConsoleMutation({
+    mutationFn: ({ approvalId }: { approvalId: string }) =>
+      grantApproval(projectId, trajectoryId, approvalId),
+    invalidates: [getGetTrajectoryQueryKey(projectId, trajectoryId)],
+    success: t.common.saved,
+  });
+  const deny = useConsoleMutation({
+    mutationFn: ({ approvalId }: { approvalId: string }) =>
+      denyApproval(projectId, trajectoryId, approvalId),
+    invalidates: [getGetTrajectoryQueryKey(projectId, trajectoryId)],
+    success: t.common.saved,
+  });
+  const close = useConsoleMutation({
+    mutationFn: () => closeTrajectory(projectId, trajectoryId),
+    invalidates: [
+      getGetTrajectoryQueryKey(projectId, trajectoryId),
+      getListTrajectoriesQueryKey(projectId),
+    ],
+    success: t.common.saved,
+  });
   return (
     <Page>
       <PageHeader
-        title={t.trajectory.title.replace('{id}', shortId(trajectoryId))}
+        title={interpolate(t.trajectory.title, { id: shortId(trajectoryId) })}
         description={interpolate(t.trajectory.eventsCalls, {
           events: formatNumber(query.data?.summary.event_count ?? 0),
           calls: formatNumber(query.data?.summary.call_count ?? 0),
         })}
         actions={
-          <Link
-            className="text-xs text-accent hover:underline"
-            to="/projects/$projectId/calls"
-            params={{ projectId }}
-            search={{ session_id: query.data?.summary.session_id || undefined }}
-          >
-            {t.trajectory.viewCalls}
-          </Link>
+          <div className="flex items-center gap-2">
+            {user.administrator && query.data?.summary.state === 'open' && (
+              <Button
+                size="sm"
+                variant="danger"
+                loading={close.isPending}
+                onClick={() => {
+                  if (window.confirm(t.trajectory.closeConfirm)) close.mutate(undefined);
+                }}
+              >
+                {t.trajectory.close}
+              </Button>
+            )}
+            <Link
+              className="text-xs text-accent hover:underline"
+              to="/projects/$projectId/calls"
+              params={{ projectId }}
+              search={{ session_id: query.data?.summary.session_id || undefined }}
+            >
+              {t.trajectory.viewCalls}
+            </Link>
+          </div>
         }
       />
       <QueryState query={query} loading={<Skeleton className="h-96" />}>
@@ -60,23 +99,12 @@ export function TrajectoryPage() {
                 })}
                 actions={
                   <div className="flex items-center gap-2">
-                    <Badge
-                      tone={
-                        detail.verdict.value === 'safe'
-                          ? 'accent'
-                          : detail.verdict.value === 'unsafe'
-                            ? 'danger'
-                            : 'warning'
-                      }
-                    >
-                      {t.trajectory.verdicts[detail.verdict.value]}
+                    <Badge tone={verdictTone(detail.verdict.value)}>
+                      {t.trajectory.verdicts[detail.verdict.value]} ·{' '}
+                      {Math.round(detail.verdict.confidence * 100)}%
                     </Badge>
                     <Badge
-                      tone={
-                        detail.state.coverage >= detail.state.coverage_threshold
-                          ? 'accent'
-                          : 'warning'
-                      }
+                      tone={coverageTone(detail.state.coverage, detail.state.coverage_threshold)}
                     >
                       {Math.round(detail.state.coverage * 100)}%
                     </Badge>
@@ -87,12 +115,13 @@ export function TrajectoryPage() {
                 <Progress
                   value={detail.state.coverage * 100}
                   max={100}
-                  tone={
-                    detail.state.coverage >= detail.state.coverage_threshold ? 'accent' : 'danger'
-                  }
+                  tone={coverageTone(detail.state.coverage, detail.state.coverage_threshold)}
                 />
                 {detail.state.coverage < detail.state.coverage_threshold && (
                   <p className="text-xs text-danger">{t.trajectory.coverageBelow}</p>
+                )}
+                {detail.verdict.reason && (
+                  <p className="text-xs text-muted">{detail.verdict.reason}</p>
                 )}
                 <div className="flex flex-wrap gap-4 text-xs text-muted">
                   <span>
@@ -158,31 +187,25 @@ export function TrajectoryPage() {
                           <li key={approval.id} className="flex items-center gap-2">
                             <span className="font-mono">{shortId(approval.id)}</span>
                             <Badge>{approval.state}</Badge>
-                            {user.administrator && approval.state === 'pending' && (
+                            {approvalDecidable(
+                              user.administrator,
+                              approval.state ?? '',
+                              grant.isPending || deny.isPending,
+                            ) && (
                               <>
                                 <Button
                                   size="sm"
                                   variant="primary"
-                                  onClick={() =>
-                                    grant.mutate({
-                                      projectId,
-                                      trajectoryId,
-                                      approvalId: approval.id ?? '',
-                                    })
-                                  }
+                                  disabled={grant.isPending || deny.isPending}
+                                  onClick={() => grant.mutate({ approvalId: approval.id ?? '' })}
                                 >
                                   {t.trajectory.grant}
                                 </Button>
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  onClick={() =>
-                                    deny.mutate({
-                                      projectId,
-                                      trajectoryId,
-                                      approvalId: approval.id ?? '',
-                                    })
-                                  }
+                                  disabled={grant.isPending || deny.isPending}
+                                  onClick={() => deny.mutate({ approvalId: approval.id ?? '' })}
                                 >
                                   {t.trajectory.deny}
                                 </Button>
@@ -206,7 +229,16 @@ export function TrajectoryPage() {
                   {
                     key: 'id',
                     header: t.trajectory.call,
-                    cell: (call) => <span className="font-mono text-xs">{shortId(call.id)}</span>,
+                    cell: (call) => (
+                      <Link
+                        className="font-mono text-xs text-accent hover:underline"
+                        to="/projects/$projectId/calls"
+                        params={{ projectId }}
+                        search={{ call: call.id }}
+                      >
+                        {shortId(call.id)}
+                      </Link>
+                    ),
                   },
                   {
                     key: 'state',
@@ -267,6 +299,16 @@ export function TrajectoryPage() {
                       <span className="text-muted">
                         {finding.invariant} · {finding.transfer}
                       </span>
+                      {finding.axes.source && (
+                        <span className="text-faint" title={t.call.axes}>
+                          {finding.axes.source}
+                        </span>
+                      )}
+                      {finding.flow && (
+                        <span className="text-faint">
+                          {finding.flow.relation} → {finding.flow.sink}
+                        </span>
+                      )}
                       <span className="ml-auto text-faint">{finding.control}</span>
                     </li>
                   ))}
@@ -301,13 +343,37 @@ export function TrajectoryPage() {
                       </span>
                     </div>
                     {showPayload && event.payload ? (
-                      <pre className="overflow-x-auto rounded bg-sunken p-2 font-mono text-[11px]">
-                        {JSON.stringify(event.payload, null, 2)}
-                      </pre>
+                      <JsonView summary={event.kind} value={event.payload} />
                     ) : null}
                   </li>
                 ))}
               </ul>
+            </Card>
+
+            <Card>
+              <CardHeader title={t.trajectory.edges} description={t.trajectory.edgesHint} />
+              <div className="p-4">
+                <GraphView
+                  nodes={Array.from(
+                    new Set(detail.edges.flatMap((edge) => [edge.src, edge.dst])),
+                  ).map((id) => ({
+                    id,
+                    title: shortId(id),
+                    subtitle: id.startsWith('act_')
+                      ? t.trajectory.action
+                      : id.startsWith('evt_')
+                        ? t.trajectory.event
+                        : t.trajectory.segment,
+                  }))}
+                  edges={detail.edges.map((edge, index) => ({
+                    id: `edge-${index}`,
+                    source: edge.src,
+                    target: edge.dst,
+                    label: edge.relation,
+                  }))}
+                  height={360}
+                />
+              </div>
             </Card>
 
             <Card>

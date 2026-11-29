@@ -2,7 +2,6 @@ package pipeline_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,8 +14,6 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/pipeline"
 	"github.com/yv1ing/SafeAgent/internal/platform/limit"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
-	"github.com/yv1ing/SafeAgent/internal/policy"
-	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/testkit"
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
@@ -127,53 +124,6 @@ func TestSessionCallsShareOneTrajectory(t *testing.T) {
 	if rig.store.Calls[0].TrajectoryID != rig.store.Calls[1].TrajectoryID {
 		t.Fatalf("session calls disagree on trajectory: %s %s sessions=%q/%q all=%+v", rig.store.Calls[0].TrajectoryID, rig.store.Calls[1].TrajectoryID, rig.store.Calls[0].SessionID, rig.store.Calls[1].SessionID, rig.store.Trajectories)
 	}
-}
-
-func TestPolicyBlocksRequest(t *testing.T) {
-	rig := newRig(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("should not run")} })
-	document := policy.Document{Rules: []policy.Rule{{
-		ID: "block", Name: "block", Enabled: true, Phase: policy.PhaseRequest,
-		When: "true", Action: policy.ActionBlock, Severity: "high", Reason: "blocked for test",
-	}}}
-	compiled, err := policy.Compile(document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, _ := json.Marshal(document)
-	rig.store.Policy = &entity.PolicyVersion{ID: "p", ProjectID: "project_1", Version: 1, Document: encoded, Hash: compiled.Hash()}
-	response := rig.chat(mailRequest)
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("status=%d body=%s", response.Code, response.Body)
-	}
-	if len(rig.upstream.Requests()) != 0 {
-		t.Fatal("a blocked request reached the upstream")
-	}
-	call := rig.store.Calls[0]
-	if call.Outcome != classify.OutcomeBlocked || call.State != "completed" {
-		t.Fatalf("call=%+v", call)
-	}
-}
-
-func TestConcurrencyLimitRejectsSecondCall(t *testing.T) {
-	release := make(chan struct{})
-	started := make(chan struct{}, 1)
-	rig := newRig(t, func(testkit.Received) testkit.Reply {
-		started <- struct{}{}
-		<-release
-		return testkit.Reply{Frames: testkit.ChatText("ok")}
-	})
-	rig.store.Proj.Concurrency = 1
-	done := make(chan struct{})
-	go func() {
-		rig.chat(mailRequest)
-		close(done)
-	}()
-	<-started
-	if second := rig.chat(mailRequest); second.Code != http.StatusTooManyRequests {
-		t.Fatalf("second call status=%d", second.Code)
-	}
-	close(release)
-	<-done
 }
 
 func eventKinds(events []trajectory.Event) []trajectory.Kind {

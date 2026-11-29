@@ -6,7 +6,7 @@ import (
 )
 
 // ScopeRedactor is the single bridge between the redaction engine and the observation model. The
-// online admission path and the replay path both build their Values through it, so a placeholder,
+// online admission path builds its Values through it, so a placeholder,
 // its raw range and its shown range can never be derived differently in the two paths.
 func ScopeRedactor(scope *redact.Scope) Redactor {
 	if scope == nil {

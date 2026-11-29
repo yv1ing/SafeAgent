@@ -10,8 +10,6 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/observation"
 )
 
-const AdapterVersion = "observe/4"
-
 // Redactor returns the shown representation of one text together with the masked ranges of both
 // representations. A nil Redactor makes the views identical.
 type Redactor func(text, path string) observation.Value
@@ -101,40 +99,12 @@ func appendItems(trace *observation.Trace, items []model.Item, response bool, op
 	}
 }
 
-// Stored rebuilds a trace from the persisted event payloads. It is the asynchronous and replay
-// path; the online path builds incrementally from the same item translation.
-func Stored(request model.Request, response *model.Response, options Options) *observation.Trace {
-	expanded := request
-	expanded.Tools = nil
-	trace := Request(&expanded, options)
-	if response != nil {
-		AppendResponse(trace, response, options)
-	}
-	return trace
-}
-
 // Ancestor is one earlier call of a conversation, as it was recorded.
 type Ancestor struct {
 	Found    bool
 	CallID   string
 	Request  model.Request
 	Response *model.Response
-}
-
-// History prepends the ancestor conversation to the items a call added and returns one origin per
-// resulting item, so every merged item keeps the identity of the call that stored it. The bool
-// reports that an ancestor request was missing, which makes the trace truncated rather than
-// silently partial.
-func History(request model.Request, ancestors []Ancestor) (model.Request, []observation.Locator, bool) {
-	history, origins, missing := AncestorItems(ancestors)
-	if missing {
-		return request, nil, true
-	}
-	if len(history) == 0 {
-		return request, origins, false
-	}
-	request.Items = append(history, request.Items...)
-	return request, origins, false
 }
 
 // AncestorItems flattens the ancestor conversation into the items a continuation carries and one
@@ -399,7 +369,7 @@ func parseInput(arguments string) any {
 }
 
 // ItemOf translates one response item for online phase evaluation. The online path shares this
-// translation with the replay path; only the surrounding trace differs.
+// translation; only the surrounding trace differs.
 func ItemOf(item model.Item, path string, options Options) (observation.Item, bool) {
 	base := observation.Locator{CallID: options.CallID, Section: observation.SectionResponse}
 	translated := translateItem(&item, base, path, model.RoleAssistant, true, options)

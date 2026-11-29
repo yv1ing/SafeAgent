@@ -8,10 +8,10 @@ CONFIG ?= config.toml
 GENERATED := web/src/api/generated
 DOCS_EN := README.md testenv/README.md $(shell find docs -name '*.md' ! -name '*_zh.md' | sort)
 DOCS_ZH := README_zh.md $(shell find docs -name '*_zh.md' | sort)
-LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs))
+LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
 
 .PHONY: help deps generate format check contract staticcheck test integration verify build run web dev security clean \
-	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-policy lab-threat lab-security lab-faults lab-browser lab-integration lab-load lab-audit lab-acceptance lab-down
+	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-policy lab-approval lab-threat lab-security lab-faults lab-browser lab-integration lab-benchmark lab-audit lab-report lab-acceptance lab-down
 
 help:
 	@printf '%s\n' \
@@ -20,7 +20,9 @@ help:
 		'  generate     Regenerate the OpenAPI contract and the frontend client' \
 		'  format       Format Go, frontend and documentation sources' \
 		'  check        Check formatting, staticcheck, vet, types and that the contract is up to date' \
-		'  test         Run Go race tests and frontend unit tests' \
+		'  contract     Verify the committed OpenAPI document and generated client match the code' \
+		'  staticcheck  Run staticcheck' \
+		'  test         Run Go race tests, frontend unit tests and agent parser tests' \
 		'  integration  Run repository tests against SAFEAGENT_TEST_DATABASE' \
 		'  lab-setup    Build and start the acceptance lab: make lab-setup [FRESH=1]' \
 		'  lab-restart  Rebuild the console and binary, then restart the lab gateway' \
@@ -29,14 +31,16 @@ help:
 		'  lab-protocol Run the live client-by-channel protocol matrix' \
 		'  lab-auxiliary Run model, counting, Responses lifecycle and WebSocket checks' \
 		'  lab-trajectory Drive a tool loop and check trajectory identity, edges, coverage and chain' \
-		'  lab-policy   Check request and tool-call enforcement across client protocols' \
-		'  lab-threat Check threat invariants, findings, coverage, redaction index and trajectory integrity' \
+		'  lab-policy   Check request, tool-call and tool-result enforcement across client protocols' \
+		'  lab-approval Check approval request, grant, single-use consumption and deny flows' \
+		'  lab-threat Check detector findings, coverage, redaction index and trajectory chain status' \
 		'  lab-security Check authentication, quotas, isolation, console permissions and stream review settings' \
 		'  lab-faults   Check failover, truncation, tool holds, stream review, audit projection, auxiliary mapping and limits' \
 		'  lab-browser  Run the Playwright console acceptance suite' \
 		'  lab-integration Run repository integration tests on the lab database' \
 		'  lab-audit    Verify every stored trajectory chain on the lab database' \
-		'  lab-load     Run the quick four-protocol performance smoke' \
+		'  lab-benchmark Run the protocol benchmark and audit-coverage metrics' \
+		'  lab-report   Aggregate the lab reports into build/lab/report.{json,md}' \
 		'  lab-acceptance Run every lab suite in order, then clean up on success' \
 		'  lab-down     Stop the lab and remove its containers, volume and runtime files' \
 		'  verify       Run check and test' \
@@ -88,6 +92,7 @@ contract:
 test:
 	go test -race ./...
 	npm --prefix web run test
+	node --test testenv/agents/parse.test.mjs
 
 integration:
 	@test -n "$$SAFEAGENT_TEST_DATABASE" || { echo 'SAFEAGENT_TEST_DATABASE is not set; use make lab-integration for a disposable database'; exit 1; }
@@ -117,6 +122,9 @@ lab-control-plane:
 lab-policy:
 	testenv/suites/policy.sh
 
+lab-approval:
+	testenv/suites/approval.sh
+
 lab-threat:
 	testenv/suites/threat.sh
 
@@ -132,11 +140,14 @@ lab-browser:
 lab-integration:
 	testenv/scripts/integration.sh
 
-lab-audit: build
-	build/bin/safeagent -config testenv/runtime/config.toml verify-trajectory
+lab-audit:
+	testenv/scripts/audit.sh
 
-lab-load:
-	testenv/suites/load.sh
+lab-benchmark:
+	testenv/suites/benchmark.sh
+
+lab-report:
+	node testenv/report/main.mjs
 
 lab-acceptance:
 	testenv/scripts/acceptance.sh

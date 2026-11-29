@@ -13,7 +13,7 @@ func TestSchemaTablesAreDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docs, err := os.ReadFile("../../../docs/agent/storage.md")
+	docs, err := os.ReadFile("../../../docs/agent/architecture.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestSchemaTablesAreDocumented(t *testing.T) {
 	for _, match := range matches {
 		table := match[1]
 		if !strings.Contains(string(docs), "`"+table+"`") {
-			t.Errorf("table %s is missing from docs/agent/storage.md", table)
+			t.Errorf("table %s is missing from docs/agent/architecture.md", table)
 		}
 	}
 }

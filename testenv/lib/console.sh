@@ -6,6 +6,19 @@ CONSOLE_BASE=${SAFEAGENT_BASE_URL:-http://127.0.0.1:8080}
 CONSOLE_API="$CONSOLE_BASE/console/api"
 CONSOLE_JAR=${CONSOLE_JAR:-"$LAB_RUNTIME/cookies-lab.txt"}
 CONSOLE_MARKER=(-H 'Content-Type: application/json' -H 'X-SafeAgent-Request: 1' -H "Origin: $CONSOLE_BASE")
+LAB_SUITE=${LAB_SUITE:-$(basename "${BASH_SOURCE[1]:-console}" .sh)}
+LAB_RESULT_DIR=${LAB_RESULT_DIR:-"${LAB_EVIDENCE:-build/lab}/results"}
+
+record_result() {
+  local status=$1 name=$2 detail=${3:-}
+  [ -n "$LAB_RESULT_DIR" ] || return 0
+  mkdir -p "$LAB_RESULT_DIR"
+  jq -nc \
+    --arg suite "$LAB_SUITE" --arg status "$status" --arg name "$name" --arg detail "$detail" \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{suite:$suite,status:$status,name:$name,detail:$detail,at:$at}' \
+    >> "$LAB_RESULT_DIR/$LAB_SUITE.jsonl"
+}
 
 console_login() {
   local user=${1:-admin} password=${2:-${SAFEAGENT_ADMIN_PASSWORD:-}}
@@ -62,17 +75,20 @@ lab_skipped=0
 pass() {
   printf 'PASS %s\n' "$1"
   lab_passed=$((lab_passed + 1))
+  record_result passed "$1" "${2:-}"
 }
 
 fail() {
   printf 'FAIL %s\n' "$1"
   lab_failed=$((lab_failed + 1))
   lab_status=1
+  record_result failed "$1" "${2:-}"
 }
 
 skip() {
   printf 'SKIP %s%s\n' "$1" "${2:+: $2}"
   lab_skipped=$((lab_skipped + 1))
+  record_result skipped "$1" "${2:-}"
 }
 
 check() {

@@ -31,21 +31,34 @@ func (store *Store) Rollup(ctx context.Context, now time.Time) error {
 }
 
 func (store *Store) rollupTraffic(ctx context.Context, size, interval string, since time.Time) error {
-	_, err := store.DB.NewRaw(`INSERT INTO traffic_rollups
-			(bucket_start, bucket_size, project_id, channel_id, model, calls, errors, blocked, input_tokens, output_tokens, duration_p95, redaction_values)
-		SELECT date_bin(?::interval, created_at, `+rollupOrigin+`) AS bucket_start, ?, project_id,
-			channel_id, public_model,
-			count(*), count(*) FILTER (WHERE state = 'failed'), count(*) FILTER (WHERE outcome = 'blocked'),
-			COALESCE(sum(input_tokens), 0), COALESCE(sum(output_tokens), 0),
-			COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_milliseconds) FILTER (WHERE duration_milliseconds > 0), 0)::bigint,
-			COALESCE(sum(redaction_values), 0)
-		FROM calls WHERE lane = 'main' AND created_at >= ? GROUP BY 1, 3, 4, 5
-		ON CONFLICT (bucket_start, bucket_size, project_id, channel_id, model) DO UPDATE
-		SET calls = EXCLUDED.calls, errors = EXCLUDED.errors, blocked = EXCLUDED.blocked,
-			input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
-			duration_p95 = EXCLUDED.duration_p95, redaction_values = EXCLUDED.redaction_values`,
-		interval, size, since).Exec(ctx)
-	return err
+	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// A call can move between channel/model keys after a failover. Replacing only the keys that
+		// still exist would leave the old key behind and double count the call, so clear every
+		// (bucket, project) that still has calls before inserting the fresh aggregation.
+		if _, err := tx.NewRaw(`DELETE FROM traffic_rollups t USING (
+				SELECT DISTINCT date_bin(?::interval, created_at, `+rollupOrigin+`) AS bucket_start, project_id
+				FROM calls WHERE lane = 'main' AND created_at >= ?
+			) active
+			WHERE t.bucket_size = ? AND t.bucket_start = active.bucket_start AND t.project_id = active.project_id`,
+			interval, since, size).Exec(ctx); err != nil {
+			return err
+		}
+		_, err := tx.NewRaw(`INSERT INTO traffic_rollups
+				(bucket_start, bucket_size, project_id, channel_id, model, calls, errors, blocked, input_tokens, output_tokens, duration_p95, redaction_values)
+			SELECT date_bin(?::interval, created_at, `+rollupOrigin+`) AS bucket_start, ?, project_id,
+				channel_id, public_model,
+				count(*), count(*) FILTER (WHERE state = 'failed'), count(*) FILTER (WHERE outcome = 'blocked'),
+				COALESCE(sum(input_tokens), 0), COALESCE(sum(output_tokens), 0),
+				COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_milliseconds) FILTER (WHERE duration_milliseconds > 0), 0)::bigint,
+				COALESCE(sum(redaction_values), 0)
+			FROM calls WHERE lane = 'main' AND created_at >= ? GROUP BY 1, 3, 4, 5
+			ON CONFLICT (bucket_start, bucket_size, project_id, channel_id, model) DO UPDATE
+			SET calls = EXCLUDED.calls, errors = EXCLUDED.errors, blocked = EXCLUDED.blocked,
+				input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
+				duration_p95 = EXCLUDED.duration_p95, redaction_values = EXCLUDED.redaction_values`,
+			interval, size, since).Exec(ctx)
+		return err
+	})
 }
 
 // TrafficBucket is the monitor read model. DurationP95Max is the maximum of the pre-aggregated

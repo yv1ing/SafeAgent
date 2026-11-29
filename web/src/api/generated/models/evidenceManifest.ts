@@ -9,6 +9,7 @@
 export interface EvidenceManifest {
   bundle_hash?: string;
   generated_at?: string;
+  signature?: string;
   verifier?: string;
   version?: number;
 }

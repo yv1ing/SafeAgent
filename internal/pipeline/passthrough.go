@@ -103,11 +103,7 @@ func auxiliaryOf(endpoint endpoint, kind provider.AuxiliaryKind) (provider.Auxil
 
 // recordAuxiliaryTarget attributes a routed auxiliary call to the channel model that served it.
 func recordAuxiliaryTarget(recorder *Recorder, candidate routing.Candidate) {
-	record := recorder.Call()
-	record.ChannelID = candidate.Target.ChannelID
-	record.ModelID = candidate.Target.ModelID
-	record.UpstreamModel = candidate.Target.UpstreamModel
-	record.UpstreamFormat = candidate.Target.Format
+	recorder.AttemptProposed(candidate.Target.ChannelID, "", candidate.Target.ModelID, candidate.Target.UpstreamModel, candidate.Target.Format, 1)
 }
 
 // rewriteAuxiliaryModel applies the route's upstream model name to a same-format passthrough body.

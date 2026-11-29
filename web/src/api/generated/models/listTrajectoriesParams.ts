@@ -7,11 +7,17 @@
  */
 
 export type ListTrajectoriesParams = {
+  /** RFC 3339 time of the last row of the previous page */
+  before?: string;
+  /** ID of the last row of the previous page */
+  before_id?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
   state?: string;
   agent_key_id?: string;
   session_id?: string;
   min_severity?: string;
-  before?: string;
-  before_id?: string;
-  limit?: number;
 };

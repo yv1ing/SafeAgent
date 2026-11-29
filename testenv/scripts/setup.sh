@@ -224,14 +224,23 @@ api_put "/projects/$project" "$(jq -c --arg route "$default_route" \
 key() {
   local label=$1 body
   body=$(jq -nc --arg label "$label" '{label:$label,requests_per_minute:0,concurrency:0,trust_level:1,role:"agent",enabled:true}')
-  api_post "/projects/$project/keys" "$body" | jq -r .secret
+  api_post "/projects/$project/keys" "$body"
 }
 
-claude_key=$(key claude-code)
-codex_key=$(key codex)
-gemini_key=$(key gemini)
-pi_key=$(key pi)
-matrix_key=$(key matrix)
+claude_key_json=$(key claude-code)
+codex_key_json=$(key codex)
+gemini_key_json=$(key gemini)
+pi_key_json=$(key pi)
+matrix_key_json=$(key matrix)
+claude_key=$(jq -r .secret <<<"$claude_key_json")
+codex_key=$(jq -r .secret <<<"$codex_key_json")
+gemini_key=$(jq -r .secret <<<"$gemini_key_json")
+pi_key=$(jq -r .secret <<<"$pi_key_json")
+matrix_key=$(jq -r .secret <<<"$matrix_key_json")
+claude_key_id=$(jq -r .id <<<"$claude_key_json")
+codex_key_id=$(jq -r .id <<<"$codex_key_json")
+gemini_key_id=$(jq -r .id <<<"$gemini_key_json")
+pi_key_id=$(jq -r .id <<<"$pi_key_json")
 
 channels_json=$(jq -nc '{}')
 for format in "${available[@]}"; do
@@ -252,8 +261,10 @@ jq -n \
   --argjson channels "$channels_json" --argjson routes "$routes_json" \
   --arg claude_key "$claude_key" --arg codex_key "$codex_key" --arg gemini_key "$gemini_key" \
   --arg pi_key "$pi_key" --arg matrix_key "$matrix_key" \
+  --arg claude_key_id "$claude_key_id" --arg codex_key_id "$codex_key_id" \
+  --arg gemini_key_id "$gemini_key_id" --arg pi_key_id "$pi_key_id" \
   --arg admin_password "$admin_password" \
-  '{base:$base,project:$project,default_route_id:$default_route,channels:$channels,routes:$routes,keys:{claude:$claude_key,codex:$codex_key,gemini:$gemini_key,pi:$pi_key,matrix:$matrix_key},admin_password:$admin_password}' \
+  '{base:$base,project:$project,default_route_id:$default_route,channels:$channels,routes:$routes,keys:{claude:$claude_key,codex:$codex_key,gemini:$gemini_key,pi:$pi_key,matrix:$matrix_key},key_ids:{claude:$claude_key_id,codex:$codex_key_id,gemini:$gemini_key_id,pi:$pi_key_id},admin_password:$admin_password}' \
   > "$runtime/state.json"
 
 available_list=${available[*]}
@@ -266,12 +277,17 @@ SAFEAGENT_CODEX_KEY=$codex_key
 SAFEAGENT_GEMINI_KEY=$gemini_key
 SAFEAGENT_PI_KEY=$pi_key
 SAFEAGENT_MATRIX_KEY=$matrix_key
+SAFEAGENT_CLAUDE_KEY_ID=$claude_key_id
+SAFEAGENT_CODEX_KEY_ID=$codex_key_id
+SAFEAGENT_GEMINI_KEY_ID=$gemini_key_id
+SAFEAGENT_PI_KEY_ID=$pi_key_id
 SAFEAGENT_ADMIN_PASSWORD=$admin_password
 SAFEAGENT_LAB_UID=$lab_uid
 SAFEAGENT_LAB_GID=$lab_gid
 EOF
 for format in "${available[@]}"; do
   printf 'SAFEAGENT_%s_ROUTE=%s\n' "${format^^}" "${route_name[$format]}" >> "$runtime/env"
+  printf 'SAFEAGENT_%s_ALIAS=%s\n' "${format^^}" "${route_alias[$format]}" >> "$runtime/env"
 done
 
 if [ "$(id -u)" = "0" ]; then

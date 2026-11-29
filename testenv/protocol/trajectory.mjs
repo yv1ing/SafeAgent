@@ -1,9 +1,15 @@
 // Drives a session through the gateway, then reads the trajectory projection. It checks stable
 // event/call identities, one trajectory per session, causal edges, coverage and audit status.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import process from 'node:process';
 import {
   consoleGet,
+  consoleRequest,
+  counters,
   gatewayRequest,
+  listCalls,
   login,
   pollNewCall,
   project,
@@ -11,7 +17,9 @@ import {
   recordPass,
   routeName,
   routes,
+  startedAt,
   summary,
+  writeReport,
 } from '../lib/client.mjs';
 
 if (routes.length === 0) {
@@ -51,6 +59,78 @@ function chat(body) {
 
 async function newCall(known, attempts = 40) {
   return pollNewCall(known, () => true, attempts);
+}
+
+const repositoryRoot = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const labRuntime = path.join(repositoryRoot, 'testenv', 'runtime');
+
+function safeagent(args) {
+  return execFileSync(path.join(repositoryRoot, 'build', 'bin', 'safeagent'), args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function evidenceChecks(trajectoryID) {
+  const binary = path.join(repositoryRoot, 'build', 'bin', 'safeagent');
+  const config = path.join(labRuntime, 'config.toml');
+  if (!fs.existsSync(binary)) {
+    recordFail('evidence bundle', 'build/bin/safeagent is missing; run make build');
+    return { valid: false, tampered_rejected: false };
+  }
+  const directory = path.join(labRuntime, 'trajectory');
+  fs.mkdirSync(directory, { recursive: true });
+  const bundle = path.join(directory, 'evidence.json');
+  const tampered = path.join(directory, 'evidence-tampered.json');
+  safeagent([
+    '-config',
+    config,
+    'export-bundle',
+    '-project',
+    project,
+    '-trajectory',
+    trajectoryID,
+    '-output',
+    bundle,
+  ]);
+  const verified = JSON.parse(
+    safeagent(['-config', config, 'verify-bundle', '-file', bundle]).trim(),
+  );
+  expect(verified.valid === true, 'the evidence bundle verifies offline', JSON.stringify(verified));
+  const payload = JSON.parse(fs.readFileSync(bundle, 'utf8'));
+  if (payload.state) payload.state.coverage = (payload.state.coverage ?? 0) + 0.25;
+  fs.writeFileSync(tampered, JSON.stringify(payload));
+  let tamperedRejected = false;
+  try {
+    safeagent(['-config', config, 'verify-bundle', '-file', tampered]);
+  } catch {
+    tamperedRejected = true;
+  }
+  expect(tamperedRejected, 'a tampered evidence bundle is rejected');
+  return { valid: verified.valid === true, tampered_rejected: tamperedRejected };
+}
+
+async function closeTrajectory(trajectoryID) {
+  const response = await consoleRequest(
+    'POST',
+    `/projects/${project}/trajectories/${trajectoryID}/close`,
+  );
+  expect(
+    response.status === 204 || response.status === 200,
+    'the session can be closed',
+    `HTTP ${response.status}`,
+  );
+  const detail = await consoleGet(`/projects/${project}/trajectories/${trajectoryID}`);
+  expect(detail.state.open === false, 'a closed session is no longer open');
+  const again = await consoleRequest(
+    'POST',
+    `/projects/${project}/trajectories/${trajectoryID}/close`,
+  );
+  expect(
+    again.status === 409 && again.payload?.code === 'trajectory_not_open',
+    'closing a closed session is rejected',
+    `HTTP ${again.status} ${JSON.stringify(again.payload)}`,
+  );
 }
 
 const tools = [
@@ -191,4 +271,44 @@ expect(
   'the trajectory is listed by agent key',
 );
 
+await closeTrajectory(trajectoryID);
+const evidence = evidenceChecks(trajectoryID);
+
+const afterClose = new Set((await listCalls()).map((call) => call.id));
+const fourth = await chat({
+  model,
+  stream: false,
+  max_tokens: 32,
+  messages: [{ role: 'user', content: 'Reply with exactly: AGAIN' }],
+});
+expect(fourth.status === 200, 'a call after a closed session is accepted', `${fourth.status}`);
+const fourthCall = await pollNewCall(afterClose, () => true);
+if (!fourthCall) {
+  fail('closed session continuation', 'the call after close was not recorded');
+} else {
+  expect(
+    fourthCall.trajectory_id !== trajectoryID,
+    'a call after a closed session starts a new trajectory',
+    `${fourthCall.trajectory_id} / ${trajectoryID}`,
+  );
+  await closeTrajectory(fourthCall.trajectory_id);
+}
+
+writeReport('trajectory.json', {
+  suite: 'trajectory',
+  started_at: new Date(startedAt).toISOString(),
+  duration_ms: Date.now() - startedAt,
+  passed: counters.passed,
+  failed: counters.failed,
+  skipped: counters.skipped,
+  failures: counters.failures,
+  trajectory_id: trajectoryID,
+  calls: detail.calls?.length ?? 0,
+  events: detail.events?.length ?? 0,
+  edges: detail.edges?.length ?? 0,
+  integrity: detail.integrity?.status ?? '',
+  coverage: detail.state?.coverage ?? 0,
+  evidence,
+});
 summary();
+if (counters.failed) process.exit(1);

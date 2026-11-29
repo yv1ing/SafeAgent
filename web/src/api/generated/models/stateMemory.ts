@@ -10,7 +10,6 @@ export interface StateMemory {
   authority?: string;
   content_hash?: string;
   id?: string;
-  revoked?: boolean;
   source_segments?: string[];
   verified?: boolean;
 }

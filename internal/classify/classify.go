@@ -73,7 +73,7 @@ func (purpose Purpose) Valid() bool {
 	return false
 }
 
-// Side reports whether a purpose belongs to the background work an agent performs alongside its
+// Side reports whether a purpose belongs to the side work an agent performs alongside its
 // main conversation: subagents, compaction, title generation and the like.
 func (purpose Purpose) Side() bool {
 	switch purpose {
@@ -183,7 +183,7 @@ var titleMarkers = []string{
 // Classify decides the axes of one request. Declared purposes always win; the only inferred purpose
 // is a title request, which is recognisable by having no tools, a small output budget and an
 // explicit title instruction. Everything else is a plain chat call, so a misclassification can only
-// move a call into a background lane, never out of one.
+// move a call into the side lane, never out of one.
 func Classify(operation Operation, hints Hints) Classification {
 	if !operation.Valid() {
 		operation = Generation

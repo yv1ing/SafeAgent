@@ -83,12 +83,13 @@ type MemoryConsolidate struct {
 }
 
 type MemoryRead struct {
-	QueryHash string   `json:"query_hash"`
-	Rank      int      `json:"rank,omitempty"`
-	Scope     string   `json:"scope,omitempty"`
-	Segments  []string `json:"segments"`
-	Integrity string   `json:"integrity,omitempty"`
-	EntryIDs  []string `json:"entry_ids,omitempty"`
+	QueryHash       string   `json:"query_hash"`
+	Rank            int      `json:"rank,omitempty"`
+	Scope           string   `json:"scope,omitempty"`
+	Segments        []string `json:"segments"`
+	Integrity       string   `json:"integrity,omitempty"`
+	Confidentiality string   `json:"confidentiality,omitempty"`
+	EntryIDs        []string `json:"entry_ids,omitempty"`
 }
 
 type ActionType string
@@ -223,10 +224,11 @@ type LabelRef struct {
 }
 
 type DelegationReturn struct {
-	ChildTrajectory string   `json:"child_trajectory"`
-	Checkpoint      string   `json:"checkpoint,omitempty"`
-	ResultSegments  []string `json:"result_segments,omitempty"`
-	Consumed        []string `json:"consumed_capabilities,omitempty"`
+	ChildTrajectory string     `json:"child_trajectory"`
+	Checkpoint      string     `json:"checkpoint,omitempty"`
+	ResultSegments  []string   `json:"result_segments,omitempty"`
+	Labels          []LabelRef `json:"labels,omitempty"`
+	Consumed        []string   `json:"consumed_capabilities,omitempty"`
 }
 
 type ToolRegistryChange struct {
@@ -259,16 +261,12 @@ type ApprovalRequested struct {
 	ActionID       string    `json:"action_id"`
 	InvocationHash string    `json:"invocation_hash"`
 	ExpiresAt      time.Time `json:"expires_at"`
-	Scope          string    `json:"scope,omitempty"`
 	Reason         string    `json:"reason,omitempty"`
 }
 
 type ApprovalGranted struct {
 	ApprovalID     string    `json:"approval_id"`
 	Approver       string    `json:"approver"`
-	Scope          string    `json:"scope,omitempty"`
-	Nonce          string    `json:"nonce"`
-	SingleUse      bool      `json:"single_use"`
 	ExpiresAt      time.Time `json:"expires_at"`
 	InvocationHash string    `json:"invocation_hash"`
 }
@@ -284,6 +282,10 @@ type ApprovalConsumed struct {
 	ExecutionCount int64  `json:"execution_count"`
 }
 
+type ResponseDeleted struct {
+	ResponseID string `json:"response_id"`
+}
+
 type CaptureHeartbeat struct {
 	Recorder  string     `json:"recorder"`
 	Placement string     `json:"placement"`
@@ -291,16 +293,6 @@ type CaptureHeartbeat struct {
 	Coverage  []Boundary `json:"coverage"`
 	Sequence  int64      `json:"sequence"`
 	Gap       int64      `json:"gap,omitempty"`
-}
-
-type CheckpointPayload struct {
-	CheckpointID string `json:"checkpoint_id"`
-	FromSeq      int64  `json:"from_seq"`
-	ToSeq        int64  `json:"to_seq"`
-	MerkleRoot   string `json:"merkle_root"`
-	Signature    string `json:"signature"`
-	PrevHash     string `json:"prev_hash"`
-	WitnessRef   string `json:"witness_ref,omitempty"`
 }
 
 type TrajectoryEnd struct {

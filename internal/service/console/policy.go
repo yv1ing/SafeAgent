@@ -208,7 +208,7 @@ func (service *PolicyService) Test(ctx context.Context, actor access.Actor, proj
 	}
 	return &PolicyTestResult{
 		Findings: result.Findings, Coverage: coverage,
-		Verdict:   threat.DeriveVerdict(result.Findings, coverage, nil, threat.ModelDisabled),
+		Verdict:   threat.DeriveVerdict(result.Findings, coverage),
 		Decisions: decisions,
 	}, nil
 }

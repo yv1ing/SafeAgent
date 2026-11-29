@@ -5,55 +5,28 @@ import { Badge } from '../../../components/ui/badge';
 import { Switch } from '../../../components/ui/switch';
 import { useLocale } from '../../../i18n';
 import { shortId } from '../../../lib/format';
-import type {
-  CallFilters,
-  CallLane,
-  CallOperation,
-  CallOutcome,
-  CallPurpose,
-  CallSeverity,
-  CallState,
+import {
+  CallLanes,
+  CallOperations,
+  CallOutcomes,
+  CallPurposes,
+  CallStates,
+  type CallFilters,
+  type CallLane,
+  type CallOperation,
+  type CallOutcome,
+  type CallPurpose,
+  type CallSeverity,
+  type CallState,
 } from '../search';
 
 const debounceMilliseconds = 400;
-const states: CallState[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted'];
+const states = CallStates;
 const severities: CallSeverity[] = ['info', 'medium', 'high'];
-const lanes: CallLane[] = ['main', 'side', 'auxiliary'];
-const operations: CallOperation[] = [
-  'generation',
-  'count_tokens',
-  'models',
-  'model',
-  'responses_retrieve',
-  'responses_input_items',
-  'responses_cancel',
-  'responses_delete',
-  'embeddings',
-  'moderations',
-];
-const purposes: CallPurpose[] = [
-  'chat',
-  'subagent',
-  'compaction',
-  'title',
-  'memory',
-  'count_tokens',
-  'model_list',
-  'embedding',
-  'moderation',
-  'unknown',
-];
-const outcomes: CallOutcome[] = [
-  'ok',
-  'blocked',
-  'rejected',
-  'client_error',
-  'upstream_error',
-  'unsupported',
-  'not_found',
-  'rate_limited',
-  'cancelled',
-];
+const lanes = CallLanes;
+const operations = CallOperations;
+const purposes = CallPurposes;
+const outcomes = CallOutcomes;
 
 function options<T extends string>(values: readonly T[], labels: Record<string, string>) {
   return values.map((value) => ({ value, label: labels[value] ?? value }));

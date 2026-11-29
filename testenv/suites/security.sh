@@ -150,4 +150,47 @@ else
   fi
 fi
 
+csrf_status=$(curl -sS -o "$LAB_RUNTIME/security/csrf.json" -w '%{http_code}' \
+  -b "$admin_jar" -X POST "$CONSOLE_API/projects" -H 'Content-Type: application/json' \
+  -d '{"name":"csrf probe","retention_days":1}')
+check "a console mutation without the request marker is rejected" "$csrf_status" "403"
+origin_status=$(curl -sS -o "$LAB_RUNTIME/security/origin.json" -w '%{http_code}' \
+  -b "$admin_jar" -X POST "$CONSOLE_API/projects" -H 'Content-Type: application/json' \
+  -H 'X-SafeAgent-Request: 1' -H 'Origin: https://evil.example' \
+  -d '{"name":"origin probe","retention_days":1}')
+check "a console mutation from a foreign origin is rejected" "$origin_status" "403"
+
+disabled_json=$(api_post "/projects/$SAFEAGENT_PROJECT/keys" '{"label":"disabled","requests_per_minute":0,"concurrency":0,"trust_level":1,"role":"agent","enabled":false}')
+disabled_key=$(jq -r .secret <<<"$disabled_json")
+disabled_id=$(jq -r .id <<<"$disabled_json")
+http=$(send chat "$probe_model" "$disabled_key" "$LAB_RUNTIME/security/disabled.json" "$(body chat "$probe_model")")
+check "a disabled agent key is rejected" "$http" "401"
+api_delete "/projects/$SAFEAGENT_PROJECT/keys/$disabled_id"
+
+long_session=$(printf 'x%.0s' $(seq 1 129))
+http=$(curl -sS -o "$LAB_RUNTIME/security/session.json" -w '%{http_code}' -m 60 "$GATEWAY_BASE/v1/chat/completions" \
+  -H "Authorization: Bearer $SAFEAGENT_MATRIX_KEY" -H 'Content-Type: application/json' \
+  -H "X-SafeAgent-Session: $long_session" \
+  -d "$(body chat "$probe_model")")
+if [ "$http" = "400" ] && jq -e '.error.code == "invalid_session"' "$LAB_RUNTIME/security/session.json" >/dev/null; then
+  pass "an overlong session header is rejected"
+else
+  fail "overlong session header: HTTP $http $(head -c 200 "$LAB_RUNTIME/security/session.json")"
+fi
+
+{
+  printf '{"model":"unused","messages":[{"role":"user","content":"'
+  head -c 9000000 /dev/zero | tr '\0' 'a'
+  printf '"}]}'
+} > "$LAB_RUNTIME/security/oversize.json"
+http=$(curl -sS -o "$LAB_RUNTIME/security/oversize-response.json" -w '%{http_code}' -m 120 "$GATEWAY_BASE/v1/chat/completions" \
+  -H "Authorization: Bearer $SAFEAGENT_MATRIX_KEY" -H 'Content-Type: application/json' \
+  --data-binary @"$LAB_RUNTIME/security/oversize.json")
+if [ "$http" = "413" ]; then
+  pass "an oversized request body is rejected with 413"
+else
+  fail "oversized request body: HTTP $http $(head -c 200 "$LAB_RUNTIME/security/oversize-response.json")"
+fi
+rm -f "$LAB_RUNTIME/security/oversize.json"
+
 summary

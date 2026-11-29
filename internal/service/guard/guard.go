@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -174,7 +173,7 @@ func (service *Service) Authorize(ctx context.Context, trace *observation.Trace,
 	if err != nil {
 		return decision.Answer{}, err
 	}
-	state := buildState(trace, config.UseRaw, true)
+	state := buildState(trace, config.UseRaw)
 	state.Turns = append(state.Turns, decision.Turn{
 		Role: string(observation.RoleAssistant),
 		Tools: []decision.ToolCall{{
@@ -228,7 +227,7 @@ func estimateTokens(state decision.State) int64 {
 	return int64(len(payload)/4) + 256
 }
 
-func buildState(trace *observation.Trace, useRaw, authorizationOnly bool) decision.State {
+func buildState(trace *observation.Trace, useRaw bool) decision.State {
 	view := observation.ViewRedacted
 	if useRaw {
 		view = observation.ViewRaw
@@ -262,50 +261,17 @@ func buildState(trace *observation.Trace, useRaw, authorizationOnly bool) decisi
 		for _, item := range turn.Items {
 			switch item.Kind {
 			case observation.ItemText, observation.ItemRefusal:
-				if item.Origin == observation.OriginToolResult {
-					if !authorizationOnly {
-						if text := item.Text.Get(view); text != "" {
-							state.Untrusted = append(state.Untrusted, text)
-						}
-					}
-					continue
-				}
-				if authorizationOnly && item.Origin == observation.OriginAssistant {
+				if item.Origin == observation.OriginToolResult || item.Origin == observation.OriginAssistant {
 					continue
 				}
 				if text := item.Text.Get(view); text != "" {
 					entry.Text = append(entry.Text, text)
 				}
-			case observation.ItemToolCall:
-				if authorizationOnly || item.ToolCall == nil || item.ToolCall.Kind == "server" {
-					continue
-				}
-				entry.Tools = append(entry.Tools, decision.ToolCall{
-					ID: item.ToolCall.ID, Name: item.ToolCall.Name, Arguments: item.ToolCall.Arguments.Get(view),
-					Sink: string(item.ToolCall.Sink), Target: targetValue(*item.ToolCall, useRaw),
-				})
-			case observation.ItemToolResult:
-				if authorizationOnly || item.ToolResult == nil {
-					continue
-				}
-				if text := toolResultText(item.ToolResult, view); text != "" {
-					state.Untrusted = append(state.Untrusted, text)
-				}
 			}
 		}
-		if len(entry.Text) > 0 || len(entry.Tools) > 0 {
+		if len(entry.Text) > 0 {
 			state.Turns = append(state.Turns, entry)
 		}
 	}
 	return state
-}
-
-func toolResultText(result *observation.ToolResult, view observation.View) string {
-	texts := make([]string, 0, len(result.Content))
-	for _, item := range result.Content {
-		if text := item.Text.Get(view); text != "" {
-			texts = append(texts, text)
-		}
-	}
-	return strings.Join(texts, "\n")
 }

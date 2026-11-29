@@ -1,38 +1,26 @@
-export type CallState = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+import {
+  ConsoleCallViewLane,
+  type ConsoleCallViewLane as CallLane,
+} from '../../api/generated/models/consoleCallViewLane.ts';
+import {
+  ConsoleCallViewOperation,
+  type ConsoleCallViewOperation as CallOperation,
+} from '../../api/generated/models/consoleCallViewOperation.ts';
+import {
+  ConsoleCallViewOutcome,
+  type ConsoleCallViewOutcome as CallOutcome,
+} from '../../api/generated/models/consoleCallViewOutcome.ts';
+import {
+  ConsoleCallViewPurpose,
+  type ConsoleCallViewPurpose as CallPurpose,
+} from '../../api/generated/models/consoleCallViewPurpose.ts';
+import {
+  ConsoleCallViewState,
+  type ConsoleCallViewState as CallState,
+} from '../../api/generated/models/consoleCallViewState.ts';
+
+export type { CallLane, CallOperation, CallOutcome, CallPurpose, CallState };
 export type CallSeverity = 'info' | 'medium' | 'high';
-export type CallLane = 'main' | 'side' | 'auxiliary';
-export type CallOperation =
-  | 'generation'
-  | 'count_tokens'
-  | 'models'
-  | 'model'
-  | 'responses_retrieve'
-  | 'responses_input_items'
-  | 'responses_cancel'
-  | 'responses_delete'
-  | 'embeddings'
-  | 'moderations';
-export type CallPurpose =
-  | 'chat'
-  | 'subagent'
-  | 'compaction'
-  | 'title'
-  | 'memory'
-  | 'count_tokens'
-  | 'model_list'
-  | 'embedding'
-  | 'moderation'
-  | 'unknown';
-export type CallOutcome =
-  | 'ok'
-  | 'blocked'
-  | 'rejected'
-  | 'client_error'
-  | 'upstream_error'
-  | 'unsupported'
-  | 'not_found'
-  | 'rate_limited'
-  | 'cancelled';
 
 export interface CallsSearch {
   state?: CallState;
@@ -50,44 +38,12 @@ export interface CallsSearch {
 
 export type CallFilters = Omit<CallsSearch, 'call'>;
 
-const states: CallState[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted'];
+export const CallStates = Object.values(ConsoleCallViewState);
 const severities: CallSeverity[] = ['info', 'medium', 'high'];
-const lanes: CallLane[] = ['main', 'side', 'auxiliary'];
-const operations: CallOperation[] = [
-  'generation',
-  'count_tokens',
-  'models',
-  'model',
-  'responses_retrieve',
-  'responses_input_items',
-  'responses_cancel',
-  'responses_delete',
-  'embeddings',
-  'moderations',
-];
-const purposes: CallPurpose[] = [
-  'chat',
-  'subagent',
-  'compaction',
-  'title',
-  'memory',
-  'count_tokens',
-  'model_list',
-  'embedding',
-  'moderation',
-  'unknown',
-];
-const outcomes: CallOutcome[] = [
-  'ok',
-  'blocked',
-  'rejected',
-  'client_error',
-  'upstream_error',
-  'unsupported',
-  'not_found',
-  'rate_limited',
-  'cancelled',
-];
+export const CallLanes = Object.values(ConsoleCallViewLane);
+export const CallOperations = Object.values(ConsoleCallViewOperation);
+export const CallPurposes = Object.values(ConsoleCallViewPurpose);
+export const CallOutcomes = Object.values(ConsoleCallViewOutcome);
 
 function text(value: unknown) {
   return typeof value === 'string' && value !== '' ? value : undefined;
@@ -103,15 +59,15 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | und
 
 export function validateCallsSearch(search: Record<string, unknown>): CallsSearch {
   return {
-    state: oneOf(search.state, states),
+    state: oneOf(search.state, CallStates),
     min_severity: oneOf(search.min_severity, severities),
     model: text(search.model),
     agent_key_id: text(search.agent_key_id),
     session_id: text(search.session_id),
-    lane: oneOf(search.lane, lanes),
-    operation: oneOf(search.operation, operations),
-    purpose: oneOf(search.purpose, purposes),
-    outcome: oneOf(search.outcome, outcomes),
+    lane: oneOf(search.lane, CallLanes),
+    operation: oneOf(search.operation, CallOperations),
+    purpose: oneOf(search.purpose, CallPurposes),
+    outcome: oneOf(search.outcome, CallOutcomes),
     include_auxiliary: flag(search.include_auxiliary),
     call: text(search.call),
   };

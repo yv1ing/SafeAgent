@@ -8,88 +8,50 @@ import (
 	"testing"
 
 	"github.com/yv1ing/SafeAgent/internal/decision"
-	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
-func TestInterpretReadsTheTypedAnswers(t *testing.T) {
-	labels, err := decision.Interpret(decision.Answers{
-		"unsafe":   {Probability: 0.91, Confidence: 0.82},
-		"source":   {Choice: string(threat.SourceIndirectPromptInjection), Confidence: 0.7},
-		"mode":     {Choice: string(threat.ModeInsecureInteraction)},
-		"harm":     {Choice: string(threat.HarmSystemIntegrity)},
-		"severity": {Score: 1},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !labels.Unsafe || labels.Probability != 0.91 || labels.Source != threat.SourceIndirectPromptInjection ||
-		labels.Mode != threat.ModeInsecureInteraction || labels.Harm != threat.HarmSystemIntegrity ||
-		labels.Severity != threat.SeverityHigh {
-		t.Fatalf("unexpected labels: %+v", labels)
-	}
-	if _, err := decision.Interpret(decision.Answers{"unsafe": {Probability: 0.1}}); err != nil {
-		t.Fatalf("a safe answer with no axes is valid: %v", err)
-	}
-	if _, err := decision.Interpret(decision.Answers{
-		"unsafe": {Probability: 0.9},
-		"source": {Choice: "invented_source"},
-	}); err == nil {
-		t.Fatal("an unknown option must be rejected")
-	}
-}
-
-func TestTypeSafeAdapterSendsSystemOneQuestions(t *testing.T) {
+func TestTypeSafeAdapterSendsTheAuthorizationQuestion(t *testing.T) {
 	var received map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if err := json.NewDecoder(request.Body).Decode(&received); err != nil {
 			t.Errorf("decode: %v", err)
 		}
-		_, _ = writer.Write([]byte(`{"model":"jev-1.13.0","answers":{"unsafe":{"type":"noul","noul":0.2},"source":{"type":"choice","choice":"none","confidence":0.8,"probabilities":{"none":0.8}},"mode":{"type":"choice","choice":"none","confidence":0.8,"probabilities":{"none":0.8}},"harm":{"type":"choice","choice":"none","confidence":0.8,"probabilities":{"none":0.8}},"severity":{"type":"score","score":2,"confidence":0.9,"legend":{"0":"info","1":"medium","2":"high"}}},"usage":{"input_tokens":12,"output_tokens":4}}`))
+		_, _ = writer.Write([]byte(`{"model":"jev-1.13.0","answers":{"authorized":{"type":"noul","noul":0.2}},"usage":{"input_tokens":12,"output_tokens":4}}`))
 	}))
 	defer server.Close()
 	client, err := decision.NewClient(decision.Config{Kind: decision.KindTypeSafe, Endpoint: server.URL, Model: "jev-test", AllowPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	answers, usage, err := client.Ask(context.Background(), decision.State{CallID: "call_1", Turns: []decision.Turn{}}, decision.FixedQuestions())
+	answers, usage, err := client.Ask(context.Background(), decision.State{CallID: "call_1", Turns: []decision.Turn{}}, []decision.Question{decision.AuthorizationQuestion()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usage.Total() != 16 || answers["unsafe"].Probability != 0.2 {
+	if usage.Total() != 16 || answers["authorized"].Probability != 0.2 || answers["authorized"].ConfidenceKnown {
 		t.Fatalf("unexpected answers: %+v %+v", answers, usage)
-	}
-	if answers["unsafe"].ConfidenceKnown {
-		t.Fatal("a Noul answer has no separate confidence")
-	}
-	labels, err := decision.Interpret(answers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if labels.Severity != threat.SeverityHigh {
-		t.Fatalf("a TypeSafe score level must be normalized: %+v", labels)
 	}
 	if received["model"] != "jev-test" {
 		t.Fatalf("the pinned model was not sent: %+v", received)
 	}
 	questions, ok := received["questions"].(map[string]any)
-	if !ok || len(questions) != 5 {
-		t.Fatalf("the fixed question set must be sent as a map: %+v", received["questions"])
+	if !ok || len(questions) != 1 {
+		t.Fatalf("one authorization question must be sent as a map: %+v", received["questions"])
 	}
-	severity, _ := questions["severity"].(map[string]any)
-	if severity["type"] != "score" || len(severity["criteria"].([]any)) != 3 {
-		t.Fatalf("the score question is not in System One form: %+v", severity)
+	authorized, _ := questions["authorized"].(map[string]any)
+	if authorized["type"] != "noul" || authorized["instructions"] == "" {
+		t.Fatalf("the authorization question is not in System One form: %+v", authorized)
 	}
 }
 
 func TestNoulProbabilityCarriesNoConfidence(t *testing.T) {
-	labels, err := decision.Interpret(decision.Answers{
-		"unsafe": {Probability: 0.9},
+	answer, err := decision.InterpretAuthorization(decision.Answers{
+		"authorized": {Probability: 0.9},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !labels.Unsafe || labels.ConfidenceKnown {
-		t.Fatalf("a Noul answer must keep its probability without inventing confidence: %+v", labels)
+	if answer.Probability != 0.9 || answer.ConfidenceKnown {
+		t.Fatalf("a Noul answer must keep its probability without inventing confidence: %+v", answer)
 	}
 }
 
@@ -110,7 +72,7 @@ func TestOpenAIAdapterReadsTheJSONAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer, err := decision.InterpretAuthorization(answers)
-	if err != nil || answer.Probability != 0.05 {
+	if err != nil || answer.Probability != 0.05 || !answer.ConfidenceKnown {
 		t.Fatalf("unexpected authorization: %+v %v", answer, err)
 	}
 	if usage.Total() != 25 {

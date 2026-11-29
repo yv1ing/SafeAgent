@@ -12,6 +12,18 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
+// replacedHits counts only hits that actually rewrote content. An alert-only hit and a hit
+// relocated back to an ancestor do not make the raw request or response unsafe to pass through.
+func replacedHits(hits []trajectory.RedactionHit) int {
+	count := 0
+	for _, hit := range hits {
+		if hit.Action == string(redact.ActionReplace) {
+			count++
+		}
+	}
+	return count
+}
+
 // storedHits relocates the hits of the expanded request onto the items this call stores. A hit that
 // belongs to an ancestor item is dropped: the ancestor stored its own copy when it was admitted, so
 // a continuation does not copy the same hit into a later call.

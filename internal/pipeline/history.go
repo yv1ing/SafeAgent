@@ -75,7 +75,7 @@ func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]ad
 			exchanges[event.CallID] = exchange
 		}
 	}
-	truncated := chain[0].ParentCallID != "" || chain[0].MessageOffset > 0
+	truncated := chain[0].ParentCallID != ""
 	entries := make([]adapter.Ancestor, 0, len(chain))
 	for _, call := range chain {
 		exchange, found := exchanges[call.ID]

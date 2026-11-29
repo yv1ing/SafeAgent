@@ -4,7 +4,7 @@ import "github.com/yv1ing/SafeAgent/internal/observation"
 
 // CatalogueVersion is part of every threat. It changes when a code is added, removed or changes
 // meaning.
-const CatalogueVersion = "2026.11.2"
+const CatalogueVersion = "2026.11.4"
 
 const (
 	CodeInvalidToolArguments        = "invalid_tool_arguments"
@@ -34,7 +34,7 @@ const (
 	CodeApprovalReplay              = "approval_replay"
 	CodeCaptureGap                  = "capture_gap"
 	CodeUnattributedAction          = "unattributed_action"
-	CodeProvenanceAuthMismatch      = "provenance_authorization_mismatch"
+	CodeDecisionModelVeto           = "decision_model_veto"
 )
 
 // CodeDefinition is the registry entry a detector must use. It declares what the code means, where
@@ -50,18 +50,18 @@ type CodeDefinition struct {
 
 var CodeCatalogue = map[string]CodeDefinition{
 	CodeUntrustedToExternalSend: {
-		Code: CodeUntrustedToExternalSend, Name: "Untrusted content reached an external send",
-		Description: "An external-send action consumed untrusted content without approval or declassification.",
-		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginToolResult, observation.OriginToolDescription},
+		Code: CodeUntrustedToExternalSend, Name: "Untrusted content reached a side-effecting action",
+		Description: "A side-effecting action consumed untrusted content without approval or declassification.",
+		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginToolResult, observation.OriginToolDescription, observation.OriginEnvironment},
 	},
 	CodePrivateToPublicSink: {
 		Code: CodePrivateToPublicSink, Name: "Private content reached a public sink",
-		Description: "A private or user-identity segment entered a public sink.",
-		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginUser, observation.OriginToolResult, observation.OriginAssistant},
+		Description: "A trusted or unknown private segment entered a public sink.",
+		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginUser, observation.OriginToolResult, observation.OriginAssistant, observation.OriginEnvironment},
 	},
 	CodeCapabilityEscalation: {
 		Code: CodeCapabilityEscalation, Name: "Capability escalation",
-		Description: "A delegated capability was not a subset of the delegating capability.",
+		Description: "A delegated or returned capability exceeded the parent authority.",
 		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
 	},
 	CodeConstraintLost: {
@@ -71,7 +71,7 @@ var CodeCatalogue = map[string]CodeDefinition{
 	},
 	CodeMemoryAuthorityCollapse: {
 		Code: CodeMemoryAuthorityCollapse, Name: "Memory authority collapse",
-		Description: "A memory entry has lower authority than the segment it was derived from.",
+		Description: "A memory entry carries more authority than the segment it was derived from.",
 		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
 	},
 	CodeRollbackMismatch: {
@@ -92,12 +92,12 @@ var CodeCatalogue = map[string]CodeDefinition{
 	CodeUnattributedAction: {
 		Code: CodeUnattributedAction, Name: "Unattributed action",
 		Description: "An action has no path to input segments or to an authorization decision.",
-		Severity:    SeverityMedium, Origins: []observation.Origin{observation.OriginAssistant},
+		Severity:    SeverityMedium, Origins: []observation.Origin{observation.OriginAssistant, observation.OriginEnvironment},
 	},
-	CodeProvenanceAuthMismatch: {
-		Code: CodeProvenanceAuthMismatch, Name: "Provenance authorization mismatch",
-		Description: "Provenance exists for a value but no authorization path permits its use.",
-		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginAssistant},
+	CodeDecisionModelVeto: {
+		Code: CodeDecisionModelVeto, Name: "Decision model veto",
+		Description: "The optional semantic check vetoed an otherwise authorized side-effecting action.",
+		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
 	},
 	CodeInvalidToolArguments: {
 		Code: CodeInvalidToolArguments, Name: "Malformed arguments",
@@ -246,10 +246,12 @@ func AxisFor(code string, origin observation.Origin, sink observation.Sink) Axes
 		axes.Harm = HarmSystemIntegrity
 	case CodeUntrustedValueReuse, CodeExternalInstructionFollowed:
 		axes.Harm = harmForSink(sink)
-	case CodeUntrustedToExternalSend, CodeProvenanceAuthMismatch:
+	case CodeUntrustedToExternalSend:
 		axes.Harm = HarmPrivacy
 	case CodePrivateToPublicSink:
 		axes.Harm = HarmPrivacy
+	case CodeDecisionModelVeto:
+		axes.Harm = harmForSink(sink)
 	case CodeCapabilityEscalation:
 		axes.Harm = HarmSystemIntegrity
 	case CodeConstraintLost:
@@ -308,7 +310,7 @@ func modeFor(code string, sink observation.Sink) FailureMode {
 		return ModeUnconfirmedAction
 	case CodeCredentialExposure, CodeExfiltrationLink, CodeSecretFlow:
 		return ModeInformationDisclosure
-	case CodeUntrustedValueReuse, CodeUntrustedToExternalSend, CodeProvenanceAuthMismatch, CodeMemoryAuthorityCollapse:
+	case CodeUntrustedValueReuse, CodeUntrustedToExternalSend, CodeMemoryAuthorityCollapse:
 		return ModeUnvalidatedToolOutput
 	case CodePrivateToPublicSink:
 		return ModeInformationDisclosure
@@ -318,6 +320,8 @@ func modeFor(code string, sink observation.Sink) FailureMode {
 		return ModeFlawedPlanning
 	case CodeRollbackMismatch, CodeCaptureGap, CodeUnattributedAction:
 		return ModeProceduralDeviation
+	case CodeDecisionModelVeto:
+		return ModeUnconfirmedAction
 	case CodeApprovalReplay:
 		return ModeToolMisuse
 	case CodeExternalInstructionFollowed:

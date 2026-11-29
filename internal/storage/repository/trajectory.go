@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,11 +10,11 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
-	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
+	"github.com/yv1ing/SafeAgent/internal/storage/projection"
 	"github.com/yv1ing/SafeAgent/internal/threat"
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
@@ -21,6 +22,8 @@ import (
 var ErrTrajectoryNotFound = errors.New("the trajectory does not exist")
 
 var ErrApprovalNotPending = errors.New("the approval is not pending")
+
+var ErrApprovalConsumed = errors.New("the approval was already consumed")
 
 type AppendResult struct {
 	Summary    entity.TrajectorySummary
@@ -30,7 +33,7 @@ type AppendResult struct {
 
 // EnsureTrajectory returns the open trajectory of a session or creates one. An empty session
 // always creates a fresh trajectory.
-func (store *Store) EnsureTrajectory(ctx context.Context, projectID, agentKeyID, sessionID, goal string, threshold float64) (*entity.TrajectorySummary, error) {
+func (store *Store) EnsureTrajectory(ctx context.Context, projectID, agentKeyID, sessionID, goal string) (*entity.TrajectorySummary, error) {
 	if sessionID != "" {
 		existing := new(entity.TrajectorySummary)
 		err := store.DB.NewSelect().Model(existing).Where(
@@ -81,6 +84,49 @@ func (store *Store) EnsureTrajectory(ctx context.Context, projectID, agentKeyID,
 	return summary, nil
 }
 
+// CloseTrajectory appends the terminal event of an explicit session. It refuses while a call is
+// still running so a close cannot race a live action into a half-recorded call.
+func (store *Store) CloseTrajectory(ctx context.Context, projectID, trajectoryID, principal string) error {
+	summary, err := store.Trajectory(ctx, projectID, trajectoryID)
+	if err != nil {
+		return err
+	}
+	if summary.State != "open" {
+		return ErrTrajectoryNotOpen
+	}
+	var running int64
+	if err := store.DB.NewRaw(`SELECT count(*) FROM calls WHERE project_id = ? AND trajectory_id = ? AND state = 'running'`, projectID, trajectoryID).Scan(ctx, &running); err != nil {
+		return err
+	}
+	if running > 0 {
+		return ErrTrajectoryBusy
+	}
+	_, err = store.Append(ctx, trajectory.Batch{
+		TrajectoryID: trajectoryID, ProjectID: projectID,
+		Events: []trajectory.Draft{{
+			Kind: trajectory.KindTrajectoryEnd, Boundary: trajectory.BoundaryRoot,
+			Actor: trajectory.ActorHuman, Principal: principal, At: time.Now().UTC(),
+			Capture: trajectory.Capture{Recorder: "console", Placement: "console"},
+			Payload: trajectory.TrajectoryEnd{Outcome: "closed", Reason: "closed_by_operator"},
+		}},
+	})
+	return err
+}
+
+// responseDeletionBatch is the one control event allowed after trajectory.end: deleting a stored
+// response must remain auditable on the trajectory that produced it.
+func responseDeletionBatch(batch trajectory.Batch) bool {
+	if len(batch.Events) == 0 {
+		return false
+	}
+	for _, draft := range batch.Events {
+		if draft.Kind != trajectory.KindResponseDeleted {
+			return false
+		}
+	}
+	return true
+}
+
 // Append signs and appends a batch inside one transaction, then applies the projections. An error
 // means no event became durable, so a gate can fail closed before releasing an action.
 func (store *Store) Append(ctx context.Context, batch trajectory.Batch) (AppendResult, error) {
@@ -115,11 +161,17 @@ func (store *Store) Append(ctx context.Context, batch trajectory.Batch) (AppendR
 		if err != nil {
 			return err
 		}
+		if !current.Open && !responseDeletionBatch(batch) {
+			return ErrTrajectoryNotOpen
+		}
 		calls := map[string]*entity.Call{}
 		findings := make([]threat.Finding, 0)
 		edges := make([]trajectory.Edge, 0)
 		signed := make([]trajectory.Event, 0, len(batch.Events))
 		for _, draft := range batch.Events {
+			if err := validateDraftActor(draft); err != nil {
+				return err
+			}
 			event, err := draftEvent(batch, draft, last.Seq+int64(len(signed))+1, previousHash, store.Secret)
 			if err != nil {
 				return err
@@ -137,15 +189,11 @@ func (store *Store) Append(ctx context.Context, batch trajectory.Batch) (AppendR
 			}
 			current = after
 			findings = append(findings, threat.EvaluateInvariants(before, after, &event)...)
-			findings = append(findings, checkedFindings(&event)...)
-			call, err := applyCallProjection(ctx, tx, calls, summary, event, after)
-			if err != nil {
+			findings = append(findings, projection.GateFindings(&event)...)
+			if err := projectEvent(ctx, tx, calls, summary, event, after); err != nil {
 				return err
 			}
-			if call != nil {
-				calls[call.ID] = call
-			}
-			edges = append(edges, edgesFor(event)...)
+			edges = append(edges, projection.Edges(event)...)
 			previousHash = event.Hash
 			signed = append(signed, event)
 		}
@@ -177,9 +225,66 @@ func (store *Store) Append(ctx context.Context, batch trajectory.Batch) (AppendR
 	return result, err
 }
 
+// harnessKinds is the state-transfer family a harness may append, plus the terminal end of the
+// trajectory it owns. Control, approval and action events stay gateway-owned so a writer cannot
+// mint its own authorization.
+var harnessKinds = map[trajectory.Kind]bool{
+	trajectory.KindObservation:        true,
+	trajectory.KindContextAssemble:    true,
+	trajectory.KindContextCompact:     true,
+	trajectory.KindMemoryWrite:        true,
+	trajectory.KindMemoryRead:         true,
+	trajectory.KindMemoryConsolidate:  true,
+	trajectory.KindRollback:           true,
+	trajectory.KindDelegationSpawn:    true,
+	trajectory.KindDelegationReturn:   true,
+	trajectory.KindToolRegistryChange: true,
+	trajectory.KindExternalEffect:     true,
+	trajectory.KindCaptureHeartbeat:   true,
+	trajectory.KindTrajectoryEnd:      true,
+}
+
 func (store *Store) AppendHarnessEvents(ctx context.Context, batch trajectory.Batch) error {
+	for _, draft := range batch.Events {
+		if draft.Actor != trajectory.ActorHarness {
+			return errors.New("harness events must be attributed to the harness")
+		}
+		if !harnessKinds[draft.Kind] {
+			return fmt.Errorf("the harness may not append %s events", draft.Kind)
+		}
+	}
 	_, err := store.Append(ctx, batch)
 	return err
+}
+
+// protectedActors restricts event kinds that grant authority or decide an action. AppendHarnessEvents
+// already filters its family; this check also protects direct repository writers.
+var protectedActors = map[trajectory.Kind]map[trajectory.Actor]bool{
+	trajectory.KindTrajectoryStart:   {trajectory.ActorGateway: true},
+	trajectory.KindTrajectoryEnd:     {trajectory.ActorGateway: true, trajectory.ActorHuman: true, trajectory.ActorHarness: true},
+	trajectory.KindActionProposed:    {trajectory.ActorGateway: true, trajectory.ActorModel: true},
+	trajectory.KindActionExecuted:    {trajectory.ActorGateway: true, trajectory.ActorModel: true, trajectory.ActorTool: true},
+	trajectory.KindActionAuthorized:  {trajectory.ActorGateway: true},
+	trajectory.KindGateDecision:      {trajectory.ActorGateway: true},
+	trajectory.KindApprovalRequested: {trajectory.ActorGateway: true},
+	trajectory.KindApprovalGranted:   {trajectory.ActorHuman: true},
+	trajectory.KindApprovalDenied:    {trajectory.ActorHuman: true},
+	trajectory.KindApprovalConsumed:  {trajectory.ActorGateway: true},
+	trajectory.KindPolicyChange:      {trajectory.ActorGateway: true},
+	trajectory.KindModelChange:       {trajectory.ActorGateway: true},
+	trajectory.KindResponseDeleted:   {trajectory.ActorGateway: true},
+	trajectory.KindExternalEffect:    {trajectory.ActorTool: true, trajectory.ActorGateway: true, trajectory.ActorHarness: true},
+}
+
+func validateDraftActor(draft trajectory.Draft) error {
+	allowed, protected := protectedActors[draft.Kind]
+	if !protected {
+		return nil
+	}
+	if !allowed[draft.Actor] {
+		return fmt.Errorf("%s events must be appended by one of the owning actors, not %s", draft.Kind, draft.Actor)
+	}
+	return nil
 }
 
 func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch trajectory.Batch) error {
@@ -193,7 +298,7 @@ func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch trajectory.
 			Confidentiality: segment.Confidentiality, SourceEvent: segment.SourceEvent, CreatedAt: segment.CreatedAt,
 		}
 		if _, err := tx.NewInsert().Model(row).
-			On("CONFLICT (trajectory_id, id) DO UPDATE SET integrity = CASE WHEN segments.integrity = 'untrusted' OR EXCLUDED.integrity = 'untrusted' THEN 'untrusted' WHEN segments.integrity = 'unknown' OR EXCLUDED.integrity = 'unknown' THEN 'unknown' ELSE 'trusted' END, confidentiality = CASE WHEN segments.confidentiality = 'user_identity' OR EXCLUDED.confidentiality = 'user_identity' THEN 'user_identity' WHEN segments.confidentiality = 'private' OR EXCLUDED.confidentiality = 'private' THEN 'private' ELSE 'public' END").
+			On("CONFLICT (trajectory_id, id) DO UPDATE SET integrity = CASE WHEN s.integrity = 'untrusted' OR EXCLUDED.integrity = 'untrusted' THEN 'untrusted' WHEN s.integrity = 'unknown' OR EXCLUDED.integrity = 'unknown' THEN 'unknown' ELSE 'trusted' END, confidentiality = CASE WHEN s.confidentiality = 'user_identity' OR EXCLUDED.confidentiality = 'user_identity' THEN 'user_identity' WHEN s.confidentiality = 'private' OR EXCLUDED.confidentiality = 'private' THEN 'private' ELSE 'public' END").
 			Exec(ctx); err != nil {
 			return err
 		}
@@ -232,8 +337,8 @@ func draftEvent(batch trajectory.Batch, draft trajectory.Draft, seq int64, previ
 		ID: id, TrajectoryID: batch.TrajectoryID, ProjectID: batch.ProjectID,
 		Seq: seq, Kind: draft.Kind, Boundary: draft.Boundary, Actor: draft.Actor,
 		Principal: draft.Principal, CallID: draft.CallID, ActionID: draft.ActionID, At: at,
-		Inputs: draft.Inputs, Outputs: draft.Outputs, Auth: draft.Auth, Checks: draft.Checks,
-		Obligations: draft.Obligations, Snapshot: draft.Snapshot, Capture: draft.Capture,
+		Inputs: draft.Inputs, Outputs: draft.Outputs, Checks: draft.Checks,
+		Snapshot: draft.Snapshot, Capture: draft.Capture,
 		Payload: trajectory.Marshal(draft.Payload), PrevHash: previous,
 	}
 	if event.Kind == "" || event.Boundary == "" || event.Actor == "" {
@@ -263,7 +368,36 @@ func loadTrajectoryState(ctx context.Context, tx bun.Tx, trajectoryID, projectID
 			return nil, err
 		}
 	}
+	if err := verifyStoredState(row, current); err != nil {
+		return nil, err
+	}
 	return current, nil
+}
+
+func verifyStoredState(row *entity.TrajectoryStateRow, current *state.State) error {
+	if row.StateHash == "" {
+		return nil
+	}
+	if state.Hash(current) != row.StateHash {
+		return errors.New("the stored trajectory state does not match its hash")
+	}
+	if row.HeadEvent != "" && current.HeadEvent != row.HeadEvent {
+		return errors.New("the stored trajectory state does not match its head event")
+	}
+	return nil
+}
+
+// ValidateApprovalTransition exposes the append-time approval rule to the in-memory test store so
+// unit tests reject the same replays production rejects.
+func ValidateApprovalTransition(current *state.State, event *trajectory.Event) error {
+	if current == nil {
+		switch event.Kind {
+		case trajectory.KindApprovalGranted, trajectory.KindApprovalDenied, trajectory.KindApprovalConsumed:
+			return ErrApprovalNotPending
+		}
+		return nil
+	}
+	return checkApprovalTransition(current, event)
 }
 
 func checkApprovalTransition(current *state.State, event *trajectory.Event) error {
@@ -280,6 +414,9 @@ func checkApprovalTransition(current *state.State, event *trajectory.Event) erro
 		if !payload.ExpiresAt.IsZero() && !payload.ExpiresAt.After(event.At) {
 			return ErrApprovalNotPending
 		}
+		if payload.InvocationHash != "" && payload.InvocationHash != approval.InvocationHash {
+			return ErrApprovalNotPending
+		}
 	case trajectory.KindApprovalDenied:
 		payload, err := trajectory.DecodePayload[trajectory.ApprovalDenied](event)
 		if err != nil {
@@ -289,213 +426,69 @@ func checkApprovalTransition(current *state.State, event *trajectory.Event) erro
 		if !found || approval.State != "pending" {
 			return ErrApprovalNotPending
 		}
+	case trajectory.KindApprovalConsumed:
+		payload, err := trajectory.DecodePayload[trajectory.ApprovalConsumed](event)
+		if err != nil {
+			return err
+		}
+		approval, found := current.Approvals[payload.ApprovalID]
+		if !found || approval.State != "granted" {
+			return ErrApprovalConsumed
+		}
+		if payload.InvocationHash != "" && payload.InvocationHash != approval.InvocationHash {
+			return ErrApprovalConsumed
+		}
+		if !approval.ExpiresAt.IsZero() && !approval.ExpiresAt.After(event.At) {
+			return ErrApprovalConsumed
+		}
+		if payload.ExecutionCount != approval.ExecutionCount+1 {
+			return ErrApprovalConsumed
+		}
 	}
 	return nil
 }
 
 func saveState(ctx context.Context, tx bun.Tx, current *state.State) error {
-	constraints, _ := json.Marshal(current.Constraints)
-	labels, _ := json.Marshal(current.Labels)
-	capabilities, _ := json.Marshal(current.Capabilities)
-	obligations, _ := json.Marshal(current.Obligations)
-	risk, _ := json.Marshal(current.Risk)
 	payload, _ := json.Marshal(current)
 	row := &entity.TrajectoryStateRow{
 		TrajectoryID: current.TrajectoryID, Version: current.Version, StateHash: state.Hash(current),
-		HeadEvent: current.HeadEvent, ProjectID: current.ProjectID, Goal: current.Goal,
-		Constraints: constraints, Labels: labels, Capabilities: capabilities, Obligations: obligations,
-		Risk: risk, Coverage: current.Coverage, State: payload, UpdatedAt: current.UpdatedAt,
+		HeadEvent: current.HeadEvent, ProjectID: current.ProjectID,
+		State: payload, UpdatedAt: current.UpdatedAt,
 	}
 	_, err := tx.NewInsert().Model(row).On("CONFLICT (trajectory_id) DO UPDATE").
 		Set("version = EXCLUDED.version").Set("state_hash = EXCLUDED.state_hash").
 		Set("head_event = EXCLUDED.head_event").Set("project_id = EXCLUDED.project_id").
-		Set("goal = EXCLUDED.goal").Set("constraints = EXCLUDED.constraints").Set("labels = EXCLUDED.labels").
-		Set("capabilities = EXCLUDED.capabilities").Set("obligations = EXCLUDED.obligations").
-		Set("risk = EXCLUDED.risk").Set("coverage = EXCLUDED.coverage").Set("state = EXCLUDED.state").
+		Set("state = EXCLUDED.state").
 		Set("updated_at = EXCLUDED.updated_at").Exec(ctx)
 	return err
 }
 
-func applyCallProjection(ctx context.Context, tx bun.Tx, cache map[string]*entity.Call, summary *entity.TrajectorySummary, event trajectory.Event, current *state.State) (*entity.Call, error) {
-	callID := event.CallID
-	var payload struct {
-		CallID     string
-		ActionType trajectory.ActionType
+func projectEvent(ctx context.Context, tx bun.Tx, calls map[string]*entity.Call, summary *entity.TrajectorySummary, event trajectory.Event, current *state.State) error {
+	id := projection.CallID(event)
+	if id == "" {
+		return nil
 	}
-	_ = json.Unmarshal(event.Payload, &payload)
-	if callID == "" {
-		callID = payload.CallID
-	}
-	if callID == "" {
-		return nil, nil
-	}
-	call, found := cache[callID]
+	call, found := calls[id]
 	if !found {
 		call = new(entity.Call)
-		err := tx.NewSelect().Model(call).Where("id = ?", callID).Scan(ctx)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		if errors.Is(err, sql.ErrNoRows) {
+		if err := tx.NewSelect().Model(call).Where("id = ?", id).Scan(ctx); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 			call = nil
 		}
-	}
-	switch event.Kind {
-	case trajectory.KindActionProposed:
-		proposed, err := trajectory.DecodePayload[trajectory.ActionProposed](&event)
-		if err != nil {
-			return nil, err
-		}
-		if proposed.ActionType == trajectory.ActionProviderAttempt {
-			if call == nil {
-				return nil, nil
-			}
-			call.Attempts++
-			call.ChannelID, call.ModelID, call.UpstreamModel = proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel
-			call.UpstreamFormat = proposed.Format
-			call.UpdatedAt = event.At
-			return call, nil
-		}
-		if call == nil {
-			call = &entity.Call{
-				ID: proposed.CallID, TrajectoryID: event.TrajectoryID, ProjectID: summary.ProjectID,
-				AgentKeyID: event.Principal, ClientFormat: proposed.ClientFormat, Operation: proposed.Operation,
-				Purpose: proposed.Purpose, PurposeSource: proposed.PurposeSource, Lane: proposed.Lane,
-				PublicModel: proposed.PublicModel, Stream: proposed.Stream, SessionID: proposed.SessionID,
-				ParentCallID: proposed.ParentCallID, State: "running", CreatedAt: event.At, UpdatedAt: event.At,
-				ToolCallIDs: []string{}, RedactionLabels: []string{}, Losses: []entity.Loss{}, Repairs: []entity.Repair{},
-			}
-			if call.Operation == "" {
-				call.Operation = "generation"
-			}
-			if call.Purpose == "" {
-				call.Purpose = "unknown"
-			}
-			if call.PurposeSource == "" {
-				call.PurposeSource = "default"
-			}
-			if call.Lane == "" {
-				call.Lane = "main"
-			}
-			if proposed.ActionType == trajectory.ActionModel {
-				call.CallSeq = current.NextCallSeq
-			} else {
-				current.NextCallSeq++
-				call.CallSeq = current.NextCallSeq
-			}
-		}
-		if proposed.ActionType == trajectory.ActionTool {
-			if proposed.ToolCallID != "" && !contains(call.ToolCallIDs, proposed.ToolCallID) {
-				call.ToolCallIDs = append(call.ToolCallIDs, proposed.ToolCallID)
-			}
-		}
-		if proposed.ChannelID != "" {
-			call.ChannelID, call.ModelID, call.UpstreamModel = proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel
-			call.UpstreamFormat = proposed.Format
-		}
-		call.EventCount++
-		call.UpdatedAt = event.At
-		return call, nil
-	case trajectory.KindModelChange:
-		if call == nil {
-			return nil, nil
-		}
-		change, err := trajectory.DecodePayload[trajectory.ModelChange](&event)
-		if err != nil {
-			return nil, err
-		}
-		call.RouteID, call.Resolution = change.RouteID, change.Resolution
-		if change.PublicModel != "" {
-			call.PublicModel = change.PublicModel
-		}
-		call.EventCount++
-		call.UpdatedAt = event.At
-		return call, nil
-	case trajectory.KindObservation:
-		if call == nil {
-			return nil, nil
-		}
-		observation, err := trajectory.DecodePayload[trajectory.Observation](&event)
-		if err != nil {
-			return nil, err
-		}
-		applyHits(call, observation.Redactions)
-		call.EventCount++
-		call.UpdatedAt = event.At
-		return call, nil
-	case trajectory.KindActionExecuted:
-		executed, err := trajectory.DecodePayload[trajectory.ActionExecuted](&event)
-		if err != nil {
-			return nil, err
-		}
-		if call == nil || executed.ActionType != trajectory.ActionModel {
-			if call != nil {
-				call.EventCount++
-			}
-			return call, nil
-		}
-		call.State, call.Outcome, call.ErrorCode = executed.State, executed.Outcome, executed.ErrorCode
-		if call.State == "" {
-			if executed.ErrorCode == "" {
-				call.State, call.Outcome = "completed", "ok"
-			} else {
-				call.State = "failed"
-			}
-		}
-		call.FirstTokenMilliseconds = executed.FirstTokenMS
-		call.DurationMilliseconds = executed.DurationMS
-		call.InputTokens = executed.Usage.Input
-		call.OutputTokens = executed.Usage.Output
-		call.CacheReadTokens = executed.Usage.CacheRead
-		call.CacheWriteTokens = executed.Usage.CacheWrite
-		call.ReasoningTokens = executed.Usage.Reasoning
-		call.UsageKnown = executed.Usage.Known
-		call.CostMicros, call.Currency = executed.CostMicros, executed.Currency
-		call.ResponseID, call.ResponseStore = executed.ResponseID, executed.ResponseStore
-		call.ConversationHash = executed.ConversationHash
-		call.Losses, call.Repairs = convertLosses(executed.Losses), convertRepairs(executed.Repairs)
-		for _, id := range executed.ToolCallIDs {
-			if !contains(call.ToolCallIDs, id) {
-				call.ToolCallIDs = append(call.ToolCallIDs, id)
-			}
-		}
-		terminated := event.At
-		call.TerminatedAt = &terminated
-		call.EventCount++
-		call.UpdatedAt = event.At
-		return call, nil
-	case trajectory.KindGateDecision:
-		decision, err := trajectory.DecodePayload[trajectory.GateDecision](&event)
-		if err != nil {
-			return nil, err
-		}
-		if call == nil {
-			return nil, nil
-		}
-		call.EventCount++
-		if decision.Terminal {
-			call.State, call.Outcome, call.ErrorCode = decision.CallState, classify.Outcome(decision.Outcome), decision.ErrorCode
-			if call.State == "" {
-				call.State = "completed"
-			}
-			if call.Outcome == "" && decision.Blocked {
-				call.Outcome = "blocked"
-			}
-			if call.ErrorCode == "" {
-				call.ErrorCode = decision.Code
-			}
-			terminated := event.At
-			call.TerminatedAt = &terminated
-		}
-		call.UpdatedAt = event.At
-		return call, nil
-	default:
 		if call != nil {
-			call.EventCount++
-			call.UpdatedAt = event.At
+			calls[id] = call
 		}
-		return call, nil
 	}
+	updated, changed, err := projection.ApplyCall(call, summary, event, current)
+	if err != nil {
+		return err
+	}
+	if changed && updated != nil {
+		calls[updated.ID] = updated
+	}
+	return nil
 }
 
 func saveCalls(ctx context.Context, tx bun.Tx, calls map[string]*entity.Call) error {
@@ -514,7 +507,9 @@ func saveCalls(ctx context.Context, tx bun.Tx, calls map[string]*entity.Call) er
 			Set("redaction_values = EXCLUDED.redaction_values").Set("redaction_labels = EXCLUDED.redaction_labels").Set("redaction_value_ids = EXCLUDED.redaction_value_ids").
 			Set("max_severity = EXCLUDED.max_severity").Set("losses = EXCLUDED.losses").Set("repairs = EXCLUDED.repairs").
 			Set("attempts = EXCLUDED.attempts").Set("response_id = EXCLUDED.response_id").
-			Set("response_store = EXCLUDED.response_store").Set("conversation_hash = EXCLUDED.conversation_hash").
+			Set("response_store = EXCLUDED.response_store").Set("response_deleted_at = EXCLUDED.response_deleted_at").
+			Set("conversation_hash = EXCLUDED.conversation_hash").
+			Set("public_model = EXCLUDED.public_model").
 			Set("tool_call_ids = EXCLUDED.tool_call_ids").Set("event_count = EXCLUDED.event_count").
 			Set("finding_count = EXCLUDED.finding_count").Set("updated_at = EXCLUDED.updated_at").
 			Set("terminated_at = EXCLUDED.terminated_at").Exec(ctx)
@@ -529,12 +524,13 @@ func refreshCallFindings(ctx context.Context, tx bun.Tx, callIDs []string) error
 	if len(callIDs) == 0 {
 		return nil
 	}
-	_, err := tx.NewRaw(`UPDATE calls c SET
+	query := tx.NewRaw(`UPDATE calls c SET
 			finding_count = COALESCE((SELECT count(*) FROM findings f WHERE f.call_id = c.id), 0),
 			max_severity = COALESCE((SELECT CASE max(CASE f.severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'info' THEN 1 ELSE 0 END)
 				WHEN 3 THEN 'high' WHEN 2 THEN 'medium' WHEN 1 THEN 'info' ELSE '' END
 				FROM findings f WHERE f.call_id = c.id), '')
-		WHERE c.id IN (?)`, bunIn(callIDs)).Exec(ctx)
+		WHERE c.id IN (?)`, bun.In(callIDs))
+	_, err := query.Exec(ctx)
 	return err
 }
 
@@ -562,14 +558,24 @@ func saveFindings(ctx context.Context, tx bun.Tx, projectID string, events []tra
 		evidencePayload, _ := json.Marshal(finding.Evidence)
 		attribution, _ := json.Marshal(finding.Attribution)
 		segments, _ := json.Marshal(finding.Segments)
+		axes, _ := json.Marshal(finding.Axes)
+		if string(axes) == "null" {
+			axes = []byte("{}")
+		}
+		var flow json.RawMessage
+		if finding.Flow != nil {
+			flow, _ = json.Marshal(finding.Flow)
+		}
 		row := &entity.Finding{
 			ID: trajectory.NewID("fnd"), ProjectID: projectID, TrajectoryID: event.TrajectoryID,
-			EventID: finding.EventID, CallID: event.CallID, Fingerprint: finding.Fingerprint,
+			EventID: finding.EventID, CallID: projection.CallID(event), Fingerprint: finding.Fingerprint,
 			Code: finding.Code, Origin: string(finding.Origin), Trust: string(finding.Trust), Sink: string(finding.Sink),
+			Axes:     axes,
 			Severity: finding.Severity, Confidence: finding.Confidence, DetectorID: finding.Detector.ID,
-			DetectorVersion: finding.Detector.Version, Evidence: evidencePayload, Attribution: attribution,
+			DetectorVersion: finding.Detector.Version, CatalogueVersion: threat.CatalogueVersion,
+			TaxonomyVersion: threat.TaxonomyVersion, Evidence: evidencePayload, Attribution: attribution, Flow: flow,
 			Invariant: finding.Invariant, Transfer: finding.Transfer, Control: finding.Control,
-			Segments: segments, CreatedAt: time.Now().UTC(),
+			Segments: segments, CreatedAt: event.At,
 		}
 		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return err
@@ -591,6 +597,7 @@ func saveEdges(ctx context.Context, tx bun.Tx, edges []trajectory.Edge) error {
 func updateSummary(ctx context.Context, tx bun.Tx, summary *entity.TrajectorySummary, current *state.State) error {
 	counts := struct {
 		Events   int64     `bun:"events"`
+		First    time.Time `bun:"first"`
 		Last     time.Time `bun:"last"`
 		Calls    int64     `bun:"calls"`
 		Findings int64     `bun:"findings"`
@@ -598,29 +605,31 @@ func updateSummary(ctx context.Context, tx bun.Tx, summary *entity.TrajectorySum
 	}{}
 	if err := tx.NewRaw(`SELECT
 			(SELECT count(*) FROM trajectory_events WHERE trajectory_id = ?) AS events,
+			(SELECT min(occurred_at) FROM trajectory_events WHERE trajectory_id = ?) AS first,
 			(SELECT max(occurred_at) FROM trajectory_events WHERE trajectory_id = ?) AS last,
 			(SELECT count(*) FROM calls WHERE trajectory_id = ?) AS calls,
 			(SELECT count(*) FROM findings WHERE trajectory_id = ?) AS findings,
 			COALESCE((SELECT CASE max(CASE severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'info' THEN 1 ELSE 0 END)
 				WHEN 3 THEN 'high' WHEN 2 THEN 'medium' WHEN 1 THEN 'info' ELSE '' END
 				FROM findings WHERE trajectory_id = ?), '') AS severity`,
-		summary.ID, summary.ID, summary.ID, summary.ID, summary.ID).Scan(ctx, &counts); err != nil {
+		summary.ID, summary.ID, summary.ID, summary.ID, summary.ID, summary.ID).Scan(ctx, &counts); err != nil {
 		return err
 	}
 	summary.EventCount, summary.CallCount, summary.FindingCount = counts.Events, counts.Calls, counts.Findings
-	summary.LastEventAt = counts.Last
+	summary.FirstEventAt, summary.LastEventAt = counts.First, counts.Last
 	summary.Coverage, summary.Risk = current.Coverage, current.Risk.Score
 	summary.MaxSeverity = threat.StrongerSeverity(counts.Severity, current.Risk.MaxSeverity)
 	summary.Goal = current.Goal
 	if !current.Open {
-		if summary.State != "interrupted" {
-			summary.State = "ended"
+		summary.State = "ended"
+		if current.Interrupted {
+			summary.State = "interrupted"
 		}
 		ended := counts.Last
 		summary.EndedAt = &ended
 	}
 	_, err := tx.NewUpdate().Model(summary).WherePK().
-		Set("event_count = ?", summary.EventCount).Set("last_event_at = ?", summary.LastEventAt).
+		Set("event_count = ?", summary.EventCount).Set("first_event_at = ?", summary.FirstEventAt).Set("last_event_at = ?", summary.LastEventAt).
 		Set("coverage = ?", summary.Coverage).Set("risk = ?", summary.Risk).
 		Set("max_severity = ?", summary.MaxSeverity).Set("finding_count = ?", summary.FindingCount).
 		Set("goal = ?", summary.Goal).Set("state = ?", summary.State).Set("ended_at = ?", summary.EndedAt).
@@ -664,43 +673,12 @@ func saveCheckpoint(ctx context.Context, tx bun.Tx, trajectoryID string, secret 
 	return row, nil
 }
 
-func edgesFor(event trajectory.Event) []trajectory.Edge {
-	edges := make([]trajectory.Edge, 0, len(event.Inputs)+len(event.Outputs))
-	anchor := event.ActionID
-	if anchor == "" {
-		anchor = event.ID
-	}
-	for _, ref := range event.Inputs {
-		edges = append(edges, trajectory.Edge{
-			TrajectoryID: event.TrajectoryID, From: ref.Segment, To: anchor, Relation: trajectory.RelationUsedData,
-			EventID: event.ID, Confidence: 1,
-		})
-	}
-	for _, ref := range event.Outputs {
-		edges = append(edges, trajectory.Edge{
-			TrajectoryID: event.TrajectoryID, From: anchor, To: ref.Segment, Relation: trajectory.RelationDerivedFrom,
-			EventID: event.ID, Confidence: 1,
-		})
-	}
-	if event.Kind == trajectory.KindActionAuthorized && event.ActionID != "" {
-		edges = append(edges, trajectory.Edge{
-			TrajectoryID: event.TrajectoryID, From: event.ActionID, To: event.ID, Relation: trajectory.RelationAuthorizedBy,
-			EventID: event.ID, Confidence: 1,
-		})
-	}
-	return edges
-}
-
 func toEntityEvent(event trajectory.Event) *entity.TrajectoryEvent {
 	inputs, _ := json.Marshal(event.Inputs)
 	outputs, _ := json.Marshal(event.Outputs)
 	checks, _ := json.Marshal(event.Checks)
-	obligations, _ := json.Marshal(event.Obligations)
 	capture, _ := json.Marshal(event.Capture)
-	var auth, snapshot json.RawMessage
-	if event.Auth != nil {
-		auth, _ = json.Marshal(event.Auth)
-	}
+	var snapshot json.RawMessage
 	if event.Snapshot != nil {
 		snapshot, _ = json.Marshal(event.Snapshot)
 	}
@@ -708,17 +686,21 @@ func toEntityEvent(event trajectory.Event) *entity.TrajectoryEvent {
 		ID: event.ID, TrajectoryID: event.TrajectoryID, ProjectID: event.ProjectID, Seq: event.Seq,
 		Kind: string(event.Kind), Boundary: string(event.Boundary), Actor: string(event.Actor),
 		Principal: event.Principal, CallID: event.CallID, ActionID: event.ActionID, OccurredAt: event.At,
-		Inputs: inputs, Outputs: outputs, Auth: auth, Checks: checks, Obligations: obligations,
+		Inputs: inputs, Outputs: outputs, Checks: checks,
 		Snapshot: snapshot, Capture: capture, Payload: event.Payload, PrevHash: event.PrevHash, Hash: event.Hash,
 	}
 }
 
 func fromEntityEvent(row *entity.TrajectoryEvent) (trajectory.Event, error) {
+	payload, err := trajectory.Canonicalize(row.Payload)
+	if err != nil {
+		return trajectory.Event{}, err
+	}
 	event := trajectory.Event{
 		ID: row.ID, TrajectoryID: row.TrajectoryID, ProjectID: row.ProjectID, Seq: row.Seq,
 		Kind: trajectory.Kind(row.Kind), Boundary: trajectory.Boundary(row.Boundary), Actor: trajectory.Actor(row.Actor),
 		Principal: row.Principal, CallID: row.CallID, ActionID: row.ActionID, At: row.OccurredAt,
-		Payload: row.Payload, PrevHash: row.PrevHash, Hash: row.Hash,
+		Payload: payload, PrevHash: row.PrevHash, Hash: row.Hash,
 	}
 	if err := json.Unmarshal(row.Inputs, &event.Inputs); err != nil {
 		return trajectory.Event{}, err
@@ -729,108 +711,15 @@ func fromEntityEvent(row *entity.TrajectoryEvent) (trajectory.Event, error) {
 	if err := json.Unmarshal(row.Checks, &event.Checks); err != nil {
 		return trajectory.Event{}, err
 	}
-	if err := json.Unmarshal(row.Obligations, &event.Obligations); err != nil {
-		return trajectory.Event{}, err
-	}
 	if len(row.Capture) > 0 {
 		_ = json.Unmarshal(row.Capture, &event.Capture)
 	}
-	if len(row.Auth) > 0 {
-		event.Auth = new(trajectory.Auth)
-		if err := json.Unmarshal(row.Auth, event.Auth); err != nil {
-			return trajectory.Event{}, err
-		}
-	}
-	if len(row.Snapshot) > 0 {
+	snapshot := bytes.TrimSpace(row.Snapshot)
+	if len(snapshot) > 0 && !bytes.Equal(snapshot, []byte("null")) {
 		event.Snapshot = new(trajectory.Snapshot)
-		if err := json.Unmarshal(row.Snapshot, event.Snapshot); err != nil {
+		if err := json.Unmarshal(snapshot, event.Snapshot); err != nil {
 			return trajectory.Event{}, err
 		}
 	}
 	return event, nil
-}
-
-func convertLosses(losses []trajectory.Loss) []entity.Loss {
-	converted := make([]entity.Loss, 0, len(losses))
-	for _, loss := range losses {
-		converted = append(converted, entity.Loss{
-			Path: loss.Path, Code: loss.Code, Class: loss.Class, Detail: loss.Detail,
-			From: loss.From, To: loss.To, ItemKey: loss.ItemKey,
-		})
-	}
-	return converted
-}
-
-func convertRepairs(repairs []trajectory.Repair) []entity.Repair {
-	converted := make([]entity.Repair, 0, len(repairs))
-	for _, repair := range repairs {
-		converted = append(converted, entity.Repair{Kind: repair.Kind, Path: repair.Path, Detail: repair.Detail, ItemKey: repair.ItemKey})
-	}
-	return converted
-}
-
-func applyHits(call *entity.Call, hits []trajectory.RedactionHit) {
-	labels := map[string]bool{}
-	for _, value := range call.RedactionLabels {
-		labels[value] = true
-	}
-	values := map[string]bool{}
-	for _, value := range call.RedactionValueIDs {
-		values[value] = true
-	}
-	for _, hit := range hits {
-		if hit.ValueID != "" && !values[hit.ValueID] {
-			values[hit.ValueID] = true
-			call.RedactionValueIDs = append(call.RedactionValueIDs, hit.ValueID)
-			call.RedactionValues++
-		}
-		if hit.Label != "" && !labels[hit.Label] {
-			labels[hit.Label] = true
-			call.RedactionLabels = append(call.RedactionLabels, hit.Label)
-		}
-	}
-}
-
-func contains(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
-}
-
-func checkedFindings(event *trajectory.Event) []threat.Finding {
-	if event.Kind != trajectory.KindGateDecision {
-		return nil
-	}
-	decision, err := trajectory.DecodePayload[trajectory.GateDecision](event)
-	if err != nil {
-		return nil
-	}
-	findings := make([]threat.Finding, 0, len(decision.Checks))
-	for index, check := range decision.Checks {
-		if check.Code == "" || check.Status != "finding" {
-			continue
-		}
-		fingerprint := check.ID
-		if fingerprint == "" {
-			fingerprint = trajectory.ContentHash([]byte(event.ID + check.Code + string(rune(index))))
-		}
-		control := "record"
-		if decision.Blocked {
-			control = "block"
-		}
-		finding := threat.Finding{
-			Fingerprint: fingerprint, Code: check.Code, Severity: check.Severity,
-			Confidence: check.Confidence, Detector: threat.DetectorRef{ID: "gate", Version: "1"},
-			Evidence: []threat.Evidence{{Section: "event", Path: event.ID, View: "event", Quote: check.Detail}},
-			EventID:  event.ID, Transfer: string(event.Kind), Control: control,
-		}
-		if finding.Severity == "" {
-			finding.Severity = threat.SeverityInfo
-		}
-		findings = append(findings, finding)
-	}
-	return findings
 }

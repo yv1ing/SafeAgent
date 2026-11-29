@@ -216,7 +216,7 @@ func (store *Store) ResolveRoute(ctx context.Context, projectID, name string) (R
 	return RouteResolution{Route: *aliased, Targets: targets, Resolution: ResolutionAlias}, err
 }
 
-// DefaultRoute resolves the project's fallback route for background calls that name no configured
+// DefaultRoute resolves the project's fallback route for side and auxiliary calls that name no configured
 // route, such as an agent asking for a title model it never set up.
 func (store *Store) DefaultRoute(ctx context.Context, projectID string) (RouteResolution, error) {
 	var defaultRouteID string

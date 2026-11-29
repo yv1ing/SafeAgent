@@ -2,7 +2,10 @@ import { Link } from '@tanstack/react-router';
 import { ListTree } from 'lucide-react';
 import { useState } from 'react';
 import { useListTrajectories } from '../../api/generated/trajectories/trajectories';
-import type { ConsoleTrajectorySummaryViewState } from '../../api/generated/models';
+import {
+  ConsoleTrajectorySummaryViewState,
+  type ConsoleTrajectorySummaryViewState as TrajectoryState,
+} from '../../api/generated/models/consoleTrajectorySummaryViewState.ts';
 import { useProjectId } from '../../app/context';
 import { DataTable } from '../../components/data/DataTable';
 import { QueryState } from '../../components/feedback/QueryState';
@@ -15,13 +18,14 @@ import { Select } from '../../components/ui/select';
 import { Skeleton } from '../../components/ui/skeleton';
 import { useLocale } from '../../i18n';
 import { formatDate, formatNumber, shortId } from '../../lib/format';
+import { trajectoryStateTone } from './view';
 
-const states: ConsoleTrajectorySummaryViewState[] = ['open', 'ended', 'interrupted'];
+const states = Object.values(ConsoleTrajectorySummaryViewState);
 
 export function TrajectoriesPage() {
   const { t, locale } = useLocale();
   const projectId = useProjectId();
-  const [state, setState] = useState<ConsoleTrajectorySummaryViewState | ''>('');
+  const [state, setState] = useState<TrajectoryState | ''>('');
   const query = useListTrajectories(projectId, state ? { state } : undefined);
   return (
     <Page>
@@ -32,7 +36,7 @@ export function TrajectoriesPage() {
           <Select
             aria-label={t.trajectory.state}
             value={state}
-            onValueChange={(value) => setState(value as ConsoleTrajectorySummaryViewState | '')}
+            onValueChange={(value) => setState(value as TrajectoryState | '')}
             options={[
               { value: '', label: t.trajectory.allStates },
               ...states.map((value) => ({ value, label: t.trajectory.states[value] })),
@@ -71,7 +75,7 @@ export function TrajectoriesPage() {
                     key: 'state',
                     header: t.trajectory.state,
                     cell: (row) => (
-                      <Badge tone={row.state === 'open' ? 'accent' : 'neutral'}>
+                      <Badge tone={trajectoryStateTone(row.state)}>
                         {t.trajectory.states[row.state]}
                       </Badge>
                     ),

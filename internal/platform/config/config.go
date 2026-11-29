@@ -30,6 +30,7 @@ type Config struct {
 	ShutdownSeconds   int      `toml:"shutdown_seconds"`
 	OperationLogDays  int      `toml:"operation_log_days"`
 	ToolHoldBytes     int      `toml:"tool_hold_bytes"`
+	LabAutoApprove    bool     `toml:"lab_auto_approve_tools"`
 }
 
 func defaults() Config {

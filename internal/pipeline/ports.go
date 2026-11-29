@@ -15,7 +15,7 @@ import (
 // Repository is the persistence the pipeline needs. The only write model is the trajectory log;
 // calls are projections created by the repository.
 type Repository interface {
-	EnsureTrajectory(ctx context.Context, projectID, agentKeyID, sessionID, goal string, threshold float64) (*entity.TrajectorySummary, error)
+	EnsureTrajectory(ctx context.Context, projectID, agentKeyID, sessionID, goal string) (*entity.TrajectorySummary, error)
 	Append(ctx context.Context, batch trajectory.Batch) (repository.AppendResult, error)
 	SegmentContent(ctx context.Context, trajectoryID, segmentID string) ([]byte, string, error)
 	TrajectoryState(ctx context.Context, projectID, trajectoryID string) (*state.State, error)
@@ -32,7 +32,6 @@ type Repository interface {
 	CapabilityOverrides(ctx context.Context, channelIDs []string) ([]entity.CapabilityOverride, error)
 	AddCapabilityOverride(ctx context.Context, override entity.CapabilityOverride) error
 	DeleteResponse(ctx context.Context, agentKeyID, responseID string) error
-	MarkCallCancelled(ctx context.Context, callID string) error
 	ReserveTokens(ctx context.Context, projectID string, estimate, limit int64) (bool, time.Time, error)
 	SettleTokens(ctx context.Context, projectID string, day time.Time, estimate, actual int64) error
 	CallByResponseID(ctx context.Context, agentKeyID, responseID string) (*entity.Call, error)
@@ -55,6 +54,7 @@ type Settings struct {
 	Keepalive        time.Duration
 	ToolHoldBytes    int
 	MaxAttempts      int
+	AutoApproveTools bool
 }
 
 // Veto is the optional decision-model opinion on a side-effecting tool call. It can only add a

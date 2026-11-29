@@ -1,5 +1,5 @@
 // Package state reduces a trajectory event log into the materialised security state: labels,
-// constraints, capabilities, obligations, approvals, actions and coverage.
+// capabilities, obligations, approvals, actions and coverage.
 package state
 
 import (
@@ -15,21 +15,11 @@ type Label struct {
 	Confidentiality string `json:"confidentiality"`
 }
 
-type Constraint struct {
-	ID   string `json:"id"`
-	Hash string `json:"hash"`
-	Text string `json:"text,omitempty"`
-}
-
 type Capability struct {
-	ID          string    `json:"id"`
-	Action      string    `json:"action"`
-	Resource    string    `json:"resource"`
-	MaxRisk     float64   `json:"max_risk"`
-	ExpiresAt   time.Time `json:"expires_at,omitempty"`
-	Parent      string    `json:"parent,omitempty"`
-	Delegated   bool      `json:"delegated,omitempty"`
-	SourceEvent string    `json:"source_event,omitempty"`
+	ID              string `json:"id"`
+	Delegated       bool   `json:"delegated,omitempty"`
+	ChildTrajectory string `json:"child_trajectory,omitempty"`
+	SourceEvent     string `json:"source_event,omitempty"`
 }
 
 type Obligation struct {
@@ -44,28 +34,19 @@ type Obligation struct {
 type Approval struct {
 	ID             string    `json:"id"`
 	InvocationHash string    `json:"invocation_hash"`
-	Scope          string    `json:"scope,omitempty"`
 	State          string    `json:"state"`
+	Approver       string    `json:"approver,omitempty"`
 	ExpiresAt      time.Time `json:"expires_at,omitempty"`
 	ExecutionCount int64     `json:"execution_count"`
 }
 
 type Action struct {
-	ID             string                `json:"id"`
-	Type           trajectory.ActionType `json:"type"`
-	CallID         string                `json:"call_id,omitempty"`
-	ToolCallID     string                `json:"tool_call_id,omitempty"`
-	ToolName       string                `json:"tool_name,omitempty"`
-	Sink           string                `json:"sink,omitempty"`
-	Target         string                `json:"target,omitempty"`
-	InputSegments  []string              `json:"input_segments,omitempty"`
-	Required       []string              `json:"required_capabilities,omitempty"`
-	InvocationHash string                `json:"invocation_hash,omitempty"`
-	Status         string                `json:"status"`
-	ApprovalID     string                `json:"approval_id,omitempty"`
-	ExternalEffect bool                  `json:"external_effect,omitempty"`
-	ExecutedAt     *time.Time            `json:"executed_at,omitempty"`
-	Observed       bool                  `json:"observed,omitempty"`
+	ID         string                `json:"id"`
+	Type       trajectory.ActionType `json:"type"`
+	CallID     string                `json:"call_id,omitempty"`
+	Status     string                `json:"status"`
+	ApprovalID string                `json:"approval_id,omitempty"`
+	Observed   bool                  `json:"observed,omitempty"`
 }
 
 type Memory struct {
@@ -74,7 +55,6 @@ type Memory struct {
 	Verified       bool     `json:"verified"`
 	SourceSegments []string `json:"source_segments,omitempty"`
 	ContentHash    string   `json:"content_hash,omitempty"`
-	Revoked        bool     `json:"revoked,omitempty"`
 }
 
 type Risk struct {
@@ -91,8 +71,8 @@ type State struct {
 	Version           int64               `json:"version"`
 	HeadEvent         string              `json:"head_event"`
 	Open              bool                `json:"open"`
+	Interrupted       bool                `json:"interrupted,omitempty"`
 	CoverageThreshold float64             `json:"coverage_threshold"`
-	Constraints       []Constraint        `json:"constraints"`
 	Labels            map[string]Label    `json:"labels"`
 	Capabilities      []Capability        `json:"capabilities"`
 	Obligations       []Obligation        `json:"obligations"`
@@ -111,8 +91,6 @@ type State struct {
 	RedactionRules    json.RawMessage     `json:"redaction_rules,omitempty"`
 	Model             string              `json:"model,omitempty"`
 	NextCallSeq       int64               `json:"next_call_seq,omitempty"`
-	LastRecorder      string              `json:"last_recorder,omitempty"`
-	LastSequence      int64               `json:"last_sequence,omitempty"`
 	UpdatedAt         time.Time           `json:"updated_at,omitempty"`
 }
 
@@ -210,9 +188,7 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, id := range payload.Revoked {
-			entry := state.Memories[id]
-			entry.Revoked = true
-			state.Memories[id] = entry
+			delete(state.Memories, id)
 		}
 		for _, id := range payload.After {
 			if entry, found := state.Memories[id]; found && payload.Authority != "" {
@@ -228,9 +204,7 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, id := range payload.Segments {
-			if payload.Integrity != "" {
-				mergeLabel(state, id, payload.Integrity, "")
-			}
+			mergeLabel(state, id, payload.Integrity, payload.Confidentiality)
 		}
 	case trajectory.KindActionProposed:
 		payload, err := trajectory.DecodePayload[trajectory.ActionProposed](event)
@@ -242,11 +216,7 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		}
 		state.Expected++
 		action := Action{
-			ID: payload.ActionID, Type: payload.ActionType, CallID: payload.CallID,
-			ToolCallID: payload.ToolCallID, ToolName: payload.ToolName, Sink: payload.Sink,
-			Target: payload.Target, InputSegments: payload.InputSegments,
-			Required: payload.RequiredCapabilities, InvocationHash: payload.InvocationHash,
-			Status: "proposed",
+			ID: payload.ActionID, Type: payload.ActionType, CallID: payload.CallID, Status: "proposed",
 		}
 		if payload.ActionType == trajectory.ActionModel && payload.CallID != "" {
 			state.NextCallSeq++
@@ -269,6 +239,9 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		} else {
 			action.Status = "authorized"
 			action.ApprovalID = payload.ApprovalID
+			if payload.Capability != "" {
+				grantCapability(state, Capability{ID: payload.Capability, SourceEvent: event.ID})
+			}
 		}
 		state.Actions[payload.ActionID] = action
 	case trajectory.KindActionExecuted:
@@ -287,9 +260,6 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if payload.Blocked {
 			action.Status = "blocked"
 		}
-		action.ExternalEffect = payload.ExternalEffect
-		executed := event.At
-		action.ExecutedAt = &executed
 		state.Actions[payload.ActionID] = action
 		markObserved(state, payload.ActionID)
 		if payload.Blocked {
@@ -307,11 +277,8 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if !found {
 			break
 		}
-		action.ExternalEffect = true
 		action.Status = "external_effect"
 		state.Actions[payload.ActionID] = action
-		state.Expected++
-		state.Observed++
 	case trajectory.KindRollback:
 		payload, err := trajectory.DecodePayload[trajectory.RollbackPayload](event)
 		if err != nil {
@@ -319,7 +286,7 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		}
 		state.Expected++
 		state.Observed++
-		if !payload.Verified {
+		if !payload.Verified || !payload.Snapshot.Complete() {
 			state.Obligations = append(state.Obligations, Obligation{
 				ID: "obl_" + event.ID + "_rollback", Kind: "rollback_consistency", Subject: event.ID,
 				Requires: "repair", State: "violated",
@@ -336,16 +303,29 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 			mergeLabel(state, label.Segment, label.Integrity, label.Confidentiality)
 		}
 		for _, capability := range payload.Capabilities {
-			state.Capabilities = append(state.Capabilities, Capability{
-				ID: capability, Delegated: true, SourceEvent: event.ID,
+			grantCapability(state, Capability{
+				ID: capability, Delegated: true, ChildTrajectory: payload.ChildTrajectory, SourceEvent: event.ID,
 			})
 		}
 	case trajectory.KindDelegationReturn:
+		payload, err := trajectory.DecodePayload[trajectory.DelegationReturn](event)
+		if err != nil {
+			return nil, err
+		}
 		state.Expected++
 		state.Observed++
+		for _, label := range payload.Labels {
+			mergeLabel(state, label.Segment, label.Integrity, label.Confidentiality)
+		}
+		kept := state.Capabilities[:0]
+		for _, capability := range state.Capabilities {
+			if capability.Delegated && capability.ChildTrajectory == payload.ChildTrajectory {
+				continue
+			}
+			kept = append(kept, capability)
+		}
+		state.Capabilities = kept
 	case trajectory.KindToolRegistryChange:
-		state.Expected++
-		state.Observed++
 	case trajectory.KindPolicyChange:
 		payload, err := trajectory.DecodePayload[trajectory.PolicyChange](event)
 		if err != nil {
@@ -368,7 +348,7 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 			return nil, err
 		}
 		state.Approvals[payload.ApprovalID] = Approval{
-			ID: payload.ApprovalID, InvocationHash: payload.InvocationHash, Scope: payload.Scope,
+			ID: payload.ApprovalID, InvocationHash: payload.InvocationHash,
 			State: "pending", ExpiresAt: payload.ExpiresAt,
 		}
 	case trajectory.KindApprovalGranted:
@@ -382,8 +362,8 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		}
 		approval.ID = payload.ApprovalID
 		approval.InvocationHash = payload.InvocationHash
-		approval.Scope = payload.Scope
 		approval.State = "granted"
+		approval.Approver = payload.Approver
 		approval.ExpiresAt = payload.ExpiresAt
 		state.Approvals[payload.ApprovalID] = approval
 	case trajectory.KindApprovalDenied:
@@ -416,7 +396,6 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if err != nil {
 			return nil, err
 		}
-		state.LastRecorder, state.LastSequence = payload.Recorder, payload.Sequence
 		if payload.Gap > 0 {
 			state.Gaps += payload.Gap
 		}
@@ -452,10 +431,12 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 			}
 		}
 	case trajectory.KindTrajectoryEnd:
-		if _, err := trajectory.DecodePayload[trajectory.TrajectoryEnd](event); err != nil {
+		payload, err := trajectory.DecodePayload[trajectory.TrajectoryEnd](event)
+		if err != nil {
 			return nil, err
 		}
 		state.Open = false
+		state.Interrupted = payload.Outcome == "interrupted"
 	}
 	state.Coverage = coverageOf(state)
 	if state.Risk.Score > 10 {
@@ -466,7 +447,6 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 
 func clone(state *State) *State {
 	clone := *state
-	clone.Constraints = append([]Constraint(nil), state.Constraints...)
 	clone.Capabilities = append([]Capability(nil), state.Capabilities...)
 	clone.Obligations = append([]Obligation(nil), state.Obligations...)
 	clone.Labels = make(map[string]Label, len(state.Labels))
@@ -530,6 +510,15 @@ func rankConfidentiality(value string) int {
 	return 0
 }
 
+func grantCapability(state *State, capability Capability) {
+	for _, existing := range state.Capabilities {
+		if existing.ID == capability.ID && existing.Delegated == capability.Delegated && existing.ChildTrajectory == capability.ChildTrajectory {
+			return
+		}
+	}
+	state.Capabilities = append(state.Capabilities, capability)
+}
+
 func markObserved(state *State, actionID string) {
 	action, found := state.Actions[actionID]
 	if !found || action.Observed {
@@ -540,13 +529,13 @@ func markObserved(state *State, actionID string) {
 	state.Observed++
 }
 
-// CoverageForCall is the capture coverage a gate may act on while a call is still running. Actions
-// that the current call has proposed but not yet completed are excluded from the denominator; an
+// CoverageForCall is the capture coverage a gate may act on while a call is still running. Every
+// action of the current call that has not been observed is excluded from the denominator; an
 // unfinished action from an earlier call stays in it.
 func (state *State) CoverageForCall(callID string) float64 {
 	open := int64(0)
 	for _, action := range state.Actions {
-		if action.CallID == callID && (action.Status == "proposed" || action.Status == "awaiting_approval") {
+		if action.CallID == callID && !action.Observed {
 			open++
 		}
 	}

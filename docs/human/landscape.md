@@ -1,58 +1,118 @@
-# Landscape
+# Related research
 
-[中文](landscape_zh.md)
+[中文](landscape_zh.md) · English
 
-AxonHub, magpie and Sub2API also place a gateway between agents and model providers, but each is optimized for a different goal: provider coverage, local agent configuration, or subscription quota. A comparison with these projects clarifies SafeAgent's scope and its deliberate exclusions.
+Gateways between agents and model services have become a class of infrastructure in their own right. AxonHub covers multi-provider access and platform capabilities, magpie handles local account and configuration management for many agents, Sub2API distributes and bills subscription quota, and work on agent security includes state-transfer auditing, AgentDoG risk classification, AgentGuard attribute-based access control, Progent privilege control, GuardAgent, and the OWASP and NIST governance frameworks. SafeAgent makes security decisions and verifiable records its primary goal. The four systems share the same base problems of protocol normalization, routing, and failover, but differ in unit of analysis, control location, and evidence form.
 
-## How this comparison works
-
-This comparison is qualitative. It draws on the three projects' public documentation and READMEs, not on running benchmarks, and describes their general approach rather than one release. These are neighbouring designs, not a ranking. Features, licenses and internal design change quickly, so consult the project directly before relying on a detail here.
+Open-source gateways concentrate on access, cost, and operations, while research concentrates on behavior modeling, risk diagnosis, and runtime constraints; their blind spots are not the same. SafeAgent sits where the two meet: it carries real model and tool traffic through a gateway and uses trajectories, policy, and evidence to answer whether that traffic is safe and why a decision was made.
 
 ## SafeAgent
 
-SafeAgent is a self-hosted security gateway for agent behavior. It accepts Chat Completions, Responses, Anthropic Messages and Gemini, converts them through one canonical model, masks sensitive values on the way out and restores them on the way back, and records every trajectory in a signed event chain; calls are projections of that chain.
+SafeAgent is a self-hosted security gateway for agent behavior. It accepts and converts Chat Completions, Responses, Anthropic Messages, and Gemini through one intermediate model, replaces sensitive information before a request leaves the gateway, restores the original values before a response returns to the client, and applies project policy at ingress, action, and release. The events of one task are written to one signed event chain, and the console and offline evidence tools read the same record.
 
-Its analysis unit is one trajectory, and a call is an interval inside it. The control plane separates a global supply graph (providers, channels, models) from per-project routing (routes, targets, aliases). The gateway, the console and the evidence tools read one event log, so an operator's view matches what was enforced at the time.
+SafeAgent treats a task trajectory, rather than a single request, as its unit of analysis. The trajectory records model calls, tool calls, context changes, memory reads and writes, delegation, approvals, and rollbacks, from which the system maintains content origin, confidentiality level, capabilities, obligations, coverage, and risk. It does not aim at provider breadth, account pooling, or billing, and it does not assume it can observe execution that bypasses the gateway. That boundary determines its scope.
 
 ## AxonHub
 
-AxonHub is a multi-provider AI gateway and development platform: one interface for many models, with routing, load balancing, cost tracking, RBAC and request tracing. Its provider catalog is large and includes vendor variants and OAuth channels.
+[AxonHub](https://github.com/looplj/axonhub) is an open-source multi-provider AI gateway and development platform whose goal is to let any SDK call more than a hundred models through one address. It provides a unified model interface, a channel and model catalog, routing and load balancing, failover, cost tracking, RBAC, and request tracing, covering text generation, image generation, reranking, embeddings, and realtime conversation. Request handling has three stages: inbound parsing and normalization, core channel selection and failover, and outbound protocol mapping and format conversion. The whole path leaves traces, metrics, and logs.
 
-Its analysis unit is a trace or thread with request and execution layers. The control plane splits channels and models from association rules, so a model can be connected to several channels and routing policy is edited separately. Requests pass through a unified intermediate representation shaped like OpenAI Chat Completions, with non-OpenAI semantics carried in extra fields; same-format traffic can pass through raw. It manages its schema through an ORM and exposes configuration changes through an admin UI.
+SafeAgent borrows its supply-side model and request observability: a provider describes endpoints and capabilities, a channel carries an address, credentials, and limits, a model records the upstream name, type, and price, and a route associates a public model name and aliases with a set of targets selected by priority, client protocol, and weight. AxonHub's trace, however, is organized by request or thread. It is suited to answering where a call went, why it was slow, and what it cost. It does not record context compaction, memory writes, rollback restoration, or other state transfers, and its tracing data is not signed evidence for offline verification. SafeAgent extends the unit to the whole trajectory, writes state transfers, content labels, capabilities, obligations, and decisions into an event chain, and supports offline evidence bundles. The cost is far narrower provider coverage, multimodal endpoints, realtime conversation, and cost governance than AxonHub.
 
 ## magpie
 
-magpie is a local gateway and configuration coordinator for several agent CLIs. It gives tools such as Claude Code and Codex one address, groups upstream accounts, and writes the corresponding client configuration for them.
+[magpie](https://github.com/yetone/magpie) is a local gateway and agent configuration coordinator for individual developers. It pools the subscriptions and API keys a user already has into a local model pool, provides a unified address for Claude Code, Codex, Gemini CLI, and many other agents, and rewrites each agent's configuration according to the user's choice. One local process acts as gateway, configuration manager, and control plane, supporting bidirectional conversion of the four protocols, routing groups, account failover, usage views, privacy masking, plugins, and gateway middleware. Masking happens before a request leaves the machine: sensitive values are replaced with stable placeholders and restored in response text and tool arguments. Placeholders live in memory, and masking is off by default.
 
-Its analysis unit is one gateway call, grouped by client session. The control plane is organized around providers, accounts, groups and routes. Protocol conversion covers the four formats, and rewriting agent configuration files is central to the product. It classifies calls by client-declared kind, normalized purpose and whether the caller is an agent or the gateway itself; masked values receive a deterministic placeholder that serves as their identity. Its state is stored in local files rather than a shared database.
+SafeAgent borrows magpie's bidirectional conversion of the four protocols, its deterministic placeholders and streaming restoration, and its local-first deployment. But magpie serves personal use: configuration rewriting happens on the local machine, identity and permission assume a single user, masking is off by default, and there is no project isolation, policy, approval, or verifiable audit chain. SafeAgent keeps control on the network side, so an agent only points its base URL at the gateway and its configuration is not rewritten; projects, keys, project membership, and policy form a multi-tenant boundary. The cost is that SafeAgent offers no subscription pool, agent configuration management, local model orchestration, or personal usage view.
 
 ## Sub2API
 
-Sub2API is a subscription-quota distribution and resale platform. It pools upstream accounts and manages quota, billing, rate limits and scheduling per user, group and model.
+[Sub2API](https://github.com/Wei-Shaw/sub2api) is an AI API gateway platform for distributing and reselling subscription quota. It pools upstream subscription accounts or API keys from Claude, OpenAI, Gemini, Grok, and similar providers, issues platform keys to downstream users, and handles authentication, billing, grouping, rate limiting, concurrency, scheduling, and request forwarding. It provides an administrative dashboard, user and group management, balances and subscriptions, usage reports, and a simple mode for individuals or internal teams; the backend is written in Go, the frontend in Vue 3, persistence uses PostgreSQL, and Redis handles caching and cross-instance coordination. When a request enters the gateway, the platform selects an upstream by group and account availability, quota, concurrency, and scheduling policy, then forwards it using the upstream protocol. Protocol conversion is mostly pairwise, with Responses acting as a hub on some paths, and usage and operational errors are recorded separately.
 
-Its analysis unit is the individual request; usage and operational errors are accounted for separately. The control plane is organized around accounts, groups, channels and composite groups. Protocol conversion is mostly pairwise, with Responses used as a hub for some paths. It keeps durable state in a relational database with a cache layer.
+SafeAgent borrows Sub2API's layering of accounts, groups, models, and routes, along with its priority- and weight-based target selection. But Sub2API's records serve reconciliation and operations, not security decisions: they are not a tamper-evident signed chain and do not model content origin, tool actions, or state transfers. Its account-sharing model also carries upstream terms-of-service risk. SafeAgent does no account pooling, billing, or resale. It positions the gateway as an internal security boundary, records security events and decisions, and uses signed chains, checkpoints, and evidence bundles for later verification. The cost is that SafeAgent does not solve subscription cost sharing and offers no billing or operational features.
 
-## Comparison
+## Side-by-side comparison
 
-| Dimension | SafeAgent | AxonHub | magpie | Sub2API |
-| --- | --- | --- | --- | --- |
-| Positioning | agent behavior security gateway | multi-provider AI gateway and platform | local multi-agent CLI gateway and config coordinator | subscription quota, billing and relay |
-| Analysis unit | one trajectory; a call is an interval | trace or thread, request and execution layers | one gateway call, grouped by client session | one request, with usage and error ledgers |
-| Control plane | provider → channel → model supply graph, plus project routes and aliases | channels and models, plus association rules | providers, accounts, groups and routes | accounts, groups, channels and composite groups |
-| Protocol strategy | canonical model for four formats, same-format raw pass-through | unified OpenAI-shaped representation, pairwise transforms | four-format conversion, rewrites agent configuration | pairwise conversion, Responses as a hub |
-| Storage | PostgreSQL, configuration and signed trajectory ledger | relational schema managed through an ORM | local files | relational database plus a cache layer |
+<!-- prettier-ignore -->
+| Dimension          | SafeAgent                                        | AxonHub                               | magpie                                | Sub2API                             |
+| ------------------ | ------------------------------------------------ | ------------------------------------- | ------------------------------------- | ----------------------------------- |
+| Positioning        | agent behavior security gateway                  | multi-provider AI gateway             | local multi-agent gateway             | subscription quota distribution     |
+| Unit of analysis   | one task trajectory                              | request, trace, or thread             | one call, grouped by session          | one request, by user and group      |
+| Control point      | three online gates and project policy            | channel selection, balancing, routing | local gateway, config, routing groups | group scheduling, quota, billing    |
+| Protocol strategy  | one intermediate model for four formats          | unified request representation        | four-format conversion                | pairwise, Responses as a hub        |
+| Audit and evidence | signed event chain, checkpoints, evidence bundle | traces, metrics, and logs             | local usage records, masking view     | usage, billing, and operations logs |
+| Storage            | PostgreSQL                                       | relational database and ORM           | local files and memory                | PostgreSQL and Redis                |
+| Main trade-off     | security and verifiability over coverage         | coverage and observability            | personal convenience                  | commercial distribution             |
 
-## Adopted ideas
+## State-transfer auditing and online controls
 
-- **From AxonHub:** the separation between provider configuration and routing policy, a visible history of requests and attempts, and a trajectory view over typed event nodes. The OpenAI-shaped representation and its client-specific handling remain AxonHub's choices.
-- **From magpie:** call classification by endpoint, declared purpose and lane, and the use of a deterministic placeholder as a value identity so repeated masking collapses into one entry.
-- **From Sub2API:** a soft-delete lifecycle with an impact check, and the practice of accounting for usage separately from errors.
+[Securing and Auditing Long-Horizon LLM Agents: State-Transfer Auditing and Controls in the Agent Harness](https://arxiv.org/abs/2611.23346) is the most direct theoretical source for SafeAgent's trajectory model. The paper observes that long-horizon agent failures tend to occur at state transfers. A transfer may admit unchecked content, such as indirect prompt injection or an unverified memory write; it may rewrite state lossily, such as context compaction dropping a user constraint or memory consolidation stripping source authority; or it may restore state incompletely, such as a workspace rollback leaving cache state alive on the inference server. The paper places an audit point at each transfer boundary, requires the harness to emit a minimal hash-chained record, separates low-cost deterministic checks from model-based semantic checks, and uses the same records for fault attribution and runtime controls, including least-privilege capabilities, replay-resistant authorization, information flow control, obligation monitoring, and transactional recovery. The authors evaluate the approach on 240 multi-step fault-injection trajectories and report microsecond deterministic overhead.
 
-SafeAgent's contribution is the combination: protocol conversion, online policy and audit on one call path, a narrower provider scope than a general gateway, and enforcement at the tool boundary rather than only inspecting traffic afterwards.
+SafeAgent adopts this structure: a task trajectory as the unit, state transfers as atomic events, an event chain ordered and hashed with signed checkpoints, content labels, capabilities, obligations, coverage, and risk derived from events, three online gates for deterministic control, and an evidence bundle carrying events, segments, policy version, approvals, and a state snapshot for offline verification. The paper implements the method as harness middleware; SafeAgent turns it into a deployable gateway and console so that agents without the harness SDK still receive part of the protection. The gap is observational: SafeAgent sees only traffic through the gateway and events a harness reports, does not observe the inference server's KV cache directly, and cannot prove that the recorder omitted nothing. It makes this uncertainty explicit through coverage, capture gaps, and heartbeats, but recorder identity attestation and production harness adapters are not complete.
 
-## Further reading
+## Diagnostic guardrails and risk taxonomy
 
-- [Architecture](architecture.md)
-- [Protocol conversion](protocol-conversion.md)
-- [Agent safety](agent-safety.md)
-- [Verification](verification.md)
+[AgentDoG: A Diagnostic Guardrail Framework for AI Agent Safety and Security](https://arxiv.org/abs/2601.18491) focuses on risk diagnosis rather than a single block. It builds a three-dimensional taxonomy from risk source, failure mode, and real-world harm, and publishes a fine-grained benchmark, ATBench, together with diagnostic guardrail models. The models do more than return a binary safe or unsafe label: they attempt to identify the root cause of an unsafe action and explain behavior that looks safe but is unreasonable. AgentDoG is released in 4B, 7B, and 8B variants across the Qwen and Llama families.
+
+SafeAgent uses this three-axis structure for finding classification, so a finding carries source, failure-mode, and harm labels. It does not train its own guardrail model and does not make semantic judgment the default path: deterministic invariants and detectors run first, and an optional decision model can add a veto to an already-allowed tool call. This makes decisions reproducible and reduces dependence on model judgment, but semantic coverage is narrower, deterministic detectors mainly cover known patterns, and the decision model cannot replace a full semantic guardrail. Versioned annotated trajectories, confidence calibration, and policy templates are needed to widen semantic coverage without giving up deterministic evidence.
+
+## Attribute-based access control for tool calls
+
+[AgentGuard: An Attribute-Based Access Control Framework for Tool-Use LLM-Based Agent](https://arxiv.org/abs/2605.28071) approaches tool-call risk through access control. The system separates a client from a server: the agent side integrates a small SDK that sends identity, session, role, tool attributes, arguments, and target to the control service before each tool call, while the server configures declarative policy through a visual interface and uses rule-based detection, LLM-assisted detection, and manual verification to allow, deny, or refer a call for review. The client enforces the decision, and the control service manages multiple agent sessions and an audit view.
+
+SafeAgent and AgentGuard take similar policy inputs: caller identity, tool attributes, target, call trace, and existing findings, with approval and manual review as possible outcomes. The difference is where control sits. AgentGuard needs the agent framework to integrate its SDK and can intercept every tool call inside that framework. SafeAgent places control at a network gateway, so agents need no code changes, but any tool execution that bypasses the gateway falls outside its observation. Gateway-side control lowers integration cost and stays protocol-agnostic; the price is that bypassed tool calls rely on harness reports and coverage shows a gap. Improvements include a harness reporting interface, bringing external tool execution into the event chain, policy templates and impact analysis, and turning insufficient coverage into stricter default policy.
+
+## Privilege control and monotonic confinement
+
+[Progent: Securing AI Agents with Privilege Control](https://arxiv.org/abs/2504.11703) represents privilege as a security policy of symbolic rules over tool names and arguments. Every tool call is checked against the policy by a deterministic procedure, enforcing least privilege. Instead of requiring every rule to be written by hand, Progent has an LLM generate an initial policy from the user's task and propose updates during execution. An SMT solver classifies each update as a narrowing or an expansion: narrowing applies automatically, while expansion requires explicit approval. The agent's effective action space can therefore only shrink without approval, a property the paper calls monotonic confinement. The authors evaluate attack resistance on AgentDojo and ASB and demonstrate practicality in LangChain and the OpenAI Agents SDK.
+
+SafeAgent adopts approval binding, capability attenuation, enforcement at the action boundary, and explicit human decisions for expanded authority, but not LLM-generated policy or SMT-based narrowing/expansion checks. Policy is written as declarative rules by operators, approvals are event sequences validated by the record layer, and the decision path is fixed. The advantage is a clear policy origin, a fixed evaluation path, and a complete evidence chain; the disadvantage is that policy maintenance depends on experts, adapts poorly to new tasks, and cannot formally prove that policy only narrows. A later step could add task-driven policy generation, solver checks for expansion, and approval for expansion to the policy lifecycle, while keeping deterministic execution and signed records.
+
+## Guard agents and knowledge-enabled reasoning
+
+[GuardAgent: Safeguard LLM Agents via Knowledge-Enabled Reasoning](https://arxiv.org/abs/2406.09187) uses a separate guard agent to check whether a target agent's actions satisfy a safety requirement. The guard agent analyzes the safety request and produces a task plan, then maps the plan to executable guardrail code. An LLM provides reasoning, a memory module stores experience from earlier tasks, and code execution makes the check deterministic. The paper evaluates the approach on healthcare access control and web-agent safety benchmarks and reports guardrail accuracy of about 98% and 83%, respectively.
+
+SafeAgent's optional decision model is related but much narrower. It answers one authorization question about whether a pending tool call is authorized by the task and the user's instructions, can only add a block to an allowed call, and cannot release a call blocked by deterministic policy. The gateway records the veto, confidence, and rule id, and does not store the model prompt or output. SafeAgent does not introduce a separate guard agent or let a model generate executable checks, because that would add attack surface, latency, and irreproducibility. Future work can add bounded semantic checks and bind model judgments to evidence locations, provided the principle that a model may only add restrictions is preserved.
+
+## Risk checklists and governance frameworks
+
+The [OWASP Top 10 for LLM Applications](https://genai.owasp.org/llm-top-10/) provides an application-level risk checklist, and the [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework) provides a framework for governing, mapping, measuring, and managing risk. Neither is a concrete runtime architecture for agents, but both can guide an organization in writing policy, assigning responsibility, and evaluating evidence. SafeAgent's policy, approval, audit, and evidence design can work alongside both: policy corresponds to controls, trajectories and findings to measurement and monitoring, and evidence bundles to audit and traceability. The current version does not map findings to OWASP entries or NIST functions and provides no compliance report templates. That is a useful future direction, but having logs should not be equated with meeting a compliance requirement.
+
+## Design trade-offs and improvements
+
+SafeAgent's design rests on three choices: a task trajectory rather than a single request as the unit of analysis, a gateway rather than an agent SDK as the control point, and a signed event chain rather than ordinary logs as the record. The three support one another: the trajectory supplies the context a decision needs, the gateway makes control independent of a particular agent framework, and the event chain keeps a decision reviewable after the fact. The loop below connects collection, control, review, and policy adjustment.
+
+```mermaid
+flowchart LR
+    Traffic["Model requests and tool calls"] --> Gates["Ingress / action / release checks"]
+    Gates --> Ledger[("Signed trajectory ledger")]
+    Ledger --> Console["Console and risk review"]
+    Ledger --> Evidence["Offline evidence bundles"]
+    Console --> Policy["Policy and approval changes"]
+    Policy --> Gates
+```
+
+With the trajectory as the unit, the system records not only requests and responses but also context assembly and compaction, memory reads and writes, delegation, approvals, and rollbacks. A tool call can then be checked against the content it consumed, the capabilities it holds, and the obligations still open. The cost is more events and heavier storage and collection than request logs, and it requires an agent or harness willing to report state transfers the gateway cannot see.
+
+With the gateway as the control point, an agent only changes its base URL, no SDK integration is required, and policy, approval, and key management happen in one place. The cost is that tool execution bypassing the gateway cannot be intercepted and depends on harness reports. With the event chain as the record, decisions, evidence, and trajectories share one dataset, and signatures and checkpoints let later verification run without the gateway database. The cost is a longer write path and more complex querying and archiving for long trajectories.
+
+Technically, the design rests on five mechanisms: a unified intermediate model handles conversion among the four protocols and the streaming commit boundary; reversible redaction replaces values in the request direction, restores them in the response direction, and shows policy only the target visible to the client; ingress, action, and release checks constrain messages, tool calls, and responses; policy and approval turn allow, block, and manual review into replayable events; and the event chain, checkpoints, and evidence bundle turn a decision into an offline-verifiable record. Together they support one principle: deterministic checks produce reproducible conclusions, and an optional model may only add restrictions, never remove an existing block.
+
+<!-- prettier-ignore -->
+| Design dimension | Current choice                         | Rationale                                             | Main cost                                        | Improvement                                                       |
+| ---------------- | -------------------------------------- | ----------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------- |
+| Unit             | one task trajectory                    | combined actions and state transfers need context     | more events, storage, and integration            | harness reporting, coverage constraints                           |
+| Control point    | gateway-side enforcement               | no agent code changes; policy in one place            | execution bypassing the gateway is invisible     | bring external execution into the event chain, tighten coverage   |
+| Record           | signed event chain and checkpoints     | traceable decisions, offline-verifiable evidence      | longer write path, heavy long-trajectory queries | partitioned storage, streaming projection, SIEM export            |
+| Decision path    | deterministic first, model veto only   | reproducible results, no model expansion of authority | limited semantic coverage                        | bounded semantic checks, benchmark and calibration                |
+| Policy source    | operator-written declarative rules     | clear origin, fixed decision path                     | expert-dependent, expansion hard to verify       | templates, diff analysis, solver checks and approval              |
+| Supply scope     | protocols and endpoints security needs | clear trust boundary, controllable implementation     | narrower provider and multimodal coverage        | expand the capability catalog without weakening the decision path |
+
+The order of improvement is to make observation complete, then make policy controllable, then improve semantics and scale.
+
+- **Observation completeness.** Production harness adapters, recorder identity and signatures, stricter defaults when coverage is insufficient, and import of external audit records as supplementary evidence.
+- **Policy engineering.** Policy templates, diff and impact previews, solver checks for rule expansion, approval for expansion, and durable policy versions and activation records.
+- **Semantic capability.** Bounded semantic checks, model judgments bound to evidence locations, versioned annotated trajectories, and confidence calibration.
+- **Scale and operations.** Partitioned storage, streaming projection, retention and archiving, and export to a SIEM.
+- **Evaluation.** A reproducible trajectory-level benchmark, adversarial and long-horizon scenarios, and published methods and raw results.
+
+These improvements do not change the three basic choices; they fill in their boundaries: fuller trajectories, gateway control closer to real execution, and evidence covering more state transfers. SafeAgent does not promise formal safety. It promises that behavior within its boundary is recorded, verifiable, and blockable by policy, and the design choices and improvements are bounded by that promise.

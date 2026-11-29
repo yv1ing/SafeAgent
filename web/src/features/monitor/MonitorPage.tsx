@@ -133,7 +133,7 @@ export function MonitorPage() {
                         header: t.monitor.name,
                         cell: (project) => (
                           <Link
-                            to="/projects/$projectId/trajectories"
+                            to="/projects/$projectId/overview"
                             params={{ projectId: project.project_id }}
                             className="font-medium hover:text-accent"
                           >
@@ -177,8 +177,9 @@ export function MonitorPage() {
                         header: t.monitor.agent,
                         cell: (agent) => (
                           <Link
-                            to="/projects/$projectId/trajectories"
+                            to="/projects/$projectId/calls"
                             params={{ projectId: agent.project_id }}
+                            search={{ agent_key_id: agent.agent_key_id }}
                             className="font-mono text-xs hover:text-accent"
                           >
                             {agent.label}

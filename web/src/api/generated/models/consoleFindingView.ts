@@ -5,22 +5,29 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
+import type { ConsoleFindingAxesView } from './consoleFindingAxesView.ts';
+import type { ConsoleFindingFlowView } from './consoleFindingFlowView.ts';
 
 export interface ConsoleFindingView {
+  axes: ConsoleFindingAxesView;
   call_id: string;
+  catalogue_version: string;
   code: string;
   confidence: number;
   control: string;
   created_at: string;
+  detector_version: string;
   event_id: string;
   evidence: unknown;
   fingerprint: string;
+  flow?: ConsoleFindingFlowView;
   id: string;
   invariant: string;
   origin: string;
   segments: unknown;
   severity: string;
   sink: string;
+  taxonomy_version: string;
   transfer: string;
   trust: string;
 }

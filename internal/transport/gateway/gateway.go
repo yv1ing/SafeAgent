@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -66,7 +67,11 @@ func (handler *Handler) readBody(ctx *gin.Context) ([]byte, *model.Error) {
 	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, handler.settings.MaxRequestBytes)
 	body, err := io.ReadAll(ctx.Request.Body)
 	if err != nil {
-		return nil, &model.Error{Kind: "invalid_request", Class: model.ClassInvalid, Code: "request_too_large", Message: "The request body exceeds the configured limit.", Status: 413}
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, &model.Error{Kind: "invalid_request", Class: model.ClassInvalid, Code: "request_too_large", Message: "The request body exceeds the configured limit.", Status: http.StatusRequestEntityTooLarge}
+		}
+		return nil, &model.Error{Kind: "invalid_request", Class: model.ClassInvalid, Code: "request_read_failed", Message: "The request body could not be read.", Status: http.StatusBadRequest}
 	}
 	return body, nil
 }

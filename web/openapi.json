@@ -1291,6 +1291,25 @@
         ],
         "type": "object"
       },
+      "ConsoleFindingAxesView": {
+        "properties": {
+          "harm": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "mode",
+          "harm"
+        ],
+        "type": "object"
+      },
       "ConsoleFindingCodeView": {
         "properties": {
           "code": {
@@ -1326,9 +1345,58 @@
         ],
         "type": "object"
       },
+      "ConsoleFindingFlowView": {
+        "properties": {
+          "confidence": {
+            "type": "number"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "sink": {
+            "type": "string"
+          },
+          "sink_tool_call_id": {
+            "type": "string"
+          },
+          "source_item": {
+            "type": "integer"
+          },
+          "source_origin": {
+            "type": "string"
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "source_turn": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_turn",
+          "source_item",
+          "source_origin",
+          "source_path",
+          "sink_tool_call_id",
+          "sink",
+          "relation",
+          "content_hash",
+          "confidence"
+        ],
+        "type": "object"
+      },
       "ConsoleFindingView": {
         "properties": {
+          "axes": {
+            "$ref": "#/components/schemas/ConsoleFindingAxesView"
+          },
           "call_id": {
+            "type": "string"
+          },
+          "catalogue_version": {
             "type": "string"
           },
           "code": {
@@ -1343,12 +1411,18 @@
           "created_at": {
             "type": "string"
           },
+          "detector_version": {
+            "type": "string"
+          },
           "event_id": {
             "type": "string"
           },
           "evidence": {},
           "fingerprint": {
             "type": "string"
+          },
+          "flow": {
+            "$ref": "#/components/schemas/ConsoleFindingFlowView"
           },
           "id": {
             "type": "string"
@@ -1366,6 +1440,9 @@
           "sink": {
             "type": "string"
           },
+          "taxonomy_version": {
+            "type": "string"
+          },
           "transfer": {
             "type": "string"
           },
@@ -1380,6 +1457,7 @@
           "origin",
           "trust",
           "sink",
+          "axes",
           "severity",
           "confidence",
           "invariant",
@@ -1389,6 +1467,9 @@
           "call_id",
           "evidence",
           "segments",
+          "detector_version",
+          "catalogue_version",
+          "taxonomy_version",
           "created_at"
         ],
         "type": "object"
@@ -3049,6 +3130,9 @@
               "$ref": "#/components/schemas/ConsoleTrajectorySummaryView"
             },
             "type": "array"
+          },
+          "next": {
+            "$ref": "#/components/schemas/ConsoleCursorView"
           }
         },
         "required": [
@@ -3131,12 +3215,6 @@
           "capture_gaps": {
             "type": "integer"
           },
-          "constraints": {
-            "items": {
-              "$ref": "#/components/schemas/StateConstraint"
-            },
-            "type": "array"
-          },
           "coverage": {
             "type": "number"
           },
@@ -3192,7 +3270,6 @@
           "observed_boundaries",
           "capture_gaps",
           "risk",
-          "constraints",
           "capabilities",
           "obligations",
           "approvals",
@@ -3816,6 +3893,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "signature": {
+            "type": "string"
+          },
           "verifier": {
             "type": "string"
           },
@@ -3866,48 +3946,13 @@
           "call_id": {
             "type": "string"
           },
-          "executed_at": {
-            "format": "date-time",
-            "nullable": true,
-            "type": "string"
-          },
-          "external_effect": {
-            "type": "boolean"
-          },
           "id": {
-            "type": "string"
-          },
-          "input_segments": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "invocation_hash": {
             "type": "string"
           },
           "observed": {
             "type": "boolean"
           },
-          "required_capabilities": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "sink": {
-            "type": "string"
-          },
           "status": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string"
-          },
-          "tool_call_id": {
-            "type": "string"
-          },
-          "tool_name": {
             "type": "string"
           },
           "type": {
@@ -3918,6 +3963,9 @@
       },
       "StateApproval": {
         "properties": {
+          "approver": {
+            "type": "string"
+          },
           "execution_count": {
             "type": "integer"
           },
@@ -3931,9 +3979,6 @@
           "invocation_hash": {
             "type": "string"
           },
-          "scope": {
-            "type": "string"
-          },
           "state": {
             "type": "string"
           }
@@ -3942,43 +3987,16 @@
       },
       "StateCapability": {
         "properties": {
-          "action": {
+          "child_trajectory": {
             "type": "string"
           },
           "delegated": {
             "type": "boolean"
           },
-          "expires_at": {
-            "format": "date-time",
-            "type": "string"
-          },
           "id": {
-            "type": "string"
-          },
-          "max_risk": {
-            "type": "number"
-          },
-          "parent": {
-            "type": "string"
-          },
-          "resource": {
             "type": "string"
           },
           "source_event": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "StateConstraint": {
-        "properties": {
-          "hash": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "text": {
             "type": "string"
           }
         },
@@ -4005,9 +4023,6 @@
           },
           "id": {
             "type": "string"
-          },
-          "revoked": {
-            "type": "boolean"
           },
           "source_segments": {
             "items": {
@@ -4081,12 +4096,6 @@
           "capture_gaps": {
             "type": "integer"
           },
-          "constraints": {
-            "items": {
-              "$ref": "#/components/schemas/StateConstraint"
-            },
-            "type": "array"
-          },
           "coverage": {
             "type": "number"
           },
@@ -4102,17 +4111,14 @@
           "head_event": {
             "type": "string"
           },
+          "interrupted": {
+            "type": "boolean"
+          },
           "labels": {
             "additionalProperties": {
               "$ref": "#/components/schemas/StateLabel"
             },
             "type": "object"
-          },
-          "last_recorder": {
-            "type": "string"
-          },
-          "last_sequence": {
-            "type": "integer"
           },
           "memories": {
             "additionalProperties": {
@@ -4173,29 +4179,6 @@
         },
         "type": "object"
       },
-      "TrajectoryAuth": {
-        "properties": {
-          "approval": {
-            "type": "string"
-          },
-          "capability": {
-            "type": "string"
-          },
-          "execution_count": {
-            "type": "integer"
-          },
-          "invocation_hash": {
-            "type": "string"
-          },
-          "lease": {
-            "type": "string"
-          },
-          "scope": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
       "TrajectoryCapture": {
         "properties": {
           "attested": {
@@ -4242,7 +4225,13 @@
           "kind": {
             "type": "string"
           },
+          "origin": {
+            "type": "string"
+          },
           "severity": {
+            "type": "string"
+          },
+          "sink": {
             "type": "string"
           },
           "status": {
@@ -4282,9 +4271,6 @@
           "actor": {
             "type": "string"
           },
-          "auth": {
-            "$ref": "#/components/schemas/TrajectoryAuth"
-          },
           "boundary": {
             "type": "string"
           },
@@ -4315,12 +4301,6 @@
           "kind": {
             "type": "string"
           },
-          "obligations": {
-            "items": {
-              "$ref": "#/components/schemas/TrajectoryObligation"
-            },
-            "type": "array"
-          },
           "occurred_at": {
             "format": "date-time",
             "type": "string"
@@ -4348,29 +4328,6 @@
             "$ref": "#/components/schemas/TrajectorySnapshot"
           },
           "trajectory_id": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "TrajectoryObligation": {
-        "properties": {
-          "deadline": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "requires": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "subject": {
             "type": "string"
           }
         },
@@ -7717,6 +7674,33 @@
         "operationId": "listTrajectories",
         "parameters": [
           {
+            "description": "RFC 3339 time of the last row of the previous page",
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "RFC 3339 time of the last row of the previous page",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ID of the last row of the previous page",
+            "in": "query",
+            "name": "before_id",
+            "schema": {
+              "description": "ID of the last row of the previous page",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
             "in": "query",
             "name": "state",
             "schema": {
@@ -7742,27 +7726,6 @@
             "name": "min_severity",
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "before",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "before_id",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "type": "integer"
             }
           },
           {
@@ -8059,6 +8022,52 @@
               }
             },
             "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "trajectories"
+        ]
+      }
+    },
+    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/close": {
+      "post": {
+        "operationId": "closeTrajectory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trajectory_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
           },
           "default": {
             "content": {

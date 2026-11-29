@@ -778,6 +778,85 @@ export function useGetTrajectoryBundle<
   return withQueryKey(query, queryOptions.queryKey);
 }
 
+export const getCloseTrajectoryUrl = (projectId: string, trajectoryId: string) => {
+  return `/console/api/projects/${projectId}/trajectories/${trajectoryId}/close`;
+};
+
+export const closeTrajectory = async (
+  projectId: string,
+  trajectoryId: string,
+  options?: Parameters<typeof request>[1],
+): Promise<void> => {
+  return request<void>(getCloseTrajectoryUrl(projectId, trajectoryId), {
+    ...options,
+    method: 'POST',
+  });
+};
+
+export const getCloseTrajectoryMutationKey = () => ['closeTrajectory'] as const;
+
+export const getCloseTrajectoryMutationOptions = <
+  TError = ConsoleAPIError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof closeTrajectory>>,
+    TError,
+    CloseTrajectoryMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof request>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof closeTrajectory>>,
+  TError,
+  CloseTrajectoryMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCloseTrajectoryMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof closeTrajectory>>,
+    CloseTrajectoryMutationVariables
+  > = (props) => {
+    const { projectId, trajectoryId } = props ?? {};
+
+    return closeTrajectory(projectId, trajectoryId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CloseTrajectoryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof closeTrajectory>>
+>;
+
+export type CloseTrajectoryMutationError = ConsoleAPIError;
+export type CloseTrajectoryMutationVariables = { projectId: string; trajectoryId: string };
+
+export const useCloseTrajectory = <TError = ConsoleAPIError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof closeTrajectory>>,
+      TError,
+      CloseTrajectoryMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof closeTrajectory>>,
+  TError,
+  CloseTrajectoryMutationVariables,
+  TContext
+> => {
+  return useMutation(getCloseTrajectoryMutationOptions(options), queryClient);
+};
 export const getGetTrajectoryCoverageUrl = (projectId: string, trajectoryId: string) => {
   return `/console/api/projects/${projectId}/trajectories/${trajectoryId}/coverage`;
 };

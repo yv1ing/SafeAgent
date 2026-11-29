@@ -17,7 +17,9 @@ import {
   recordSkip,
   routeName,
   routes,
+  startedAt,
   summary,
+  writeReport,
 } from '../lib/client.mjs';
 
 const stamp = `${Date.now()}-${process.pid}`;
@@ -150,6 +152,15 @@ if (routeName('responses')) {
     if (items.status !== 200 || !Array.isArray(items.payload?.data)) {
       throw new Error(`input items ${items.status}`);
     }
+    const continued = await gatewayRequest('POST', '/v1/responses', {
+      model: name,
+      input: 'continue',
+      previous_response_id: id,
+      max_output_tokens: 32,
+    });
+    if (continued.status !== 200 || !continued.payload?.id) {
+      throw new Error(`continue ${continued.status} ${continued.text}`);
+    }
     const deleted = await gatewayRequest('DELETE', `/v1/responses/${id}`);
     if (deleted.status !== 200) throw new Error(`delete ${deleted.status}`);
     const gone = await gatewayRequest('GET', `/v1/responses/${id}`);
@@ -161,6 +172,7 @@ if (routeName('responses')) {
     });
     if (reused.status !== 404)
       throw new Error(`previous_response_id after delete ${reused.status}`);
+    await gatewayRequest('DELETE', `/v1/responses/${continued.payload.id}`);
     pass('responses lifecycle');
   });
 
@@ -334,6 +346,25 @@ await check('stats and monitor count the main lane only', async () => {
   pass('stats and monitor count the main lane only');
 });
 
+await check('stats groups and series', async () => {
+  const stats = await consoleGet(`/projects/${project}/stats?window=24h&group=agent_key`);
+  const groups = stats?.groups ?? [];
+  if (groups.length === 0) throw new Error('the agent-key grouping is empty');
+  if (groups.some((entry) => !entry.name)) throw new Error('a group has no agent key name');
+  const series = await consoleGet(`/projects/${project}/series?window=24h&bucket=1h`);
+  const buckets = series?.buckets ?? [];
+  if (buckets.length < 24) throw new Error(`series has ${buckets.length} hourly buckets`);
+  const requests = totalOf(buckets.map((bucket) => bucket.requests));
+  if (requests < newMain.length) {
+    throw new Error(`series counted ${requests} requests for ${newMain.length} main calls`);
+  }
+  const costs = series?.costs ?? [];
+  if (costs.some((entry) => typeof entry.currency !== 'string')) {
+    throw new Error('series cost has no currency');
+  }
+  pass('stats groups and series');
+});
+
 // A project that only made auxiliary calls must report an empty main-lane denominator, while its
 // auxiliary call is still visible through the explicit filter.
 const temporaryProject = `Aux Only ${stamp}`;
@@ -409,6 +440,30 @@ await check('an auxiliary-only project has empty denominators', async () => {
 if (temporaryID) {
   await consoleRequest('DELETE', `/projects/${temporaryID}`);
 }
+const operations = {};
+for (const call of auxiliary) {
+  operations[call.operation] = (operations[call.operation] ?? 0) + 1;
+}
+writeReport('auxiliary.json', {
+  suite: 'auxiliary',
+  started_at: new Date(startedAt).toISOString(),
+  duration_ms: Date.now() - startedAt,
+  passed: counters.passed,
+  failed: counters.failed,
+  skipped: counters.skipped,
+  failures: counters.failures,
+  routes,
+  auxiliary_calls: auxiliary.length,
+  main_calls: newMain.length,
+  operations,
+  stats: {
+    calls: afterStats?.totals?.calls ?? 0,
+    failures: afterStats?.totals?.failures ?? 0,
+    input_tokens: afterStats?.totals?.input_tokens ?? 0,
+    output_tokens: afterStats?.totals?.output_tokens ?? 0,
+    duration_p95: afterStats?.totals?.duration_p95 ?? 0,
+  },
+});
 summary();
 if (counters.failed > 0) {
   for (const failure of counters.failures) console.error(failure);

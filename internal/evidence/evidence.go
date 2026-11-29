@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/state"
@@ -17,7 +15,8 @@ import (
 
 const (
 	checkpointKeyLabel = "SafeAgent/checkpoint/key/v1"
-	BundleVersion      = 1
+	manifestKeyLabel   = "SafeAgent/manifest/key/v1"
+	BundleVersion      = 2
 )
 
 type Checkpoint struct {
@@ -124,6 +123,7 @@ type Policy struct {
 type Manifest struct {
 	Version     int       `json:"version"`
 	BundleHash  string    `json:"bundle_hash"`
+	Signature   string    `json:"signature"`
 	Verifier    string    `json:"verifier"`
 	GeneratedAt time.Time `json:"generated_at"`
 }
@@ -151,7 +151,7 @@ type Report struct {
 	CheckedAt time.Time `json:"checked_at"`
 }
 
-func Build(trajectoryID string, events []trajectory.Event, segments []Segment, edges []trajectory.Edge, current *state.State, checkpoint Checkpoint, approvals []Approval, policy Policy) Bundle {
+func Build(trajectoryID string, events []trajectory.Event, segments []Segment, edges []trajectory.Edge, current *state.State, checkpoint Checkpoint, approvals []Approval, policy Policy, secret []byte) Bundle {
 	bundle := Bundle{
 		TrajectoryID: trajectoryID, Events: events, Segments: segments, Edges: edges, State: current,
 		Checkpoint: checkpoint, Approvals: approvals, Policy: policy,
@@ -173,7 +173,69 @@ func Build(trajectoryID string, events []trajectory.Event, segments []Segment, e
 		State        *state.State
 	}{trajectoryID, bundle.FromSeq, bundle.ToSeq, events, segments, edges, checkpoint, approvals, policy, current})
 	bundle.Manifest.BundleHash = trajectory.ContentHash(payload)
+	bundle.Manifest.Signature = signManifest(bundle.Manifest.BundleHash, secret)
 	return bundle
+}
+
+// signManifest authenticates every field the bundle hash covers, including the state, approvals,
+// policy and segment labels. The bundle hash alone is unkeyed and cannot stop a forger.
+func signManifest(bundleHash string, secret []byte) string {
+	key := hmac.New(sha256.New, secret)
+	key.Write([]byte(manifestKeyLabel))
+	mac := hmac.New(sha256.New, key.Sum(nil))
+	mac.Write([]byte(bundleHash))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyCheckpoints checks every cumulative checkpoint and the link between consecutive
+// checkpoints. Each checkpoint covers events[0:to_seq], its Merkle root and signature are
+// recomputed, and prev_hash must equal the previous checkpoint's signature or, for the first
+// checkpoint, the head event hash at the time it was written.
+func VerifyCheckpoints(events []trajectory.Event, checkpoints []Checkpoint, secret []byte) Report {
+	report := Report{CheckedAt: time.Now().UTC(), Status: trajectory.StatusVerified, Valid: true, Events: len(events)}
+	if len(events) == 0 {
+		return fail(report, "events_missing")
+	}
+	if len(checkpoints) == 0 {
+		return fail(report, "checkpoint_missing")
+	}
+	if chain := trajectory.VerifyChain(events, secret); chain.Status != trajectory.StatusVerified {
+		return fail(report, "chain:"+chain.Error)
+	}
+	previous := ""
+	for index := range checkpoints {
+		checkpoint := checkpoints[index]
+		if checkpoint.FromSeq != 1 || checkpoint.ToSeq <= 0 || checkpoint.ToSeq > int64(len(events)) || checkpoint.ToSeq < checkpoint.FromSeq {
+			return fail(report, "checkpoint_range")
+		}
+		if index > 0 && checkpoint.ToSeq <= checkpoints[index-1].ToSeq {
+			return fail(report, "checkpoint_range")
+		}
+		rangeEvents := events[:checkpoint.ToSeq]
+		hashes := make([]string, 0, len(rangeEvents))
+		for _, event := range rangeEvents {
+			hashes = append(hashes, event.Hash)
+		}
+		if MerkleRoot(hashes) != checkpoint.MerkleRoot {
+			return fail(report, "merkle_root")
+		}
+		if expected := signCheckpoint(checkpoint, secret); !hmac.Equal([]byte(expected), []byte(checkpoint.Signature)) {
+			return fail(report, "checkpoint_signature")
+		}
+		expectedPrevious := previous
+		if index == 0 {
+			expectedPrevious = rangeEvents[len(rangeEvents)-1].Hash
+		}
+		if checkpoint.PrevHash != expectedPrevious {
+			return fail(report, "checkpoint_chain")
+		}
+		previous = checkpoint.Signature
+	}
+	last := checkpoints[len(checkpoints)-1]
+	if last.ToSeq != int64(len(events)) {
+		return fail(report, "checkpoint_range")
+	}
+	return report
 }
 
 // VerifyRange checks the event chain, the Merkle root, the checkpoint signature and the range. It
@@ -182,6 +244,9 @@ func Build(trajectoryID string, events []trajectory.Event, segments []Segment, e
 func VerifyRange(events []trajectory.Event, checkpoint Checkpoint, secret []byte) Report {
 	report := Report{CheckedAt: time.Now().UTC(), Status: trajectory.StatusVerified, Valid: true}
 	report.Events = len(events)
+	if len(events) == 0 {
+		return fail(report, "events_missing")
+	}
 	chain := trajectory.VerifyChain(events, secret)
 	if chain.Status != trajectory.StatusVerified {
 		return fail(report, "chain:"+chain.Error)
@@ -220,25 +285,38 @@ func VerifyRange(events []trajectory.Event, checkpoint Checkpoint, secret []byte
 func Verify(bundle Bundle, secret []byte) Report {
 	report := Report{CheckedAt: time.Now().UTC(), Status: trajectory.StatusVerified, Valid: true}
 	report.Events, report.Segments = len(bundle.Events), len(bundle.Segments)
+	if len(bundle.Events) == 0 {
+		return fail(report, "events_missing")
+	}
 	if bundle.Manifest.Version != BundleVersion {
 		return fail(report, "manifest_version")
+	}
+	if !hmac.Equal([]byte(signManifest(bundle.Manifest.BundleHash, secret)), []byte(bundle.Manifest.Signature)) {
+		return fail(report, "manifest_signature")
 	}
 	report = VerifyRange(bundle.Events, bundle.Checkpoint, secret)
 	report.Segments = len(bundle.Segments)
 	if !report.Valid {
 		return report
 	}
-	if len(bundle.Events) > 0 && bundle.TrajectoryID != bundle.Events[0].TrajectoryID {
+	if bundle.TrajectoryID != bundle.Events[0].TrajectoryID {
 		return fail(report, "trajectory_mismatch")
+	}
+	if bundle.FromSeq != bundle.Events[0].Seq || bundle.ToSeq != bundle.Events[len(bundle.Events)-1].Seq {
+		return fail(report, "range_mismatch")
 	}
 	segments := make(map[string]Segment, len(bundle.Segments))
 	for _, segment := range bundle.Segments {
 		segments[segment.ID] = segment
 	}
 	referenced := map[string]bool{}
-	for _, event := range bundle.Events {
+	for index := range bundle.Events {
+		event := &bundle.Events[index]
 		for _, ref := range append(append([]trajectory.Ref{}, event.Inputs...), event.Outputs...) {
 			referenced[ref.Segment] = true
+		}
+		for _, segment := range payloadSegments(event) {
+			referenced[segment] = true
 		}
 	}
 	for id := range referenced {
@@ -283,6 +361,67 @@ func fail(report Report, reason string) Report {
 	return report
 }
 
+// payloadSegments lists segments referenced by an event payload rather than by the typed
+// inputs/outputs envelope. A bundle must carry them too, otherwise a payload-only reference could be
+// dropped without failing verification.
+func payloadSegments(event *trajectory.Event) []string {
+	switch event.Kind {
+	case trajectory.KindActionProposed:
+		if payload, err := trajectory.DecodePayload[trajectory.ActionProposed](event); err == nil {
+			segments := append([]string{}, payload.InputSegments...)
+			if payload.RequestSegment != "" {
+				segments = append(segments, payload.RequestSegment)
+			}
+			return segments
+		}
+	case trajectory.KindActionExecuted:
+		if payload, err := trajectory.DecodePayload[trajectory.ActionExecuted](event); err == nil {
+			segments := append([]string{}, payload.OutputSegments...)
+			if payload.ResponseSegment != "" {
+				segments = append(segments, payload.ResponseSegment)
+			}
+			return segments
+		}
+	case trajectory.KindObservation:
+		if payload, err := trajectory.DecodePayload[trajectory.Observation](event); err == nil {
+			segments := make([]string, 0, len(payload.Labels))
+			for _, label := range payload.Labels {
+				segments = append(segments, label.Segment)
+			}
+			return segments
+		}
+	case trajectory.KindContextAssemble:
+		if payload, err := trajectory.DecodePayload[trajectory.ContextAssemble](event); err == nil {
+			return payload.Segments
+		}
+	case trajectory.KindMemoryWrite:
+		if payload, err := trajectory.DecodePayload[trajectory.MemoryWrite](event); err == nil {
+			return payload.SourceSegments
+		}
+	case trajectory.KindMemoryRead:
+		if payload, err := trajectory.DecodePayload[trajectory.MemoryRead](event); err == nil {
+			return payload.Segments
+		}
+	case trajectory.KindDelegationSpawn:
+		if payload, err := trajectory.DecodePayload[trajectory.DelegationSpawn](event); err == nil {
+			segments := make([]string, 0, len(payload.Labels))
+			for _, label := range payload.Labels {
+				segments = append(segments, label.Segment)
+			}
+			return segments
+		}
+	case trajectory.KindDelegationReturn:
+		if payload, err := trajectory.DecodePayload[trajectory.DelegationReturn](event); err == nil {
+			segments := append([]string{}, payload.ResultSegments...)
+			for _, label := range payload.Labels {
+				segments = append(segments, label.Segment)
+			}
+			return segments
+		}
+	}
+	return nil
+}
+
 func Marshal(bundle Bundle) ([]byte, error) {
 	return json.MarshalIndent(bundle, "", "  ")
 }
@@ -296,11 +435,4 @@ func Unmarshal(payload []byte) (Bundle, error) {
 		return Bundle{}, errors.New("the bundle has no trajectory id")
 	}
 	return bundle, nil
-}
-
-func Describe(report Report) string {
-	if report.Valid {
-		return fmt.Sprintf("verified %d events and %d segments", report.Events, report.Segments)
-	}
-	return "verification failed: " + strings.Join(report.Failures, ", ")
 }

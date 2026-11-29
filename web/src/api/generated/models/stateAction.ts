@@ -9,18 +9,8 @@
 export interface StateAction {
   approval_id?: string;
   call_id?: string;
-  /** @nullable */
-  executed_at?: string | null;
-  external_effect?: boolean;
   id?: string;
-  input_segments?: string[];
-  invocation_hash?: string;
   observed?: boolean;
-  required_capabilities?: string[];
-  sink?: string;
   status?: string;
-  target?: string;
-  tool_call_id?: string;
-  tool_name?: string;
   type?: string;
 }

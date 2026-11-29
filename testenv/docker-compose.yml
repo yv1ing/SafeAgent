@@ -4,6 +4,8 @@ x-agent: &agent
   image: safeagent-testenv-agents
   build:
     context: ./agents
+    args:
+      NPM_REGISTRY: ${AGENT_NPM_REGISTRY:-https://registry.npmjs.org}
   profiles: ["agents"]
   extra_hosts:
     - "host.docker.internal:host-gateway"

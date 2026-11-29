@@ -2,10 +2,10 @@ package repository
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/uptrace/bun"
-
 	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/threat"
@@ -57,18 +57,18 @@ func (store *Store) Calls(ctx context.Context, projectID string, filter CallFilt
 		query = query.Where("(CASE max_severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'info' THEN 1 ELSE 0 END) >= ?", threat.SeverityRank(filter.Minimum))
 	}
 	if len(filter.Lanes) > 0 {
-		query = query.Where("lane IN (?)", bunIn(filter.Lanes))
+		query = query.Where("lane IN (?)", bun.In(filter.Lanes))
 	} else if !filter.IncludeAuxiliary {
 		query = query.Where("lane <> 'auxiliary'")
 	}
 	if len(filter.Operations) > 0 {
-		query = query.Where("operation IN (?)", bunIn(filter.Operations))
+		query = query.Where("operation IN (?)", bun.In(filter.Operations))
 	}
 	if len(filter.Purposes) > 0 {
-		query = query.Where("purpose IN (?)", bunIn(filter.Purposes))
+		query = query.Where("purpose IN (?)", bun.In(filter.Purposes))
 	}
 	if len(filter.Outcomes) > 0 {
-		query = query.Where("outcome IN (?)", bunIn(filter.Outcomes))
+		query = query.Where("outcome IN (?)", bun.In(filter.Outcomes))
 	}
 	if !filter.Before.IsZero() {
 		if filter.BeforeID == "" {
@@ -84,17 +84,9 @@ func (store *Store) Calls(ctx context.Context, projectID string, filter CallFilt
 	return rows, nil
 }
 
-func bunIn[T ~string](values []T) []string {
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		result = append(result, string(value))
-	}
-	return result
-}
-
 func (store *Store) CallByResponseID(ctx context.Context, agentKeyID, responseID string) (*entity.Call, error) {
 	call := new(entity.Call)
-	if err := store.DB.NewSelect().Model(call).Where("agent_key_id = ? AND response_id = ?", agentKeyID, responseID).Order("created_at DESC").Limit(1).Scan(ctx); err != nil {
+	if err := store.DB.NewSelect().Model(call).Where("agent_key_id = ? AND response_id = ? AND response_deleted_at IS NULL", agentKeyID, responseID).Order("created_at DESC").Limit(1).Scan(ctx); err != nil {
 		return nil, missing(err)
 	}
 	return call, nil
@@ -102,7 +94,7 @@ func (store *Store) CallByResponseID(ctx context.Context, agentKeyID, responseID
 
 func (store *Store) CallByToolCall(ctx context.Context, projectID, agentKeyID, toolCallID string) (*entity.Call, error) {
 	call := new(entity.Call)
-	if err := store.DB.NewSelect().Model(call).Where("project_id = ? AND agent_key_id = ? AND tool_call_ids ? ?", projectID, agentKeyID, toolCallID).Order("created_at DESC").Limit(1).Scan(ctx); err != nil {
+	if err := store.DB.NewSelect().Model(call).Where("project_id = ? AND agent_key_id = ? AND jsonb_exists(tool_call_ids, ?)", projectID, agentKeyID, toolCallID).Order("created_at DESC").Limit(1).Scan(ctx); err != nil {
 		return nil, missing(err)
 	}
 	return call, nil
@@ -128,19 +120,6 @@ func (store *Store) CallChain(ctx context.Context, callID string) ([]entity.Call
 	return rows, nil
 }
 
-func (store *Store) SessionCalls(ctx context.Context, projectID, sessionID string, limit int) ([]entity.Call, error) {
-	if limit <= 0 {
-		limit = 200
-	}
-	rows := []entity.Call{}
-	if err := store.DB.NewSelect().Model(&rows).
-		Where("project_id = ? AND session_id = ?", projectID, sessionID).
-		Order("created_at ASC", "id ASC").Limit(limit).Scan(ctx); err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
 func (store *Store) CallsOfTrajectory(ctx context.Context, projectID, trajectoryID string) ([]entity.Call, error) {
 	rows := []entity.Call{}
 	if err := store.DB.NewSelect().Model(&rows).
@@ -152,34 +131,19 @@ func (store *Store) CallsOfTrajectory(ctx context.Context, projectID, trajectory
 }
 
 func (store *Store) DeleteResponse(ctx context.Context, agentKeyID, responseID string) error {
-	_, err := store.DB.NewUpdate().Model((*entity.Call)(nil)).
-		Set("response_deleted_at = ?", time.Now().UTC()).
-		Where("agent_key_id = ? AND response_id = ?", agentKeyID, responseID).Exec(ctx)
-	return err
-}
-
-func (store *Store) MarkCallCancelled(ctx context.Context, callID string) error {
-	now := time.Now().UTC()
-	_, err := store.DB.NewUpdate().Model((*entity.Call)(nil)).
-		Set("state = 'cancelled'").Set("outcome = 'cancelled'").Set("cancelled_at = ?", now).Set("terminated_at = ?", now).
-		Where("id = ? AND state = 'running'", callID).Exec(ctx)
-	return err
-}
-
-func (store *Store) CallEvents(ctx context.Context, projectID, callID string) ([]trajectory.Event, error) {
-	rows := []entity.TrajectoryEvent{}
-	if err := store.DB.NewSelect().Model(&rows).Where("project_id = ? AND call_id = ?", projectID, callID).Order("seq ASC").Scan(ctx); err != nil {
-		return nil, err
+	call, err := store.CallByResponseID(ctx, agentKeyID, responseID)
+	if err != nil {
+		return err
 	}
-	events := make([]trajectory.Event, 0, len(rows))
-	for index := range rows {
-		event, err := fromEntityEvent(&rows[index])
-		if err != nil {
-			return nil, err
-		}
-		events = append(events, event)
-	}
-	return events, nil
+	_, err = store.Append(ctx, trajectory.Batch{
+		TrajectoryID: call.TrajectoryID, ProjectID: call.ProjectID,
+		Events: []trajectory.Draft{{
+			Kind: trajectory.KindResponseDeleted, Boundary: trajectory.BoundaryControl,
+			Actor: trajectory.ActorGateway, Principal: agentKeyID, CallID: call.ID,
+			At: time.Now().UTC(), Payload: trajectory.ResponseDeleted{ResponseID: responseID},
+		}},
+	})
+	return err
 }
 
 func (store *Store) EventsOfCalls(ctx context.Context, projectID string, callIDs []string) ([]trajectory.Event, error) {
@@ -187,7 +151,7 @@ func (store *Store) EventsOfCalls(ctx context.Context, projectID string, callIDs
 		return []trajectory.Event{}, nil
 	}
 	rows := []entity.TrajectoryEvent{}
-	if err := store.DB.NewSelect().Model(&rows).Where("project_id = ? AND call_id IN (?)", projectID, bunIn(callIDs)).Order("seq ASC").Scan(ctx); err != nil {
+	if err := store.DB.NewSelect().Model(&rows).Where("project_id = ? AND call_id IN (?)", projectID, bun.In(callIDs)).Order("seq ASC").Scan(ctx); err != nil {
 		return nil, err
 	}
 	events := make([]trajectory.Event, 0, len(rows))
@@ -206,7 +170,7 @@ func (store *Store) FindingsOfCalls(ctx context.Context, projectID string, callI
 		return []entity.Finding{}, nil
 	}
 	rows := []entity.Finding{}
-	if err := store.DB.NewSelect().Model(&rows).Where("project_id = ? AND call_id IN (?)", projectID, bunIn(callIDs)).Order("created_at ASC").Scan(ctx); err != nil {
+	if err := store.DB.NewSelect().Model(&rows).Where("project_id = ? AND call_id IN (?)", projectID, bun.In(callIDs)).Order("created_at ASC").Scan(ctx); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -221,7 +185,7 @@ func (store *Store) HighRiskCalls(ctx context.Context, projectIDs []string, sinc
 	}
 	rows := []entity.Call{}
 	if err := store.DB.NewSelect().Model(&rows).
-		Where("project_id IN (?) AND created_at >= ? AND max_severity = 'high'", bunIn(projectIDs), since).
+		Where("project_id IN (?) AND created_at >= ? AND max_severity = 'high'", bun.In(projectIDs), since).
 		Order("created_at DESC").Limit(limit).Scan(ctx); err != nil {
 		return nil, err
 	}
@@ -229,8 +193,13 @@ func (store *Store) HighRiskCalls(ctx context.Context, projectIDs []string, sinc
 }
 
 // InterruptRunning closes the trajectories and calls a previous process left running. It appends a
-// trajectory.end event, so the interruption is part of the log rather than a hidden column change.
+// terminal event for every open action and a trajectory.end event, so the interruption is part of
+// the log and the projections rebuild from it.
 func (store *Store) InterruptRunning(ctx context.Context) (int64, error) {
+	var running int64
+	if err := store.DB.NewRaw(`SELECT count(*) FROM calls WHERE state = 'running'`).Scan(ctx, &running); err != nil {
+		return 0, err
+	}
 	rows := []struct {
 		TrajectoryID string `bun:"trajectory_id"`
 		ProjectID    string `bun:"project_id"`
@@ -238,37 +207,65 @@ func (store *Store) InterruptRunning(ctx context.Context) (int64, error) {
 	if err := store.DB.NewRaw(`SELECT DISTINCT trajectory_id, project_id FROM calls WHERE state = 'running'`).Scan(ctx, &rows); err != nil {
 		return 0, err
 	}
-	trajectories := make([]string, 0, len(rows))
 	for _, row := range rows {
 		if row.TrajectoryID == "" {
 			continue
 		}
-		trajectories = append(trajectories, row.TrajectoryID)
-		_, err := store.Append(ctx, trajectory.Batch{
-			TrajectoryID: row.TrajectoryID, ProjectID: row.ProjectID,
-			Events: []trajectory.Draft{{
-				Kind: trajectory.KindTrajectoryEnd, Boundary: trajectory.BoundaryRoot,
-				Actor: trajectory.ActorGateway, At: time.Now().UTC(),
-				Capture: trajectory.Capture{Recorder: "startup", Placement: "gateway"},
-				Payload: trajectory.TrajectoryEnd{Outcome: "interrupted", Reason: "process_interrupted"},
-			}},
-		})
+		current, err := store.TrajectoryState(ctx, row.ProjectID, row.TrajectoryID)
 		if err != nil {
 			return 0, err
 		}
-	}
-	if len(trajectories) > 0 {
-		if _, err := store.DB.NewUpdate().Model((*entity.TrajectorySummary)(nil)).
-			Set("state = 'interrupted'").
-			Where("id IN (?) AND state = 'ended'", bun.In(trajectories)).Exec(ctx); err != nil {
+		runningRows := []struct {
+			ID string `bun:"id"`
+		}{}
+		if err := store.DB.NewRaw(`SELECT id FROM calls WHERE trajectory_id = ? AND state = 'running'`, row.TrajectoryID).Scan(ctx, &runningRows); err != nil {
+			return 0, err
+		}
+		runningCalls := make(map[string]bool, len(runningRows))
+		for _, running := range runningRows {
+			runningCalls[running.ID] = true
+		}
+		ids := make([]string, 0, len(current.Actions))
+		for id := range current.Actions {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		events := make([]trajectory.Draft, 0, len(ids)+1)
+		for _, id := range ids {
+			action := current.Actions[id]
+			if !runningCalls[action.CallID] || action.Status == "executed" || action.Status == "blocked" {
+				continue
+			}
+			if action.Type == trajectory.ActionModel {
+				events = append(events, trajectory.Draft{
+					Kind: trajectory.KindActionExecuted, Boundary: trajectory.BoundaryAction,
+					Actor: trajectory.ActorGateway, CallID: action.CallID, ActionID: action.ID,
+					At: time.Now().UTC(), Payload: trajectory.ActionExecuted{
+						ActionID: action.ID, ActionType: trajectory.ActionModel, CallID: action.CallID,
+						State: "interrupted", Outcome: classify.OutcomeCancelled, ErrorCode: "process_interrupted",
+					},
+				})
+				continue
+			}
+			events = append(events, trajectory.Draft{
+				Kind: trajectory.KindGateDecision, Boundary: trajectory.BoundaryAction,
+				Actor: trajectory.ActorGateway, CallID: action.CallID, ActionID: action.ID,
+				At: time.Now().UTC(), Payload: trajectory.GateDecision{
+					DecisionID: trajectory.NewID("dec"), Gate: "action", Action: "block", Blocked: true,
+					Terminal: true, Code: "process_interrupted", CallID: action.CallID, ActionID: action.ID,
+					CallState: "interrupted", Outcome: string(classify.OutcomeCancelled), ErrorCode: "process_interrupted",
+				},
+			})
+		}
+		events = append(events, trajectory.Draft{
+			Kind: trajectory.KindTrajectoryEnd, Boundary: trajectory.BoundaryRoot,
+			Actor: trajectory.ActorGateway, At: time.Now().UTC(),
+			Capture: trajectory.Capture{Recorder: "startup", Placement: "gateway"},
+			Payload: trajectory.TrajectoryEnd{Outcome: "interrupted", Reason: "process_interrupted"},
+		})
+		if _, err := store.Append(ctx, trajectory.Batch{TrajectoryID: row.TrajectoryID, ProjectID: row.ProjectID, Events: events}); err != nil {
 			return 0, err
 		}
 	}
-	result, err := store.DB.NewUpdate().Model((*entity.Call)(nil)).
-		Set("state = 'interrupted'").Set("outcome = 'cancelled'").Set("terminated_at = now()").
-		Where("state = 'running'").Exec(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return running, nil
 }

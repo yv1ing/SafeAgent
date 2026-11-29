@@ -6,11 +6,8 @@
  * OpenAPI spec version: 0.2.0
  */
 
-export interface TrajectoryObligation {
-  deadline?: string;
-  id?: string;
-  kind?: string;
-  requires?: string;
-  state?: string;
-  subject?: string;
+export interface ConsoleFindingAxesView {
+  harm: string;
+  mode: string;
+  source: string;
 }

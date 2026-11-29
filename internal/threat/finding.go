@@ -152,6 +152,8 @@ func originAllowed(definition CodeDefinition, origin observation.Origin) bool {
 	return false
 }
 
+func TrustOf(origin observation.Origin) observation.Trust { return trustOf(origin) }
+
 func trustOf(origin observation.Origin) observation.Trust {
 	switch origin {
 	case observation.OriginToolResult, observation.OriginToolDescription:

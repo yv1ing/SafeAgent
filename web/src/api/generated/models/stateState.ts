@@ -6,7 +6,6 @@
  * OpenAPI spec version: 0.2.0
  */
 import type { StateCapability } from './stateCapability.ts';
-import type { StateConstraint } from './stateConstraint.ts';
 import type { StateObligation } from './stateObligation.ts';
 import type { StateRisk } from './stateRisk.ts';
 import type { StateStateActions } from './stateStateActions.ts';
@@ -20,15 +19,13 @@ export interface StateState {
   approvals?: StateStateApprovals;
   capabilities?: StateCapability[];
   capture_gaps?: number;
-  constraints?: StateConstraint[];
   coverage?: number;
   coverage_threshold?: number;
   expected_boundaries?: number;
   goal?: string;
   head_event?: string;
+  interrupted?: boolean;
   labels?: StateStateLabels;
-  last_recorder?: string;
-  last_sequence?: number;
   memories?: StateStateMemories;
   model?: string;
   next_call_seq?: number;

@@ -31,11 +31,11 @@ func (store *Store) AgentKey(ctx context.Context, projectID, id string) (*entity
 	return key, nil
 }
 
-func (store *Store) CreateAgentKey(ctx context.Context, projectID, label, secret string, requestsPerMinute, concurrency, trustLevel int, role string) (*entity.AgentKey, error) {
+func (store *Store) CreateAgentKey(ctx context.Context, projectID, label, secret string, requestsPerMinute, concurrency, trustLevel int, role string, enabled bool) (*entity.AgentKey, error) {
 	key := &entity.AgentKey{
 		ID: secure.Random(12), ProjectID: projectID, Label: label, Hash: secure.Digest(secret), Prefix: prefix(secret),
 		RequestsPerMinute: requestsPerMinute, Concurrency: concurrency, TrustLevel: trustLevel, Role: role,
-		Enabled: true, CreatedAt: time.Now().UTC(),
+		Enabled: enabled, CreatedAt: time.Now().UTC(),
 	}
 	if _, err := store.DB.NewInsert().Model(key).Exec(ctx); err != nil {
 		return nil, err

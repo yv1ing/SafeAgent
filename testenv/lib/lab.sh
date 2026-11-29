@@ -78,7 +78,7 @@ stop_lab_process() {
 }
 
 lab_gateway_pids() {
-  pgrep -f "build/bin/safeagent.*$LAB_RUNTIME/config.toml" 2>/dev/null || true
+  pgrep -f "build/bin/safeagent.*$LAB_RUNTIME" 2>/dev/null || true
 }
 
 stop_lab_gateway() {

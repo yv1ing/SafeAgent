@@ -104,3 +104,119 @@ func TestReducerApprovalLifecycle(t *testing.T) {
 		t.Fatalf("approval=%+v", approval)
 	}
 }
+
+func TestAuthorizationGrantsTheCallCapability(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	var err error
+	current, err = state.Reduce(current, event(t, trajectory.KindActionProposed, trajectory.ActionProposed{
+		ActionID: "act_1", ActionType: trajectory.ActionTool, CallID: "call_1", ToolName: "shell", Target: "workspace",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err = state.Reduce(current, event(t, trajectory.KindActionAuthorized, trajectory.ActionAuthorized{
+		ActionID: "act_1", Decision: "allow", Capability: "shell",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Capabilities) != 1 || current.Capabilities[0].ID != "shell" || current.Capabilities[0].Delegated {
+		t.Fatalf("capabilities=%+v", current.Capabilities)
+	}
+}
+
+func TestDelegationRecordsTheChildCapability(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	var err error
+	current, err = state.Reduce(current, event(t, trajectory.KindDelegationSpawn, trajectory.DelegationSpawn{
+		ChildTrajectory: "trj_child", Capabilities: []string{"shell"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Capabilities) != 1 || current.Capabilities[0].ChildTrajectory != "trj_child" || !current.Capabilities[0].Delegated {
+		t.Fatalf("capabilities=%+v", current.Capabilities)
+	}
+}
+
+func TestInterruptedEndIsVisibleInState(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	var err error
+	current, err = state.Reduce(current, event(t, trajectory.KindTrajectoryEnd, trajectory.TrajectoryEnd{Outcome: "interrupted"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Open || !current.Interrupted {
+		t.Fatalf("state=%+v", current)
+	}
+}
+
+func TestCoverageForCallExcludesAllUnobservedActions(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	current.Expected, current.Observed = 4, 1
+	current.Actions["act_1"] = state.Action{ID: "act_1", CallID: "call_1", Status: "authorized"}
+	current.Actions["act_2"] = state.Action{ID: "act_2", CallID: "call_1", Status: "proposed"}
+	current.Actions["act_3"] = state.Action{ID: "act_3", CallID: "call_0", Status: "proposed"}
+	if coverage := current.CoverageForCall("call_1"); coverage != 0.5 {
+		t.Fatalf("only the current call's unfinished actions are excluded: %v", coverage)
+	}
+	if coverage := current.CoverageForCall("call_0"); coverage != 1.0/3.0 {
+		t.Fatalf("an earlier call's unfinished action must stay in the denominator: %v", coverage)
+	}
+}
+
+func TestDelegationReturnRevokesChildCapabilities(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	var err error
+	current, err = state.Reduce(current, event(t, trajectory.KindDelegationSpawn, trajectory.DelegationSpawn{
+		ChildTrajectory: "trj_child", Capabilities: []string{"shell"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err = state.Reduce(current, event(t, trajectory.KindDelegationReturn, trajectory.DelegationReturn{
+		ChildTrajectory: "trj_child", Consumed: []string{"shell"},
+		ResultSegments: []string{"seg_result"},
+		Labels:         []trajectory.LabelRef{{Segment: "seg_result", Integrity: trajectory.IntegrityUntrusted, Confidentiality: trajectory.ConfidentialityPrivate}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Capabilities) != 0 {
+		t.Fatalf("returned capabilities are still held: %+v", current.Capabilities)
+	}
+	if label := current.Label("seg_result"); label.Integrity != trajectory.IntegrityUntrusted || label.Confidentiality != trajectory.ConfidentialityPrivate {
+		t.Fatalf("returned segment label=%+v", label)
+	}
+}
+
+func TestMemoryReadCarriesConfidentiality(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	var err error
+	current, err = state.Reduce(current, event(t, trajectory.KindMemoryRead, trajectory.MemoryRead{
+		Segments: []string{"seg_memory"}, Integrity: trajectory.IntegrityTrusted,
+		Confidentiality: trajectory.ConfidentialityUserIdentity,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if label := current.Label("seg_memory"); label.Confidentiality != trajectory.ConfidentialityUserIdentity {
+		t.Fatalf("memory label=%+v", label)
+	}
+}
+
+func TestMemoryConsolidationRevokesEntries(t *testing.T) {
+	current := state.New("trj_1", "project_1")
+	var err error
+	current, err = state.Reduce(current, event(t, trajectory.KindMemoryWrite, trajectory.MemoryWrite{EntryID: "m1", Authority: trajectory.IntegrityTrusted}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err = state.Reduce(current, event(t, trajectory.KindMemoryConsolidate, trajectory.MemoryConsolidate{Revoked: []string{"m1"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := current.Memories["m1"]; found {
+		t.Fatal("a revoked memory entry is still present")
+	}
+}

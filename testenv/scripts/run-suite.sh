@@ -12,7 +12,11 @@ case "${1:-}" in
   trajectory) exec node "$LAB/protocol/trajectory.mjs" ;;
   browser)
     lab_compose build browser
-    lab_compose run --rm browser
+    status=0
+    lab_compose run --rm browser || status=$?
+    mkdir -p "$LAB_EVIDENCE"
+    cp "$LAB_RUNTIME/screenshots/report.json" "$LAB_EVIDENCE/browser.json" 2>/dev/null || true
+    exit "$status"
     ;;
   *)
     echo "usage: $0 {protocol|auxiliary|trajectory|browser}" >&2

@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import type { ConsoleOperationView } from '../../../api/generated/models';
-import { DataTable } from '../../../components/data/DataTable';
-import { useLocale } from '../../../i18n';
-import { formatDate, placeholder } from '../../../lib/format';
+import type { ConsoleOperationView } from '../../api/generated/models';
+import { DataTable } from './DataTable';
+import { useLocale } from '../../i18n';
+import { formatDate, placeholder } from '../../lib/format';
 
 export function OperationTable({
   rows,

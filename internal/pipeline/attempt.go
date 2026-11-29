@@ -338,11 +338,14 @@ func (state *call) toolGate(item model.Item) *model.Error {
 	actionID := "act_tool_" + state.record.ID + "_" + item.ToolCall.ID
 	state.recorder.SetAction(actionID)
 	defer state.recorder.ResetAction()
-	state.recorder.ToolCall(item.ToolCall.ID, string(item.ToolCall.Kind), item.ToolCall.Name, item.ToolCall.Arguments, target, string(translated.ToolCall.Sink), state.recorder.InputSegments(), false)
-	state.approvalID = ""
+	state.recorder.ToolCall(item.ToolCall.ID, string(item.ToolCall.Kind), item.ToolCall.Name, item.ToolCall.Arguments, target, string(translated.ToolCall.Sink), translated.ToolCall.Capabilities, state.recorder.ObservedSegments())
+	state.approvalID, state.approvalExecution = "", 0
 	refusal := state.evaluateToolCall(trace, *translated.ToolCall, tags)
 	if refusal == nil {
-		state.recorder.Authorize(actionID, state.approvalID, toolInvocationHash(*translated.ToolCall))
+		if state.approvalID != "" {
+			state.recorder.ConsumeApproval(state.approvalID, toolInvocationHash(*translated.ToolCall), state.approvalExecution+1)
+		}
+		state.recorder.Authorize(actionID, toolCapability(*translated.ToolCall), state.approvalID, toolInvocationHash(*translated.ToolCall))
 	}
 	state.recorder.Flush(state.ctx)
 	if state.recorder.WriteFailure() != nil {

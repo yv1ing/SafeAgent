@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { ConsoleCallDetailView } from '../../../api/generated/models';
 import { useGetCall } from '../../../api/generated/calls/calls';
+import { JsonView } from '../../../components/feedback/JsonView';
 import { QueryState } from '../../../components/feedback/QueryState';
 import { SeverityBadge, StateBadge } from '../../../components/feedback/Badges';
 import { DataTable } from '../../../components/data/DataTable';
@@ -9,7 +10,7 @@ import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardHeader } from '../../../components/ui/card';
 import { Skeleton } from '../../../components/ui/skeleton';
-import { errorMessage, interpolate, useLocale } from '../../../i18n';
+import { interpolate, useLocale } from '../../../i18n';
 import { formatDate, formatDuration, formatTokens, shortId } from '../../../lib/format';
 
 export function CallDetail({ projectId, callId }: { projectId: string; callId: string }) {
@@ -56,7 +57,7 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
                 to="/projects/$projectId/trajectories/$trajectoryId"
                 params={{ projectId, trajectoryId: call.trajectory_id }}
               >
-                {t.trajectory.title.replace('{id}', shortId(call.trajectory_id))}
+                {interpolate(t.trajectory.title, { id: shortId(call.trajectory_id) })}
               </Link>
             )}
             <Card>
@@ -122,18 +123,7 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
               )}
             </Card>
             <Card>
-              <CardHeader
-                title={t.call.findings}
-                actions={
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setShowPayload((value) => !value)}
-                  >
-                    {showPayload ? t.call.shownView : t.call.rawView}
-                  </Button>
-                }
-              />
+              <CardHeader title={t.call.findings} />
               {detail.findings.length === 0 ? (
                 <p className="p-3 text-sm text-muted">{t.call.noFindings}</p>
               ) : (
@@ -156,6 +146,16 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
                       </Badge>
                       <span className="font-mono">{finding.code}</span>
                       <span className="text-muted">{finding.invariant || finding.origin}</span>
+                      {finding.axes.source && (
+                        <span className="text-faint" title={t.call.axes}>
+                          {finding.axes.source}
+                        </span>
+                      )}
+                      {finding.flow && (
+                        <span className="text-faint">
+                          {finding.flow.relation} → {finding.flow.sink}
+                        </span>
+                      )}
                       <span className="ml-auto text-faint">{finding.control}</span>
                     </li>
                   ))}
@@ -163,7 +163,19 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
               )}
             </Card>
             <Card>
-              <CardHeader title={t.call.events} description={t.call.eventsAdminOnly} />
+              <CardHeader
+                title={t.call.events}
+                description={t.call.eventsAdminOnly}
+                actions={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setShowPayload((value) => !value)}
+                  >
+                    {showPayload ? t.call.shownView : t.call.rawView}
+                  </Button>
+                }
+              />
               <ul className="divide-y text-xs">
                 {detail.events.map((event) => (
                   <li key={event.id} className="flex flex-wrap items-center gap-2 p-2">
@@ -175,15 +187,14 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
                       {formatDate(event.occurred_at, locale)}
                     </span>
                     {showPayload && event.payload != null && (
-                      <pre className="w-full overflow-x-auto rounded bg-sunken p-2 font-mono text-[11px]">
-                        {JSON.stringify(event.payload as Record<string, unknown>, null, 2)}
-                      </pre>
+                      <div className="w-full">
+                        <JsonView summary={event.kind} value={event.payload} />
+                      </div>
                     )}
                   </li>
                 ))}
               </ul>
             </Card>
-            {query.isError && <p className="text-sm text-danger">{errorMessage(t, query.error)}</p>}
           </div>
         );
       }}

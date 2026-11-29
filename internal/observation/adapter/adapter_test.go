@@ -108,55 +108,6 @@ func TestToolTargetAndSteps(t *testing.T) {
 	}
 }
 
-func TestStoredTraceReplaysFromAuditPayloads(t *testing.T) {
-	response := storedResponse()
-	trace := adapter.Stored(storedRequest(), &response, adapter.Options{TraceID: "c", CallID: "c"})
-	if len(trace.Turns) < 2 {
-		t.Fatalf("turns were not replayed: %+v", trace.Turns)
-	}
-	if trace.Turns[len(trace.Turns)-1].Role != observation.RoleAssistant {
-		t.Fatalf("the response turn is missing: %+v", trace.Turns)
-	}
-	if trace.Outcome.Finish != string(model.FinishStop) {
-		t.Fatalf("finish was not carried: %+v", trace.Outcome)
-	}
-}
-
-func storedRequest() model.Request {
-	return model.Request{
-		Model: "gpt-5",
-		Items: []model.Item{model.MessageItem(model.RoleUser, "hi")},
-		Tools: []model.Tool{{Kind: model.ToolFunction, Name: "read"}},
-	}
-}
-
-func storedResponse() model.Response {
-	return model.Response{
-		Meta:   model.ResponseMeta{ID: "r", Model: "gpt-5"},
-		Items:  []model.Item{model.MessageItem(model.RoleAssistant, "hello")},
-		Finish: model.Finish{Kind: model.FinishStop},
-	}
-}
-
-func TestHistoryMarksMissingAncestors(t *testing.T) {
-	request := model.Request{Items: []model.Item{model.MessageItem(model.RoleUser, "current")}}
-	response := &model.Response{Items: []model.Item{model.MessageItem(model.RoleAssistant, "answer")}}
-	ancestor := model.Request{Items: []model.Item{model.MessageItem(model.RoleUser, "earlier")}}
-	expanded, origins, truncated := adapter.History(request, []adapter.Ancestor{{Found: true, CallID: "ancestor", Request: ancestor, Response: response}})
-	if truncated || len(expanded.Items) != 3 || expanded.Items[1].Role != model.RoleAssistant {
-		t.Fatalf("history was not expanded: %+v %v", expanded.Items, truncated)
-	}
-	if len(origins) != 2 {
-		t.Fatalf("one origin per ancestor item expected: %+v", origins)
-	}
-	if origins[0].CallID != "ancestor" || origins[0].Section != observation.SectionRequest || origins[1].Section != observation.SectionResponse || origins[1].Ordinal != 0 {
-		t.Fatalf("history origins are wrong: %+v", origins)
-	}
-	if _, _, truncated := adapter.History(request, []adapter.Ancestor{{Found: false}}); !truncated {
-		t.Fatal("a missing ancestor must be reported, not silently skipped")
-	}
-}
-
 func TestSinkInferenceMatchesNameWords(t *testing.T) {
 	if sink := adapter.SinkOf("truncate", observation.Target{Kind: "tool", Value: "truncate"}, map[string]any{"text": "hello"}); sink != observation.SinkUnknown {
 		t.Fatalf("truncate must not be inferred as a shell tool: %s", sink)

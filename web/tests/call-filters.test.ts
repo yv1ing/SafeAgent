@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filtersOf, validateCallsSearch } from '../src/features/calls/search.ts';
+import {
+  filtersOf,
+  hasFilters,
+  listParams,
+  validateCallsSearch,
+} from '../src/features/calls/search.ts';
 
 test('call filters accept only known values and keep selectors', () => {
   const parsed = validateCallsSearch({
@@ -30,4 +35,14 @@ test('call filters accept only known values and keep selectors', () => {
 
 test('the selected call is not part of the list filters', () => {
   assert.deepEqual(filtersOf({ state: 'failed', call: 'call_1' }), { state: 'failed' });
+});
+
+test('filters report presence and lane selection overrides auxiliary', () => {
+  assert.equal(hasFilters({}), false);
+  assert.equal(hasFilters({ state: 'failed' }), true);
+  assert.deepEqual(listParams({ lane: 'side', include_auxiliary: true }), {
+    lane: 'side',
+    include_auxiliary: undefined,
+  });
+  assert.deepEqual(listParams({ include_auxiliary: true }), { include_auxiliary: true });
 });

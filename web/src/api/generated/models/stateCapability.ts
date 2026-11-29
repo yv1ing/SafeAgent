@@ -7,12 +7,8 @@
  */
 
 export interface StateCapability {
-  action?: string;
+  child_trajectory?: string;
   delegated?: boolean;
-  expires_at?: string;
   id?: string;
-  max_risk?: number;
-  parent?: string;
-  resource?: string;
   source_event?: string;
 }

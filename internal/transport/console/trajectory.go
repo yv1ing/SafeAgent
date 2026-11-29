@@ -3,8 +3,6 @@ package console
 import (
 	"encoding/json"
 	"sort"
-	"strconv"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
@@ -34,6 +32,7 @@ type TrajectorySummaryView struct {
 
 type TrajectoryPage struct {
 	Items []TrajectorySummaryView `json:"items" required:"true"`
+	Next  *CursorView             `json:"next,omitempty"`
 }
 
 type TrajectoryStateView struct {
@@ -48,7 +47,6 @@ type TrajectoryStateView struct {
 	Observed          int64              `json:"observed_boundaries" required:"true"`
 	Gaps              int64              `json:"capture_gaps" required:"true"`
 	Risk              state.Risk         `json:"risk" required:"true"`
-	Constraints       []state.Constraint `json:"constraints" required:"true"`
 	Capabilities      []state.Capability `json:"capabilities" required:"true"`
 	Obligations       []state.Obligation `json:"obligations" required:"true"`
 	Approvals         []state.Approval   `json:"approvals" required:"true"`
@@ -72,10 +70,6 @@ type TrajectoryEventView struct {
 	Payload    json.RawMessage    `json:"payload,omitempty"`
 	PrevHash   string             `json:"prev_hash" required:"true"`
 	Hash       string             `json:"hash" required:"true"`
-}
-
-type TrajectoryFindingView struct {
-	FindingView
 }
 
 type TrajectorySegmentView struct {
@@ -123,13 +117,11 @@ type TrajectoryDetailView struct {
 
 type trajectoryListInput struct {
 	projectPath
+	pageQuery
 	State       string `query:"state" json:"-"`
 	AgentKeyID  string `query:"agent_key_id" json:"-"`
 	SessionID   string `query:"session_id" json:"-"`
 	MinSeverity string `query:"min_severity" json:"-"`
-	Before      string `query:"before" json:"-"`
-	BeforeID    string `query:"before_id" json:"-"`
-	Limit       int    `query:"limit" json:"-"`
 }
 
 type trajectoryPath struct {
@@ -175,7 +167,7 @@ func trajectoryStateView(value *state.State) TrajectoryStateView {
 		TrajectoryID: value.TrajectoryID, Version: value.Version, HeadEvent: value.HeadEvent,
 		Goal: value.Goal, Open: value.Open, Coverage: value.Coverage,
 		CoverageThreshold: value.CoverageThreshold, Expected: value.Expected, Observed: value.Observed,
-		Gaps: value.Gaps, Risk: value.Risk, Constraints: nonNil(value.Constraints),
+		Gaps: value.Gaps, Risk: value.Risk,
 		Capabilities: nonNil(value.Capabilities), Obligations: nonNil(value.Obligations), Approvals: approvalValues(value.Approvals),
 		PolicyVersion: value.PolicyVersion, Model: value.Model,
 	}
@@ -196,30 +188,22 @@ func trajectoryEventView(event trajectory.Event, administrator bool) TrajectoryE
 
 func (console *Console) registerTrajectories() {
 	console.add("GET", "/projects/{project_id}/trajectories", "listTrajectories", trajectoryListInput{}, TrajectoryPage{}, func(ctx *gin.Context, identity *Identity) (any, error) {
-		limit := 50
-		if raw := ctx.Query("limit"); raw != "" {
-			parsed, err := strconv.Atoi(raw)
-			if err != nil || parsed <= 0 {
-				return nil, errInvalidRequest
-			}
-			limit = parsed
-		}
-		filter := service.TrajectoryFilter{
-			State: ctx.Query("state"), AgentKeyID: ctx.Query("agent_key_id"), SessionID: ctx.Query("session_id"),
-			MinSeverity: ctx.Query("min_severity"), BeforeID: ctx.Query("before_id"), Limit: limit,
-		}
-		if raw := ctx.Query("before"); raw != "" {
-			parsed, err := time.Parse(time.RFC3339, raw)
-			if err != nil {
-				return nil, errInvalidRequest
-			}
-			filter.Before = parsed
-		}
-		items, err := console.Trajectory.List(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), filter)
+		position, err := cursor(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return TrajectoryPage{Items: viewAll(items, func(item *entity.TrajectorySummary) TrajectorySummaryView { return trajectorySummaryView(*item) })}, nil
+		filter := service.TrajectoryFilter{
+			State: ctx.Query("state"), AgentKeyID: ctx.Query("agent_key_id"), SessionID: ctx.Query("session_id"),
+			MinSeverity: ctx.Query("min_severity"),
+		}
+		page, err := console.Trajectory.List(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), filter, position)
+		if err != nil {
+			return nil, err
+		}
+		return TrajectoryPage{
+			Items: viewAll(page.Items, func(item *entity.TrajectorySummary) TrajectorySummaryView { return trajectorySummaryView(*item) }),
+			Next:  cursorView(page.Next),
+		}, nil
 	})
 	console.add("GET", "/projects/{project_id}/trajectories/{trajectory_id}", "getTrajectory", trajectoryPath{}, TrajectoryDetailView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		detail, err := console.Trajectory.Get(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("trajectory_id"))
@@ -280,7 +264,7 @@ func (console *Console) registerTrajectories() {
 	})
 	console.add("POST", "/projects/{project_id}/trajectories/{trajectory_id}/approvals/{approval_id}/deny", "denyApproval", approvalPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
 		reason := ctx.Query("reason")
-		if ctx.Request.ContentLength > 0 {
+		if ctx.Request.ContentLength != 0 {
 			var input denyApprovalInput
 			if err := decode(ctx, &input); err != nil {
 				return nil, err
@@ -288,6 +272,12 @@ func (console *Console) registerTrajectories() {
 			reason = input.Reason
 		}
 		if err := console.Trajectory.Deny(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("trajectory_id"), ctx.Param("approval_id"), reason); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	})
+	console.add("POST", "/projects/{project_id}/trajectories/{trajectory_id}/close", "closeTrajectory", trajectoryPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
+		if err := console.Trajectory.Close(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("trajectory_id")); err != nil {
 			return nil, err
 		}
 		return nil, nil

@@ -15,7 +15,7 @@ import (
 )
 
 // ModelHeader names the route a call wants independently of the model field in its body. Agents
-// use it for background calls that would otherwise name a model the project never configured.
+// use it for side and auxiliary calls that would otherwise name a model the project never configured.
 const ModelHeader = "X-SafeAgent-Model"
 
 // routePlan is the resolved routing decision of one call: the route, the usable candidates and the

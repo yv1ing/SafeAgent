@@ -21,7 +21,6 @@ type Call struct {
 	Purpose                classify.Purpose       `json:"purpose"`
 	PurposeSource          classify.PurposeSource `json:"purpose_source"`
 	Lane                   classify.Lane          `json:"lane"`
-	ClientTransport        string                 `json:"client_transport"`
 	UpstreamFormat         string                 `json:"upstream_format"`
 	PublicModel            string                 `json:"public_model"`
 	ModelID                string                 `bun:"column:model_id" json:"model_id"`
@@ -45,7 +44,7 @@ type Call struct {
 	Currency               string                 `json:"currency"`
 	RedactionValues        int                    `json:"redaction_values"`
 	RedactionLabels        []string               `bun:"type:jsonb" json:"redaction_labels"`
-	RedactionValueIDs      []string               `bun:"type:jsonb" json:"redaction_value_ids"`
+	RedactionValueIDs      []string               `bun:"redaction_value_ids,type:jsonb" json:"redaction_value_ids"`
 	MaxSeverity            string                 `json:"max_severity"`
 	Losses                 []Loss                 `bun:"type:jsonb" json:"losses"`
 	Repairs                []Repair               `bun:"type:jsonb" json:"repairs"`
@@ -53,12 +52,10 @@ type Call struct {
 	ResponseID             string                 `json:"response_id"`
 	ResponseStore          bool                   `json:"response_store"`
 	ResponseDeletedAt      *time.Time             `json:"response_deleted_at,omitempty"`
-	CancelledAt            *time.Time             `json:"cancelled_at,omitempty"`
 	SessionID              string                 `json:"session_id"`
 	ParentCallID           string                 `json:"parent_call_id"`
 	ConversationHash       string                 `json:"conversation_hash"`
-	MessageOffset          int                    `json:"message_offset"`
-	ToolCallIDs            []string               `bun:"type:jsonb" json:"tool_call_ids"`
+	ToolCallIDs            []string               `bun:"tool_call_ids,type:jsonb" json:"tool_call_ids"`
 	EventCount             int64                  `json:"event_count"`
 	FindingCount           int                    `json:"finding_count"`
 	CreatedAt              time.Time              `json:"created_at"`

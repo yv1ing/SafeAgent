@@ -5,8 +5,10 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
+import type { ConsoleCursorView } from './consoleCursorView.ts';
 import type { ConsoleTrajectorySummaryView } from './consoleTrajectorySummaryView.ts';
 
 export interface ConsoleTrajectoryPage {
   items: ConsoleTrajectorySummaryView[];
+  next?: ConsoleCursorView;
 }

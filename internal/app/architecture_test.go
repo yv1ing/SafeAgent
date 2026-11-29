@@ -55,8 +55,10 @@ func boundaries() []boundary {
 		{packagePath: "service/console", forbidden: append(joined("service/control", "service/guard", "transport", "app"), gin)},
 		{packagePath: "service/control", forbidden: append(joined("service/console", "service/guard", "transport", "app"), gin, bun)},
 		{packagePath: "service/guard", forbidden: append(joined("service/console", "service/control", "transport", "app"), gin, bun)},
+		{packagePath: "storage/projection", forbidden: append(joined("storage/repository", "service", "pipeline", "transport", "app", "testkit"), gin)},
 		{packagePath: "storage/repository", forbidden: append(joined("service", "pipeline", "transport", "app", "observation", "observation/adapter", "testkit"), gin)},
 		{packagePath: "storage/entity", forbidden: append(joined("storage/repository", "service", "pipeline", "transport", "app", "llm", "redact", "threat", "observation", "observation/adapter", "platform/routing", "testkit"), gin)},
+		{packagePath: "classify", forbidden: append(append(append([]string{}, above...), llmPackages...), platform...)},
 		{packagePath: "llm/model", forbidden: append(append([]string{}, above...), platform...)},
 		{packagePath: "llm/codec", forbidden: append(append(append([]string{}, above...), platform...), joined("llm/provider", "llm/stream")...)},
 		{packagePath: "llm/provider", forbidden: append(append(append([]string{}, above...), platform...), joined("llm/codec", "llm/stream")...)},
@@ -119,7 +121,7 @@ func TestConsoleDoesNotImportTheWireModel(t *testing.T) {
 }
 
 func TestDomainLibrariesBelongToNoLayer(t *testing.T) {
-	for _, library := range []string{"llm/model", "llm/codec", "llm/provider", "llm/provider/builtin", "llm/stream", "observation", "observation/adapter", "threat", "threat/builtin", "policy", "decision", "trajectory", "state", "evidence", "harness", "redact", "platform/config", "platform/limit", "platform/netguard", "platform/routing", "platform/secure"} {
+	for _, library := range []string{"classify", "llm/model", "llm/codec", "llm/provider", "llm/provider/builtin", "llm/stream", "observation", "observation/adapter", "threat", "threat/builtin", "policy", "decision", "trajectory", "state", "evidence", "harness", "redact", "platform/config", "platform/limit", "platform/netguard", "platform/routing", "platform/secure"} {
 		imports := packageImports(t, filepath.Join("..", library), false)
 		for _, imported := range imports {
 			for _, layer := range []string{module + "storage/entity", module + "storage/repository", module + "service", module + "transport"} {

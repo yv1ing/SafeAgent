@@ -1,5 +1,21 @@
 // Shared client, console and case helpers for the protocol acceptance suites.
+import fs from 'node:fs';
+import path from 'node:path';
 import process from 'node:process';
+
+const evidence = path.join(
+  path.dirname(new URL(import.meta.url).pathname),
+  '..',
+  '..',
+  'build',
+  'lab',
+);
+export const startedAt = Date.now();
+
+export function writeReport(name, value) {
+  fs.mkdirSync(evidence, { recursive: true });
+  fs.writeFileSync(path.join(evidence, name), JSON.stringify(value, null, 2));
+}
 
 const base = (process.env.SAFEAGENT_BASE_URL ?? 'http://127.0.0.1:8080').replace(/\/+$/, '');
 const key = process.env.SAFEAGENT_MATRIX_KEY;

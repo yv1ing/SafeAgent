@@ -53,6 +53,7 @@ const L = {
   calls: 'Calls',
   check: 'Check',
   clearFilters: 'Clear filters',
+  closeTrajectory: 'Close trajectory',
   completed: 'Completed',
   connect: 'Connect provider',
   connectAndDiscover: 'Connect and discover',
@@ -127,7 +128,9 @@ const L = {
 };
 
 const stamp = Date.now();
+const startedAt = Date.now();
 const failures = [];
+let steps = 0;
 let recording = false;
 const allowedResponses = [];
 
@@ -202,6 +205,7 @@ async function goto(path) {
 }
 
 async function step(name, run) {
+  steps += 1;
   try {
     await run();
   } catch (error) {
@@ -900,8 +904,10 @@ async function callDetail() {
   requireValue(detail !== null, 'no call detail could be loaded');
   await goto(`/projects/${labProjectId}/calls?call=${detail.call.id}`);
   await page.waitForTimeout(400);
+  const detailText = await bodyText();
   requireValue(
-    (await bodyText()).includes(detail.call.id.slice(0, 8)),
+    detailText.includes(detail.call.trajectory_id.slice(0, 8)) ||
+      detailText.includes(detail.call.public_model),
     'the call detail is not shown',
   );
   await shot('52-call-detail', false);
@@ -917,7 +923,13 @@ async function trajectories() {
     return;
   }
   await goto(`/projects/${labProjectId}/trajectories`);
-  await expectText(summary.id.slice(0, 8));
+  await page
+    .getByText(summary.id.slice(0, 8))
+    .first()
+    .waitFor({ timeout: 15_000 })
+    .catch(() => {
+      throw new Error(`${summary.id.slice(0, 8)} did not appear`);
+    });
   await shot('56-trajectories');
   await goto(`/projects/${labProjectId}/trajectories/${summary.id}`);
   await page.waitForTimeout(400);
@@ -1056,6 +1068,27 @@ async function mobileCheck() {
   await mobile.close();
 }
 
+async function closeAnOpenTrajectory() {
+  const pageData = await api(`/projects/${labProjectId}/trajectories?limit=100`);
+  const open = (pageData.items ?? []).find(
+    (entry) => entry.state === 'open' && (entry.event_count ?? 0) > 0,
+  );
+  if (!open) {
+    console.log('trajectory close: no open trajectory is available');
+    return;
+  }
+  await goto(`/projects/${labProjectId}/trajectories/${open.id}`);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: L.closeTrajectory, exact: true }).click();
+  const closed = await waitForApi(
+    () => api(`/projects/${labProjectId}/trajectories/${open.id}`),
+    (detail) => detail.state?.open === false,
+    'the trajectory to close',
+  );
+  requireValue(closed.state?.open === false, 'the trajectory is still open');
+  await shot('58-trajectory-closed', false);
+}
+
 async function cleanup() {
   const attempt = async (description, run) => {
     try {
@@ -1132,6 +1165,7 @@ try {
   await step('member add and remove', members);
   await step('default route', saveDefaultRoute);
   await step('traffic-dependent checks', trafficChecks);
+  await step('trajectory close', closeAnOpenTrajectory);
   await step('language and theme', languageAndTheme);
   await step('mobile 390px', mobileCheck);
 } catch (error) {
@@ -1153,6 +1187,8 @@ try {
     userId,
     traffic: labCalls.length,
     pages: pages.map(([name, path]) => ({ name, path })),
+    duration_ms: Date.now() - startedAt,
+    steps,
     failures,
   };
   fs.writeFileSync(`${shots}/report.json`, JSON.stringify(report, null, 2));

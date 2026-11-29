@@ -120,7 +120,7 @@ var errorMessages = map[string]string{
 	"invalid_window":     "The window must be 24h, 7d or 30d.",
 	"invalid_bucket":     "The bucket does not fit the window.",
 	"invalid_group":      "The group must be model or agent_key.",
-	"invalid_state":      "The call state is not recognized.",
+	"invalid_state":      "The state filter is not recognized.",
 	"invalid_severity":   "The severity must be info, medium or high.",
 	"invalid_cursor":     "The pagination cursor is malformed.",
 	"invalid_role":       "The role must be agent, user or service.",

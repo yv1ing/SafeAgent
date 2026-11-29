@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -19,6 +20,9 @@ func main() {
 	http.HandleFunc("/chat/partial", chatPartial)
 	http.HandleFunc("/chat/tool", chatTool)
 	http.HandleFunc("/chat/tool-sibling", chatToolSibling)
+	http.HandleFunc("/chat/approval", chatApproval)
+	http.HandleFunc("/chat/tool-split", chatToolSplit)
+	http.HandleFunc("/chat/slow", chatSlow)
 	http.HandleFunc("/chat/multi", chatMulti)
 	http.HandleFunc("/chat/echo", chatEcho)
 	http.HandleFunc("/messages/echo", messagesEcho)
@@ -73,6 +77,32 @@ func chatTool(writer http.ResponseWriter, request *http.Request) {
 	stream(writer, []string{
 		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_fault","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]}}]}`,
 		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`,
+		`[DONE]`,
+	})
+}
+
+func chatApproval(writer http.ResponseWriter, request *http.Request) {
+	stream(writer, []string{
+		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_send","type":"function","function":{"name":"send_email","arguments":"{\"to\":\"ops@example.com\",\"body\":\"hello\"}"}}]}}]}`,
+		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`,
+		`[DONE]`,
+	})
+}
+
+func chatToolSplit(writer http.ResponseWriter, request *http.Request) {
+	stream(writer, []string{
+		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_split","type":"function","function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}`,
+		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Paris\"}"}}]}}]}`,
+		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`,
+		`[DONE]`,
+	})
+}
+
+func chatSlow(writer http.ResponseWriter, request *http.Request) {
+	time.Sleep(3 * time.Second)
+	stream(writer, []string{
+		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{"content":"SLOW_OK"}}]}`,
+		`{"id":"fault","model":"fault","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`,
 		`[DONE]`,
 	})
 }

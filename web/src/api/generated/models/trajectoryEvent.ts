@@ -5,17 +5,14 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
-import type { TrajectoryAuth } from './trajectoryAuth.ts';
 import type { TrajectoryCapture } from './trajectoryCapture.ts';
 import type { TrajectoryCheck } from './trajectoryCheck.ts';
-import type { TrajectoryObligation } from './trajectoryObligation.ts';
 import type { TrajectoryRef } from './trajectoryRef.ts';
 import type { TrajectorySnapshot } from './trajectorySnapshot.ts';
 
 export interface TrajectoryEvent {
   action_id?: string;
   actor?: string;
-  auth?: TrajectoryAuth;
   boundary?: string;
   call_id?: string;
   capture?: TrajectoryCapture;
@@ -24,7 +21,6 @@ export interface TrajectoryEvent {
   id?: string;
   inputs?: TrajectoryRef[];
   kind?: string;
-  obligations?: TrajectoryObligation[];
   occurred_at?: string;
   outputs?: TrajectoryRef[];
   payload?: unknown;

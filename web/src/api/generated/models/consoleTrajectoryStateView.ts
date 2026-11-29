@@ -7,7 +7,6 @@
  */
 import type { StateApproval } from './stateApproval.ts';
 import type { StateCapability } from './stateCapability.ts';
-import type { StateConstraint } from './stateConstraint.ts';
 import type { StateObligation } from './stateObligation.ts';
 import type { StateRisk } from './stateRisk.ts';
 
@@ -15,7 +14,6 @@ export interface ConsoleTrajectoryStateView {
   approvals: StateApproval[];
   capabilities: StateCapability[];
   capture_gaps: number;
-  constraints: StateConstraint[];
   coverage: number;
   coverage_threshold: number;
   expected_boundaries: number;

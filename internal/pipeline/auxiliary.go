@@ -35,9 +35,9 @@ func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity
 		ID: callID, ProjectID: identity.Project.ID, AgentKeyID: identity.AgentKey.ID,
 		ClientFormat: string(input.Kind), Operation: classification.Operation,
 		Purpose: classification.Purpose, PurposeSource: classification.PurposeSource, Lane: classification.Lane,
-		ClientTransport: "json", PublicModel: publicModel, State: "running", CreatedAt: now, UpdatedAt: now,
+		PublicModel: publicModel, State: "running", CreatedAt: now, UpdatedAt: now,
 	}
-	summary, err := pipeline.repository.EnsureTrajectory(ctx, identity.Project.ID, identity.AgentKey.ID, "", "", identity.Project.CoverageThreshold)
+	summary, err := pipeline.repository.EnsureTrajectory(ctx, identity.Project.ID, identity.AgentKey.ID, "", "")
 	if err != nil {
 		pipeline.logger.Error("auxiliary trajectory could not be opened", "operation", operation, "error", err)
 		return nil, internal("audit_unavailable", "The call could not be recorded.")

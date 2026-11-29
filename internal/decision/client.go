@@ -60,14 +60,10 @@ func NewClient(config Config) (Client, error) {
 }
 
 type wireAnswer struct {
-	Type          string             `json:"type"`
-	Noul          *float64           `json:"noul"`
-	Choice        string             `json:"choice"`
-	Probabilities map[string]float64 `json:"probabilities"`
-	Probability   *float64           `json:"probability"`
-	Confidence    *float64           `json:"confidence"`
-	Score         *float64           `json:"score"`
-	Legend        map[string]string  `json:"legend"`
+	Type        string   `json:"type"`
+	Noul        *float64 `json:"noul"`
+	Probability *float64 `json:"probability"`
+	Confidence  *float64 `json:"confidence"`
 }
 
 type wireResponse struct {
@@ -88,11 +84,10 @@ func decodeResponse(payload []byte) (Answers, Usage, error) {
 	}
 	answers := Answers{}
 	for name, answer := range wire.Answers {
-		required := name == questionUnsafe || name == questionAuthorized
-		if required && answer.Noul == nil && (answer.Probability == nil || answer.Confidence == nil) {
+		if name == questionAuthorized && answer.Noul == nil && (answer.Probability == nil || answer.Confidence == nil) {
 			return nil, Usage{}, fmt.Errorf("the decision model answer %q has no probability or confidence", name)
 		}
-		parsed := Answer{Choice: answer.Choice}
+		parsed := Answer{}
 		switch {
 		case answer.Noul != nil:
 			// A Jev Noul answer is a calibrated yes/no probability; the service exposes no
@@ -106,19 +101,6 @@ func decodeResponse(payload []byte) (Answers, Usage, error) {
 			parsed.Confidence = *answer.Confidence
 			parsed.ConfidenceKnown = true
 		}
-		if answer.Score != nil {
-			parsed.Score = *answer.Score
-			// TypeSafe Score is the probability-weighted level index (0..N-1), not a normalized
-			// number. The legend length recovers N; the OpenAI adapter already returns 0..1.
-			if len(answer.Legend) > 1 {
-				parsed.Score /= float64(len(answer.Legend) - 1)
-			}
-		}
-		if answer.Choice != "" && answer.Probabilities != nil {
-			if probability, found := answer.Probabilities[answer.Choice]; found {
-				parsed.Probability = probability
-			}
-		}
 		answers[name] = parsed
 	}
 	return answers, Usage{Input: wire.Usage.InputTokens, Output: wire.Usage.OutputTokens}, nil
@@ -127,18 +109,7 @@ func decodeResponse(payload []byte) (Answers, Usage, error) {
 func systemOneQuestions(questions []Question) map[string]any {
 	encoded := make(map[string]any, len(questions))
 	for _, question := range questions {
-		item := map[string]any{"type": question.Kind, "instructions": question.Instructions}
-		switch question.Kind {
-		case kindChoice:
-			criteria := make(map[string]any, len(question.Options))
-			for _, option := range question.Options {
-				criteria[option] = nil
-			}
-			item["criteria"] = criteria
-		case kindScore:
-			item["criteria"] = append([]string{}, question.Options...)
-		}
-		encoded[question.Name] = item
+		encoded[question.Name] = map[string]any{"type": question.Kind, "instructions": question.Instructions}
 	}
 	return encoded
 }

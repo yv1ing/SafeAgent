@@ -116,6 +116,10 @@ func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, 
 	if upstream.response != nil {
 		response = upstream.response
 		state.failureLedger.Losses = append(state.failureLedger.Losses, upstream.losses...)
+		// The action gate must inspect the same logical call whichever transport the upstream
+		// used. The streaming path normalizes and restores before it gates; do the same here.
+		state.normalizeCustomTools(response)
+		state.restoreResponse(response)
 		if failure := state.gateResponse(response); failure != nil {
 			return attemptFailed, failure
 		}
@@ -144,10 +148,6 @@ func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, 
 	if refusal := state.evaluateCollectedResponse(response); refusal != nil {
 		ledger := model.Ledger{Losses: mergeLosses(state.failureLedger.Losses, nil), Repairs: mergeRepairs(state.failureLedger.Repairs, nil)}
 		return attemptEnded, state.recordBlockedResponse(response, ledger, refusal, upstream)
-	}
-	if upstream.response != nil {
-		state.normalizeCustomTools(response)
-		state.restoreResponse(response)
 	}
 	payload, losses, err := state.coder.EncodeResponse(response, state.clientPeer())
 	if err != nil {

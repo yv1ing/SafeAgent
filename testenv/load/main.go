@@ -70,11 +70,13 @@ type result struct {
 }
 
 type latency struct {
-	Mean float64 `json:"mean_ms"`
-	P50  float64 `json:"p50_ms"`
-	P95  float64 `json:"p95_ms"`
-	P99  float64 `json:"p99_ms"`
-	Max  float64 `json:"max_ms"`
+	Mean   float64 `json:"mean_ms"`
+	Min    float64 `json:"min_ms"`
+	P50    float64 `json:"p50_ms"`
+	P95    float64 `json:"p95_ms"`
+	P99    float64 `json:"p99_ms"`
+	Max    float64 `json:"max_ms"`
+	StdDev float64 `json:"stddev_ms"`
 }
 
 type usage struct {
@@ -114,6 +116,7 @@ type loadReport struct {
 	LatencyMS       latency             `json:"latency_ms"`
 	FirstTokenMS    latency             `json:"first_token_ms"`
 	ThroughputRPS   float64             `json:"throughput_rps"`
+	TokensPerSecond float64             `json:"tokens_per_second"`
 	FirstHalfP95MS  float64             `json:"first_half_p95_ms"`
 	SecondHalfP95MS float64             `json:"second_half_p95_ms"`
 	Usage           usage               `json:"usage"`
@@ -624,6 +627,7 @@ func summarize(cfg runConfig, startedAt time.Time, elapsed time.Duration, all []
 	}
 	if elapsed > 0 {
 		report.ThroughputRPS = round(float64(len(all))/elapsed.Seconds(), 3)
+		report.TokensPerSecond = round(float64(report.Usage.CompletionTokens)/elapsed.Seconds(), 3)
 	}
 	report.LatencyMS = latencyFor(latencies)
 	report.FirstTokenMS = latencyFor(firstTokens)
@@ -643,12 +647,20 @@ func latencyFor(values []float64) latency {
 	for _, value := range values {
 		sum += value
 	}
+	mean := sum / float64(len(values))
+	var variance float64
+	for _, value := range values {
+		delta := value - mean
+		variance += delta * delta
+	}
 	return latency{
-		Mean: round(sum/float64(len(values)), 2),
-		P50:  percentile(values, 50),
-		P95:  percentile(values, 95),
-		P99:  percentile(values, 99),
-		Max:  round(values[len(values)-1], 2),
+		Mean:   round(mean, 2),
+		Min:    round(values[0], 2),
+		P50:    percentile(values, 50),
+		P95:    percentile(values, 95),
+		P99:    percentile(values, 99),
+		Max:    round(values[len(values)-1], 2),
+		StdDev: round(math.Sqrt(variance/float64(len(values))), 2),
 	}
 }
 

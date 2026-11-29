@@ -1,8 +1,8 @@
 SafeAgent
 Copyright 2026 yv1ing
 
-The analysis model draws on two papers. This product contains no source code
-from either paper or its reference implementation.
+The design draws on the papers listed below. This product contains no source
+code from any paper or its reference implementation.
 
 Dongrui Liu et al., "AgentDoG: A Diagnostic Guardrail Framework for AI Agent
 Safety and Security", arXiv:2601.18491v2,
@@ -21,6 +21,13 @@ repository (https://github.com/WhitzardAgent/AgentGuard) is licensed under
 GPL-3.0, while the paper's availability section states MIT. No code from
 either is included here.
 
-See docs/agent/papers.md for the ideas adopted and left out.
+"Securing and Auditing Long-Horizon LLM Agents: State-Transfer Auditing and
+Controls in the Agent Harness", arXiv:2611.23346,
+https://arxiv.org/abs/2611.23346. The design borrows the trajectory as the
+unit of analysis, the state-transfer taxonomy, and the signed evidence
+bundle. No code from the paper or a reference implementation is included.
+
+See docs/human/landscape.md for the related systems and papers, including the
+ideas adopted and left out.
 
 This product is licensed under the Apache License, Version 2.0. See LICENSE.

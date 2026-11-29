@@ -32,6 +32,7 @@ func assemble(configuration config.Config, database *repository.Store, providers
 		Keepalive:        15 * time.Second,
 		ToolHoldBytes:    configuration.ToolHoldBytes,
 		MaxAttempts:      configuration.MaxAttempts,
+		AutoApproveTools: configuration.LabAutoApprove,
 	}
 	controlService := control.New(database, providers, selector)
 	guardService := guard.New(database)

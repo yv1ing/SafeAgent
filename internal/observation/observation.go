@@ -71,6 +71,12 @@ func (sink Sink) HasSideEffect() bool {
 	return false
 }
 
+// Public reports whether content reaching the sink can leave the operator's boundary. A local file
+// write or a shell command is an effect, but it is not publication.
+func (sink Sink) Public() bool {
+	return sink == SinkExternalSend || sink == SinkPayment
+}
+
 type Role string
 
 const (

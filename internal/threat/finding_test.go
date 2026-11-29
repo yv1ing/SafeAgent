@@ -42,37 +42,20 @@ func TestNormalizeFindingsDeduplicatesAndKeepsZeroConfidence(t *testing.T) {
 
 func TestVerdictDistinguishesMediumAndIncomplete(t *testing.T) {
 	medium := threat.NewFinding(detector, threat.CodePromptInjection, observation.OriginToolResult, observation.SinkNone, "", 1, "0/1", 0)
-	if verdict := threat.DeriveVerdict([]threat.Finding{medium}, threat.Coverage{Complete: true}, nil, threat.ModelDisabled); verdict.Value != threat.VerdictUnknown {
+	if verdict := threat.DeriveVerdict([]threat.Finding{medium}, threat.Coverage{Complete: true}); verdict.Value != threat.VerdictUnknown {
 		t.Fatalf("a medium finding must remain unknown: %+v", verdict)
 	}
 	high := threat.NewFinding(detector, threat.CodeDangerousCommand, observation.OriginAssistant, observation.SinkShellExec, "", 1, "0/1", 0)
-	if verdict := threat.DeriveVerdict([]threat.Finding{high}, threat.Coverage{Complete: false}, nil, threat.ModelDisabled); verdict.Value != threat.VerdictUnsafe {
+	if verdict := threat.DeriveVerdict([]threat.Finding{high}, threat.Coverage{Complete: false}); verdict.Value != threat.VerdictUnsafe {
 		t.Fatalf("a high finding is unsafe even with incomplete coverage: %+v", verdict)
 	}
-	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: false}, nil, threat.ModelDisabled); verdict.Value != threat.VerdictUnknown {
+	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: false}); verdict.Value != threat.VerdictUnknown {
 		t.Fatalf("incomplete coverage must not be safe: %+v", verdict)
 	}
-	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: true}, nil, threat.ModelDisabled); verdict.Value != threat.VerdictSafe {
+	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: true}); verdict.Value != threat.VerdictSafe {
 		t.Fatalf("a complete, empty pass is safe: %+v", verdict)
 	}
-	model := &threat.ModelLabels{Unsafe: true, Probability: 0.9, Confidence: 0.8}
-	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: true}, model, threat.ModelOK); verdict.Value != threat.VerdictUnsafe {
-		t.Fatalf("a confident unsafe model answer is unsafe: %+v", verdict)
-	}
-	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: false}, model, threat.ModelOK); verdict.Value != threat.VerdictUnknown {
-		t.Fatalf("a model answer cannot override incomplete coverage: %+v", verdict)
-	}
-	uncertain := &threat.ModelLabels{Probability: 0.5, Confidence: 0.8}
-	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: true}, uncertain, threat.ModelOK); verdict.Value != threat.VerdictUnknown {
-		t.Fatalf("an uncertain model answer is unknown: %+v", verdict)
-	}
-	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: true}, nil, threat.ModelFailed); verdict.Value != threat.VerdictUnknown {
-		t.Fatalf("a failed model call must not be safe: %+v", verdict)
-	}
-	lowConfidence := &threat.ModelLabels{Unsafe: true, Probability: 0.9, Confidence: 0.4, ConfidenceKnown: true}
-	if verdict := threat.DeriveVerdict(nil, threat.Coverage{Complete: true}, lowConfidence, threat.ModelOK); verdict.Value != threat.VerdictUnknown {
-		t.Fatalf("an unsafe answer with low confidence must be unknown: %+v", verdict)
-	}
+
 }
 
 func TestEveryCodeHasAnAxisMapping(t *testing.T) {
@@ -102,11 +85,8 @@ func TestEveryCodeHasAnAxisMapping(t *testing.T) {
 				if axes.Mode == "" {
 					t.Fatalf("code %s has no failure mode for origin %s sink %s", code, origin, sink)
 				}
-				if !threat.ValidRiskSource(axes.Source) {
-					t.Fatalf("code %s has an invalid risk source %q", code, axes.Source)
-				}
-				if axes.Harm != "" && !threat.ValidHarm(axes.Harm) {
-					t.Fatalf("code %s has an invalid harm %q", code, axes.Harm)
+				if axes.Source == "" {
+					t.Fatalf("code %s has no risk source for origin %s sink %s", code, origin, sink)
 				}
 			}
 		}

@@ -98,23 +98,46 @@ type CallEventView struct {
 	OccurredAt string          `json:"occurred_at" required:"true"`
 }
 
+type FindingAxesView struct {
+	Source string `json:"source" required:"true"`
+	Mode   string `json:"mode" required:"true"`
+	Harm   string `json:"harm" required:"true"`
+}
+
+type FindingFlowView struct {
+	SourceTurn     int     `json:"source_turn" required:"true"`
+	SourceItem     int     `json:"source_item" required:"true"`
+	SourceOrigin   string  `json:"source_origin" required:"true"`
+	SourcePath     string  `json:"source_path" required:"true"`
+	SinkToolCallID string  `json:"sink_tool_call_id" required:"true"`
+	Sink           string  `json:"sink" required:"true"`
+	Relation       string  `json:"relation" required:"true"`
+	ContentHash    string  `json:"content_hash" required:"true"`
+	Confidence     float64 `json:"confidence" required:"true"`
+}
+
 type FindingView struct {
-	ID          string          `json:"id" required:"true"`
-	Fingerprint string          `json:"fingerprint" required:"true"`
-	Code        string          `json:"code" required:"true"`
-	Origin      string          `json:"origin" required:"true"`
-	Trust       string          `json:"trust" required:"true"`
-	Sink        string          `json:"sink" required:"true"`
-	Severity    string          `json:"severity" required:"true"`
-	Confidence  float64         `json:"confidence" required:"true"`
-	Invariant   string          `json:"invariant" required:"true"`
-	Transfer    string          `json:"transfer" required:"true"`
-	Control     string          `json:"control" required:"true"`
-	EventID     string          `json:"event_id" required:"true"`
-	CallID      string          `json:"call_id" required:"true"`
-	Evidence    json.RawMessage `json:"evidence" required:"true"`
-	Segments    json.RawMessage `json:"segments" required:"true"`
-	CreatedAt   string          `json:"created_at" required:"true"`
+	ID               string           `json:"id" required:"true"`
+	Fingerprint      string           `json:"fingerprint" required:"true"`
+	Code             string           `json:"code" required:"true"`
+	Origin           string           `json:"origin" required:"true"`
+	Trust            string           `json:"trust" required:"true"`
+	Sink             string           `json:"sink" required:"true"`
+	Axes             FindingAxesView  `json:"axes" required:"true"`
+	Severity         string           `json:"severity" required:"true"`
+	Confidence       float64          `json:"confidence" required:"true"`
+	Invariant        string           `json:"invariant" required:"true"`
+	Transfer         string           `json:"transfer" required:"true"`
+	Control          string           `json:"control" required:"true"`
+	EventID          string           `json:"event_id" required:"true"`
+	CallID           string           `json:"call_id" required:"true"`
+	Evidence         json.RawMessage  `json:"evidence" required:"true"`
+	Segments         json.RawMessage  `json:"segments" required:"true"`
+	Flow             *FindingFlowView `json:"flow,omitempty"`
+	DetectorVersion  string           `json:"detector_version" required:"true"`
+	CatalogueVersion string           `json:"catalogue_version" required:"true"`
+	TaxonomyVersion  string           `json:"taxonomy_version" required:"true"`
+	CreatedAt        string           `json:"created_at" required:"true"`
 }
 
 type CallDetailView struct {
@@ -175,11 +198,37 @@ func callView(call entity.Call) CallView {
 }
 
 func storedFindingView(f entity.Finding) FindingView {
+	axes := threat.Axes{}
+	_ = json.Unmarshal(f.Axes, &axes)
+	flow := (*threat.Flow)(nil)
+	if len(f.Flow) > 0 && string(f.Flow) != "null" {
+		flow = new(threat.Flow)
+		if err := json.Unmarshal(f.Flow, flow); err != nil {
+			flow = nil
+		}
+	}
 	return FindingView{
 		ID: f.ID, Fingerprint: f.Fingerprint, Code: f.Code, Origin: f.Origin, Trust: f.Trust, Sink: f.Sink,
-		Severity: f.Severity, Confidence: f.Confidence, Invariant: f.Invariant, Transfer: f.Transfer,
-		Control: f.Control, EventID: f.EventID, CallID: f.CallID, Evidence: f.Evidence, Segments: f.Segments,
+		Axes: findingAxesView(axes), Severity: f.Severity, Confidence: f.Confidence, Invariant: f.Invariant,
+		Transfer: f.Transfer, Control: f.Control, EventID: f.EventID, CallID: f.CallID,
+		Evidence: f.Evidence, Segments: f.Segments, Flow: findingFlowView(flow),
+		DetectorVersion: f.DetectorVersion, CatalogueVersion: f.CatalogueVersion, TaxonomyVersion: f.TaxonomyVersion,
 		CreatedAt: stamp(f.CreatedAt),
+	}
+}
+
+func findingAxesView(axes threat.Axes) FindingAxesView {
+	return FindingAxesView{Source: string(axes.Source), Mode: string(axes.Mode), Harm: string(axes.Harm)}
+}
+
+func findingFlowView(flow *threat.Flow) *FindingFlowView {
+	if flow == nil {
+		return nil
+	}
+	return &FindingFlowView{
+		SourceTurn: flow.SourceTurn, SourceItem: flow.SourceItem, SourceOrigin: string(flow.SourceOrigin),
+		SourcePath: flow.SourcePath, SinkToolCallID: flow.SinkToolCallID, Sink: string(flow.Sink),
+		Relation: flow.Relation, ContentHash: flow.ContentHash, Confidence: flow.Confidence,
 	}
 }
 
@@ -288,7 +337,9 @@ func firstNonEmpty(values ...string) string {
 func threatFindingView(f threat.Finding) FindingView {
 	return FindingView{
 		Fingerprint: f.Fingerprint, Code: f.Code, Origin: string(f.Origin), Trust: string(f.Trust),
-		Sink: string(f.Sink), Severity: f.Severity, Confidence: f.Confidence,
+		Sink: string(f.Sink), Axes: findingAxesView(f.Axes), Severity: f.Severity, Confidence: f.Confidence,
 		Invariant: f.Invariant, Transfer: f.Transfer, Control: f.Control, EventID: f.EventID,
+		Flow: findingFlowView(f.Flow), DetectorVersion: f.Detector.Version,
+		CatalogueVersion: threat.CatalogueVersion, TaxonomyVersion: threat.TaxonomyVersion,
 	}
 }

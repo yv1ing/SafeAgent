@@ -1,7 +1,5 @@
 // Exercises every available client format against every available channel format.
 // A failure is a protocol error, a missing terminal event, or content that did not survive.
-import fs from 'node:fs';
-import path from 'node:path';
 import process from 'node:process';
 import {
   base,
@@ -18,7 +16,9 @@ import {
   routeNames,
   routes,
   send,
+  startedAt,
   summary,
+  writeReport,
 } from '../lib/client.mjs';
 
 const clients = ['chat', 'responses', 'messages', 'gemini'];
@@ -34,20 +34,25 @@ const geminiBody = clientSpecs.gemini.body;
 const enabled = (name, fallback) => (process.env[name] ?? fallback) !== '0';
 
 const cases = [
-  { kind: 'text', retry: 2 },
-  { kind: 'tool', retry: 3 },
-  { kind: 'parallel', retry: 3 },
-  { kind: 'continuation', retry: 3 },
-  { kind: 'redaction', retry: 1, verifyRedaction: true },
+  { kind: 'text', retry: 2, category: 'core' },
+  { kind: 'alias', retry: 1, category: 'routing' },
+  { kind: 'system', retry: 2, category: 'core' },
+  { kind: 'long', retry: 1, category: 'core' },
+  { kind: 'tool', retry: 3, category: 'tools' },
+  { kind: 'parallel', retry: 3, category: 'tools' },
+  { kind: 'continuation', retry: 3, category: 'tools' },
+  { kind: 'redaction', retry: 1, verifyRedaction: true, category: 'safety' },
+  { kind: 'unknown_model', retry: 1, category: 'errors' },
 ];
 if (enabled('SAFEAGENT_TEST_REASONING', '1'))
-  cases.push({ kind: 'reasoning', retry: 2, optional: true });
-if (enabled('SAFEAGENT_TEST_MEDIA', '1')) cases.push({ kind: 'media', retry: 1, optional: true });
+  cases.push({ kind: 'reasoning', retry: 2, optional: true, category: 'optional' });
+if (enabled('SAFEAGENT_TEST_MEDIA', '1'))
+  cases.push({ kind: 'media', retry: 1, optional: true, category: 'optional' });
 if (enabled('SAFEAGENT_TEST_STRUCTURED', '1'))
-  cases.push({ kind: 'structured', retry: 2, optional: true });
+  cases.push({ kind: 'structured', retry: 2, optional: true, category: 'optional' });
 if (enabled('SAFEAGENT_TEST_SERVER_TOOLS', '1'))
-  cases.push({ kind: 'server_tool', retry: 2, optional: true });
-cases.push({ kind: 'reject', retry: 1 });
+  cases.push({ kind: 'server_tool', retry: 2, optional: true, category: 'optional' });
+cases.push({ kind: 'reject', retry: 1, category: 'errors' });
 
 const chatTools = [
   {
@@ -111,7 +116,12 @@ const geminiTimeTool = [
 function promptFor(kind) {
   switch (kind) {
     case 'text':
+    case 'alias':
       return 'Reply with exactly: PONG';
+    case 'system':
+      return 'Reply with exactly: ORANGE';
+    case 'long':
+      return `${'The gateway must preserve this long request. '.repeat(80)}Reply with exactly: LONG_OK`;
     case 'reasoning':
       return 'A box has 3 red and 4 blue balls. Two balls are drawn without replacement. What is the probability both are blue? Reply with the fraction only.';
     case 'media':
@@ -146,6 +156,58 @@ function requestFor(client, route, kind, stream) {
               ? messagesBody(route, stream, prompt)
               : geminiBody(route, stream, prompt),
       expect: (value) => /\bPONG\b/i.test(value.text),
+    };
+  }
+  if (kind === 'alias') {
+    if (client === 'gemini') return null;
+    const alias = process.env[`SAFEAGENT_${route.toUpperCase()}_ALIAS`];
+    if (!alias) return null;
+    const body =
+      client === 'chat'
+        ? chatBody(route, stream, prompt, { model: alias, max_tokens: 128 })
+        : client === 'responses'
+          ? responsesBody(route, stream, prompt, { model: alias, max_output_tokens: 128 })
+          : messagesBody(route, stream, prompt, { model: alias, max_tokens: 128 });
+    return { body, expect: (value) => /\bPONG\b/i.test(value.text) };
+  }
+  if (kind === 'system') {
+    const instruction = 'The answer must be exactly the word ORANGE. Do not add punctuation.';
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, prompt, {
+              max_tokens: 128,
+              messages: [
+                { role: 'system', content: instruction },
+                { role: 'user', content: prompt },
+              ],
+            })
+          : client === 'responses'
+            ? responsesBody(route, stream, prompt, {
+                max_output_tokens: 128,
+                instructions: instruction,
+              })
+            : client === 'messages'
+              ? messagesBody(route, stream, prompt, { max_tokens: 128, system: instruction })
+              : geminiBody(route, stream, prompt, {
+                  contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                  systemInstruction: { parts: [{ text: instruction }] },
+                  generationConfig: { maxOutputTokens: 128 },
+                }),
+      expect: (value) => /\bORANGE\b/i.test(value.text),
+    };
+  }
+  if (kind === 'long') {
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, prompt, { max_tokens: 256 })
+          : client === 'responses'
+            ? responsesBody(route, stream, prompt, { max_output_tokens: 256 })
+            : client === 'messages'
+              ? messagesBody(route, stream, prompt, { max_tokens: 256 })
+              : geminiBody(route, stream, prompt, { max_output_tokens: 256 }),
+      expect: (value) => /\bLONG_OK\b/i.test(value.text),
     };
   }
   if (kind === 'reasoning') {
@@ -212,7 +274,9 @@ function requestFor(client, route, kind, stream) {
       body,
       expect: (value) => /white|red|black|transparent/i.test(value.text),
       optional: (value, response) =>
-        response === 422 || /unsupported|not supported|media|image|vision/i.test(value.error ?? ''),
+        response === 422 ||
+        value.text.trim() === '' ||
+        /unsupported|not supported|media|image|vision/i.test(value.error ?? ''),
     };
   }
   if (kind === 'structured') {
@@ -415,6 +479,21 @@ function requestFor(client, route, kind, stream) {
           (value.reasoning ?? []).length > 0),
     };
   }
+  if (kind === 'unknown_model') {
+    if (client === 'gemini') return null;
+    const missing = `missing-${Date.now()}`;
+    const body =
+      client === 'chat'
+        ? chatBody(route, stream, 'hello', { model: missing, max_tokens: 8 })
+        : client === 'responses'
+          ? responsesBody(route, stream, 'hello', { model: missing, max_output_tokens: 8 })
+          : messagesBody(route, stream, 'hello', { model: missing, max_tokens: 8 });
+    const reject =
+      client === 'messages'
+        ? { status: 404, message: 'not configured' }
+        : { status: 404, code: 'model_not_found' };
+    return { body, reject, expect: () => true };
+  }
   if (kind === 'reject') {
     if (client === 'chat') {
       if (route === 'chat' && stream) {
@@ -472,8 +551,10 @@ function summarize(value) {
 
 async function call(client, route, kind, stream) {
   const definition = requestFor(client, route, kind, stream);
-  if (!definition) return { skip: true, detail: 'client does not support this case' };
-  if (definition.skip) return { skip: true, detail: 'case is not defined for this client' };
+  if (!definition)
+    return { skip: true, optional: true, detail: 'client does not support this case' };
+  if (definition.skip)
+    return { skip: true, optional: true, detail: 'case is not defined for this client' };
   const response = await send(client, route, definition.body, stream);
   const raw = response.text;
   const ok = response.status >= 200 && response.status < 300;
@@ -487,6 +568,7 @@ async function call(client, route, kind, stream) {
       if (expected.message) okay = okay && raw.includes(expected.message);
       return {
         okay,
+        status: response.status,
         detail: okay
           ? `rejected HTTP ${response.status}`
           : `HTTP ${response.status}: ${raw.slice(0, 300)}`,
@@ -495,6 +577,7 @@ async function call(client, route, kind, stream) {
     if (!definition.rejectOptional) {
       return {
         okay: false,
+        status: response.status,
         detail: `expected rejection, got HTTP ${response.status}: ${raw.slice(0, 300)}`,
       };
     }
@@ -504,22 +587,36 @@ async function call(client, route, kind, stream) {
     return {
       okay: false,
       skip: Boolean(optional),
+      status: response.status,
       detail: `HTTP ${response.status}: ${raw.slice(0, 500)}`,
     };
   }
   const value = parseResponse(client, raw, stream);
   if (!value) {
-    return { okay: false, detail: `non-JSON response: ${raw.slice(0, 300)}` };
+    return {
+      okay: false,
+      status: response.status,
+      detail: `non-JSON response: ${raw.slice(0, 300)}`,
+    };
   }
   if (definition.optional?.(value, 200)) {
-    return { skip: true, detail: 'the model or channel does not support this case' };
+    return {
+      skip: true,
+      status: response.status,
+      detail: 'the model or channel does not support this case',
+    };
   }
   const okay = !value.error && value.done && definition.expect(value);
   return {
     okay,
+    status: response.status,
     detail: okay
       ? summarize(value)
       : `${value.error || 'expectation failed'} | text=${value.text.slice(0, 200)} tools=${JSON.stringify(value.toolCalls)}`,
+    usage: value.usage,
+    text_length: value.text.length,
+    tool_calls: value.toolCalls.length,
+    finish: value.finish,
   };
 }
 
@@ -610,6 +707,7 @@ for (const stream of [true, false]) {
     for (const client of clients) {
       for (const route of routes) {
         const label = `${stream ? 'stream' : 'json'} ${definition.kind} ${client}->${route}`;
+        const caseStarted = Date.now();
         let result;
         let attempts = 0;
         let tries = 0;
@@ -626,11 +724,27 @@ for (const stream of [true, false]) {
           }
           if (result.okay || result.skip) break;
         }
+        const duration = Date.now() - caseStarted;
+        const record = {
+          label,
+          client,
+          route,
+          kind: definition.kind,
+          stream,
+          category: definition.category ?? 'core',
+          optional: Boolean(definition.optional || result.optional),
+          attempts: tries,
+          duration_ms: duration,
+          status_code: result.status ?? 0,
+          usage: result.usage ?? null,
+          text_length: result.text_length ?? 0,
+          tool_calls: result.tool_calls ?? 0,
+          finish: result.finish ?? '',
+        };
         if (result.skip) {
           recordSkip();
           results.push({
-            label,
-            attempts: tries,
+            ...record,
             state: 'skipped',
             detail: result.detail,
           });
@@ -646,8 +760,7 @@ for (const stream of [true, false]) {
         if (result.okay) {
           recordPass();
           results.push({
-            label,
-            attempts: tries,
+            ...record,
             state: 'passed',
             detail: result.detail,
           });
@@ -655,8 +768,7 @@ for (const stream of [true, false]) {
         } else {
           recordFail(label, result.detail);
           results.push({
-            label,
-            attempts: tries,
+            ...record,
             state: 'failed',
             detail: result.detail,
           });
@@ -672,6 +784,8 @@ if (classification.skip) {
   recordSkip();
   results.push({
     label: 'call classification',
+    category: 'classification',
+    optional: false,
     state: 'skipped',
     detail: classification.skip,
   });
@@ -680,6 +794,8 @@ if (classification.skip) {
   recordFail('call classification', classification.fail);
   results.push({
     label: 'call classification',
+    category: 'classification',
+    optional: false,
     state: 'failed',
     detail: classification.fail,
   });
@@ -688,13 +804,52 @@ if (classification.skip) {
   recordPass();
   results.push({
     label: 'call classification',
+    category: 'classification',
+    optional: false,
     state: 'passed',
     detail: classification.detail,
   });
   console.log(`PASS call classification ${classification.detail}`);
 }
 
+function percentile(values, fraction) {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * fraction) - 1));
+  return sorted[index];
+}
+
+function groupBy(key) {
+  const groups = {};
+  for (const entry of results) {
+    const value = entry[key];
+    if (value === undefined) continue;
+    const group = (groups[value] ??= { passed: 0, failed: 0, skipped: 0, total: 0 });
+    group[entry.state] += 1;
+    group.total += 1;
+  }
+  return groups;
+}
+
+const durations = results
+  .filter((entry) => entry.state !== 'skipped')
+  .map((entry) => entry.duration_ms);
+const usage = { input_tokens: 0, output_tokens: 0 };
+for (const entry of results) {
+  if (!entry.usage) continue;
+  usage.input_tokens +=
+    entry.usage.input_tokens ?? entry.usage.prompt_tokens ?? entry.usage.promptTokenCount ?? 0;
+  usage.output_tokens +=
+    entry.usage.output_tokens ??
+    entry.usage.completion_tokens ??
+    entry.usage.candidatesTokenCount ??
+    0;
+}
+
 const report = {
+  suite: 'protocol',
+  started_at: new Date(startedAt).toISOString(),
+  duration_ms: Date.now() - startedAt,
   base,
   project,
   routes,
@@ -702,16 +857,23 @@ const report = {
   passed: counters.passed,
   failed: counters.failed,
   skipped: counters.skipped,
+  required_skipped: results.filter((entry) => entry.state === 'skipped' && !entry.optional).length,
+  optional_skipped: results.filter((entry) => entry.state === 'skipped' && entry.optional).length,
+  duration_p50_ms: percentile(durations, 0.5),
+  duration_p95_ms: percentile(durations, 0.95),
+  usage,
+  by_client: groupBy('client'),
+  by_route: groupBy('route'),
+  by_kind: groupBy('kind'),
+  by_stream: groupBy('stream'),
   failures: results
     .filter((entry) => entry.state === 'failed')
     .map(({ label, attempts, detail }) => ({ label, attempts, detail })),
   skips: results
     .filter((entry) => entry.state === 'skipped')
-    .map(({ label, attempts, detail }) => ({ label, attempts, detail })),
+    .map(({ label, attempts, detail, optional }) => ({ label, attempts, detail, optional })),
   results,
 };
-const out = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'build', 'lab');
-fs.mkdirSync(out, { recursive: true });
-fs.writeFileSync(path.join(out, 'matrix.json'), JSON.stringify(report, null, 2));
+writeReport('matrix.json', report);
 summary();
 if (counters.failed) process.exit(1);

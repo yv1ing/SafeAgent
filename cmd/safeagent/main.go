@@ -166,7 +166,7 @@ func exportBundle(ctx context.Context, databaseURL string, instanceKey []byte, a
 	if err != nil {
 		return err
 	}
-	return write(*output, payload)
+	return writePrivate(*output, payload)
 }
 
 func verifyBundle(instanceKey []byte, args []string) error {
@@ -196,9 +196,19 @@ func verifyBundle(instanceKey []byte, args []string) error {
 }
 
 func write(path string, payload []byte) error {
+	return writeMode(path, payload, 0o644)
+}
+
+// writePrivate protects a bundle: it carries decrypted segment content, so a group- or
+// world-readable file would leak what the database keeps encrypted.
+func writePrivate(path string, payload []byte) error {
+	return writeMode(path, payload, 0o600)
+}
+
+func writeMode(path string, payload []byte, mode os.FileMode) error {
 	if path == "" {
 		_, err := os.Stdout.Write(payload)
 		return err
 	}
-	return os.WriteFile(path, payload, 0o644)
+	return os.WriteFile(path, payload, mode)
 }

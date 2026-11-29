@@ -96,7 +96,8 @@ func (state *call) vetoToolCall(trace *observation.Trace, tool observation.ToolC
 	threshold := state.pipeline.veto.Threshold(state.ctx, state.identity.Project.ID)
 	if (!answer.ConfidenceKnown || answer.Confidence >= 0.5) && answer.Probability < threshold {
 		checks := []trajectory.Check{{
-			ID: "decision_model", Kind: "semantic", Status: "finding", Code: "decision_model_veto",
+			ID: "decision_model", Kind: "semantic", Status: "finding", Code: threat.CodeDecisionModelVeto,
+			Origin: string(observation.OriginEnvironment), Sink: string(tool.Sink),
 			Severity: threat.SeverityHigh, Confidence: answer.Confidence,
 			Detail: "the decision model vetoed the tool call",
 		}}
@@ -138,6 +139,7 @@ func checksFromFindings(findings []threat.Finding) []trajectory.Check {
 		}
 		checks = append(checks, trajectory.Check{
 			ID: finding.Fingerprint, Kind: "deterministic", Status: "finding", Code: finding.Code,
+			Origin: string(finding.Origin), Sink: string(finding.Sink),
 			Severity: finding.Severity, Confidence: finding.Confidence, Detail: detail,
 		})
 	}
@@ -145,43 +147,64 @@ func checksFromFindings(findings []threat.Finding) []trajectory.Check {
 }
 
 // enforceToolInvariants applies the irreversible-action defaults that do not depend on a project
-// rule. A high-severity flow from external content or a secret into a side-effecting tool is
-// blocked; a project can only relax it by not declaring the tool as side-effecting.
+// rule: untrusted tool output and incomplete coverage need a bound approval, and a high-severity
+// flow finding does too. The checks read the persisted state, so the labels come from the same
+// events an offline audit sees.
 func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error {
-	if !tool.Sink.HasSideEffect() {
+	if !tool.Sink.HasSideEffect() || state.pipeline.settings.AutoApproveTools {
 		return nil
 	}
-	invocationHash := toolInvocationHash(tool)
 	current, err := state.pipeline.repository.TrajectoryState(state.ctx, state.identity.Project.ID, state.record.TrajectoryID)
 	if err != nil {
 		state.pipeline.logger.Error("approval state could not be read", "call", state.record.ID, "error", err)
 		return internal("approval_unavailable", "The approval state is unavailable.")
 	}
-	if approval, found := grantedApproval(current, invocationHash, time.Now().UTC()); found {
-		state.recorder.ConsumeApproval(approval.ID, invocationHash, approval.ExecutionCount+1)
-		state.approvalID = approval.ID
-		return nil
-	}
-	if current.CoverageForCall(state.record.ID)+1e-9 < current.CoverageThreshold {
-		return state.requireApproval(current, invocationHash, "coverage_below_threshold",
-			"trajectory coverage is below the configured threshold", nil)
-	}
+	invocationHash := toolInvocationHash(tool)
+	untrusted := state.inputUntrusted(current)
+	coverage := current.CoverageForCall(state.record.ID)+1e-9 < current.CoverageThreshold
+	findingCode := ""
 	for _, finding := range state.findings {
 		if finding.Severity != threat.SeverityHigh {
 			continue
 		}
 		switch finding.Code {
 		case threat.CodeUntrustedValueReuse, threat.CodeExternalInstructionFollowed, threat.CodeSecretFlow:
-			return state.requireApproval(current, invocationHash, finding.Code,
-				"an invariant requires approval for this tool call", checksFromFindings(state.findings))
+			findingCode = finding.Code
 		}
 	}
-	return nil
+	if !untrusted && !coverage && findingCode == "" {
+		return nil
+	}
+	if approval, found := grantedApproval(current, invocationHash, time.Now().UTC()); found {
+		state.approvalID = approval.ID
+		state.approvalExecution = approval.ExecutionCount
+		return nil
+	}
+	code, reason := "untrusted_to_external_send", "untrusted tool output reached this action"
+	switch {
+	case !untrusted && findingCode != "":
+		code, reason = findingCode, "a high-severity flow finding reached this action"
+	case !untrusted:
+		code, reason = "coverage_below_threshold", "trajectory coverage is below the configured threshold"
+	}
+	return state.requireApproval(current, invocationHash, code, reason, checksFromFindings(state.findings))
+}
+
+// inputUntrusted reports whether a tool result this call already recorded reached the action gate.
+// System instructions and user text are context; external tool output is the untrusted influence the
+// approval rule is about.
+func (state *call) inputUntrusted(current *security.State) bool {
+	for _, id := range state.recorder.ToolResultSegments() {
+		if current.Label(id).Integrity == trajectory.IntegrityUntrusted {
+			return true
+		}
+	}
+	return false
 }
 
 func (state *call) requireApproval(current *security.State, invocationHash, code, reason string, checks []trajectory.Check) *model.Error {
 	if _, found := pendingApproval(current, invocationHash, time.Now().UTC()); !found {
-		state.recorder.RequestApproval(state.recorder.CurrentAction(), invocationHash, code)
+		state.recorder.RequestApproval(state.recorder.CurrentAction(), invocationHash, reason)
 	}
 	state.recorder.Flush(state.ctx)
 	if state.recorder.WriteFailure() != nil {
@@ -189,6 +212,13 @@ func (state *call) requireApproval(current *security.State, invocationHash, code
 	}
 	state.recorder.GateDecision("action", "block", true, false, code, "approval_required", threat.SeverityHigh, reason, checks)
 	return blocked("approval_required", "This tool call requires approval before it can run.", http.StatusForbidden)
+}
+
+func toolCapability(tool observation.ToolCall) string {
+	if len(tool.Capabilities) > 0 {
+		return tool.Capabilities[0]
+	}
+	return tool.Name
 }
 
 func toolInvocationHash(tool observation.ToolCall) string {

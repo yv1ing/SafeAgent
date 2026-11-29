@@ -65,6 +65,16 @@ func TestSanitizeEndpointRemovesQuerySecrets(t *testing.T) {
 	}
 }
 
+func TestLatencyForReportsSpread(t *testing.T) {
+	got := latencyFor([]float64{10, 20, 30, 40})
+	if got.Min != 10 || got.Max != 40 || got.Mean != 25 {
+		t.Fatalf("latency spread = %+v", got)
+	}
+	if got.StdDev <= 0 {
+		t.Fatalf("stddev = %v, want a positive value", got.StdDev)
+	}
+}
+
 func TestPercentileUsesNearestRank(t *testing.T) {
 	values := []float64{10, 20, 30, 40}
 	if got := percentile(values, 95); got != 40 {

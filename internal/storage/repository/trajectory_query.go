@@ -13,6 +13,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
+	"github.com/yv1ing/SafeAgent/internal/storage/projection"
 	"github.com/yv1ing/SafeAgent/internal/threat"
 	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
@@ -22,7 +23,6 @@ type TrajectoryFilter struct {
 	AgentKeyID  string
 	SessionID   string
 	MinSeverity string
-	Since       time.Time
 	Before      time.Time
 	BeforeID    string
 	Limit       int
@@ -52,9 +52,6 @@ func (store *Store) Trajectories(ctx context.Context, projectID string, filter T
 	}
 	if filter.MinSeverity != "" {
 		query = query.Where("(CASE max_severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'info' THEN 1 ELSE 0 END) >= ?", threat.SeverityRank(filter.MinSeverity))
-	}
-	if !filter.Since.IsZero() {
-		query = query.Where("last_event_at >= ?", filter.Since)
 	}
 	if !filter.Before.IsZero() {
 		if filter.BeforeID == "" {
@@ -95,6 +92,9 @@ func (store *Store) TrajectoryState(ctx context.Context, projectID, trajectoryID
 	}
 	current := state.New(trajectoryID, projectID)
 	if err := json.Unmarshal(row.State, current); err != nil {
+		return nil, err
+	}
+	if err := verifyStoredState(row, current); err != nil {
 		return nil, err
 	}
 	return current, nil
@@ -196,13 +196,15 @@ func (store *Store) VerifyTrajectory(ctx context.Context, projectID, trajectoryI
 	if err != nil || len(checkpoints) == 0 {
 		return trajectory.ChainReport{Status: trajectory.StatusIncomplete, Events: int64(len(events)), Error: "checkpoint_missing"}, nil
 	}
-	last := checkpoints[len(checkpoints)-1]
-	checkpoint := evidence.Checkpoint{
-		ID: last.ID, TrajectoryID: last.TrajectoryID, FromSeq: last.FromSeq, ToSeq: last.ToSeq,
-		MerkleRoot: last.MerkleRoot, Signature: last.Signature, PrevHash: last.PrevHash,
-		WitnessRef: last.WitnessRef, CreatedAt: last.CreatedAt,
+	converted := make([]evidence.Checkpoint, 0, len(checkpoints))
+	for _, checkpoint := range checkpoints {
+		converted = append(converted, evidence.Checkpoint{
+			ID: checkpoint.ID, TrajectoryID: checkpoint.TrajectoryID, FromSeq: checkpoint.FromSeq,
+			ToSeq: checkpoint.ToSeq, MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature,
+			PrevHash: checkpoint.PrevHash, WitnessRef: checkpoint.WitnessRef, CreatedAt: checkpoint.CreatedAt,
+		})
 	}
-	verification := evidence.VerifyRange(events, checkpoint, store.Secret)
+	verification := evidence.VerifyCheckpoints(events, converted, store.Secret)
 	if !verification.Valid {
 		return trajectory.ChainReport{Status: trajectory.StatusBroken, Events: int64(len(events)), Error: verification.Failures[0]}, nil
 	}
@@ -252,15 +254,11 @@ func (store *Store) RebuildTrajectory(ctx context.Context, projectID, trajectory
 			current = after
 			found := threat.EvaluateInvariants(before, after, &events[index])
 			findings = append(findings, found...)
-			findings = append(findings, checkedFindings(&events[index])...)
-			call, err := applyCallProjection(ctx, tx, calls, summary, events[index], after)
-			if err != nil {
+			findings = append(findings, projection.GateFindings(&events[index])...)
+			if err := projectEvent(ctx, tx, calls, summary, events[index], after); err != nil {
 				return err
 			}
-			if call != nil {
-				calls[call.ID] = call
-			}
-			for _, edge := range edgesFor(events[index]) {
+			for _, edge := range projection.Edges(events[index]) {
 				if _, err := tx.NewInsert().Model(&entity.Edge{TrajectoryID: edge.TrajectoryID, From: edge.From, To: edge.To, Relation: edge.Relation, EventID: edge.EventID, Confidence: edge.Confidence}).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 					return err
 				}
@@ -313,16 +311,17 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, trajectoryID 
 		return evidence.Bundle{}, errors.New("the trajectory has no checkpoint")
 	}
 	checkpoint := checkpoints[len(checkpoints)-1]
-	current, _ := store.TrajectoryState(ctx, projectID, trajectoryID)
+	current, err := store.TrajectoryState(ctx, projectID, trajectoryID)
+	if err != nil {
+		return evidence.Bundle{}, err
+	}
 	approvals := []evidence.Approval{}
-	if current != nil {
-		for _, approval := range current.Approvals {
-			approvals = append(approvals, evidence.Approval{ID: approval.ID, InvocationHash: approval.InvocationHash, State: approval.State, ExpiresAt: approval.ExpiresAt, ExecutionCount: approval.ExecutionCount})
-		}
+	for _, approval := range current.Approvals {
+		approvals = append(approvals, evidence.Approval{ID: approval.ID, InvocationHash: approval.InvocationHash, Approver: approval.Approver, State: approval.State, ExpiresAt: approval.ExpiresAt, ExecutionCount: approval.ExecutionCount})
 	}
 	sort.Slice(approvals, func(left, right int) bool { return approvals[left].ID < approvals[right].ID })
 	policy := evidence.Policy{}
-	if current != nil && current.PolicyVersion > 0 {
+	if current.PolicyVersion > 0 {
 		policy.Version, policy.Hash = current.PolicyVersion, current.PolicyHash
 		if version, err := store.PolicyVersion(ctx, projectID, current.PolicyVersion); err == nil {
 			policy.Rules = version.Document
@@ -330,7 +329,7 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, trajectoryID 
 	}
 	return evidence.Build(trajectoryID, events, bundleSegments, edges, current,
 		evidence.Checkpoint{ID: checkpoint.ID, TrajectoryID: checkpoint.TrajectoryID, FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq, MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature, PrevHash: checkpoint.PrevHash, WitnessRef: checkpoint.WitnessRef, CreatedAt: checkpoint.CreatedAt},
-		approvals, policy), nil
+		approvals, policy, store.Secret), nil
 }
 
 func (store *Store) AppendApproval(ctx context.Context, projectID, trajectoryID, actor, eventKind string, payload any) error {

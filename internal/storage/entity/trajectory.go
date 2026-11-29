@@ -42,9 +42,7 @@ type TrajectoryEvent struct {
 	OccurredAt    time.Time       `json:"occurred_at"`
 	Inputs        json.RawMessage `bun:"type:jsonb" json:"inputs"`
 	Outputs       json.RawMessage `bun:"type:jsonb" json:"outputs"`
-	Auth          json.RawMessage `bun:"type:jsonb" json:"auth,omitempty"`
 	Checks        json.RawMessage `bun:"type:jsonb" json:"checks"`
-	Obligations   json.RawMessage `bun:"type:jsonb" json:"obligations"`
 	Snapshot      json.RawMessage `bun:"type:jsonb" json:"snapshot,omitempty"`
 	Capture       json.RawMessage `bun:"type:jsonb" json:"capture"`
 	Payload       json.RawMessage `bun:"type:jsonb" json:"payload"`
@@ -77,8 +75,8 @@ type Blob struct {
 type Edge struct {
 	bun.BaseModel `bun:"table:edges,alias:e"`
 	TrajectoryID  string  `bun:",pk" json:"trajectory_id"`
-	From          string  `bun:",pk" json:"src"`
-	To            string  `bun:",pk" json:"dst"`
+	From          string  `bun:"column:src,pk" json:"src"`
+	To            string  `bun:"column:dst,pk" json:"dst"`
 	Relation      string  `bun:",pk" json:"relation"`
 	EventID       string  `json:"event_id"`
 	Confidence    float64 `json:"confidence"`
@@ -104,40 +102,37 @@ type TrajectoryStateRow struct {
 	StateHash     string          `json:"state_hash"`
 	HeadEvent     string          `json:"head_event"`
 	ProjectID     string          `json:"project_id"`
-	Goal          string          `json:"goal"`
-	Constraints   json.RawMessage `bun:"type:jsonb" json:"constraints"`
-	Labels        json.RawMessage `bun:"type:jsonb" json:"labels"`
-	Capabilities  json.RawMessage `bun:"type:jsonb" json:"capabilities"`
-	Obligations   json.RawMessage `bun:"type:jsonb" json:"obligations"`
-	Risk          json.RawMessage `bun:"type:jsonb" json:"risk"`
-	Coverage      float64         `json:"coverage"`
 	State         json.RawMessage `bun:"type:jsonb" json:"state"`
 	UpdatedAt     time.Time       `json:"updated_at"`
 }
 
 type Finding struct {
-	bun.BaseModel   `bun:"table:findings,alias:f"`
-	ID              string          `bun:",pk" json:"id" required:"true"`
-	ProjectID       string          `json:"project_id"`
-	TrajectoryID    string          `json:"trajectory_id"`
-	EventID         string          `json:"event_id"`
-	CallID          string          `json:"call_id"`
-	Fingerprint     string          `json:"fingerprint"`
-	Code            string          `json:"code"`
-	Origin          string          `json:"origin"`
-	Trust           string          `json:"trust"`
-	Sink            string          `json:"sink"`
-	Severity        string          `json:"severity"`
-	Confidence      float64         `json:"confidence"`
-	DetectorID      string          `json:"detector_id"`
-	DetectorVersion string          `json:"detector_version"`
-	Evidence        json.RawMessage `bun:"type:jsonb" json:"evidence"`
-	Attribution     json.RawMessage `bun:"type:jsonb" json:"attribution"`
-	Invariant       string          `json:"invariant"`
-	Transfer        string          `json:"transfer"`
-	Control         string          `json:"control"`
-	Segments        json.RawMessage `bun:"type:jsonb" json:"segments"`
-	CreatedAt       time.Time       `json:"created_at"`
+	bun.BaseModel    `bun:"table:findings,alias:f"`
+	ID               string          `bun:",pk" json:"id" required:"true"`
+	ProjectID        string          `json:"project_id"`
+	TrajectoryID     string          `json:"trajectory_id"`
+	EventID          string          `json:"event_id"`
+	CallID           string          `json:"call_id"`
+	Fingerprint      string          `json:"fingerprint"`
+	Code             string          `json:"code"`
+	Origin           string          `json:"origin"`
+	Trust            string          `json:"trust"`
+	Sink             string          `json:"sink"`
+	Axes             json.RawMessage `bun:"type:jsonb" json:"axes"`
+	Severity         string          `json:"severity"`
+	Confidence       float64         `json:"confidence"`
+	DetectorID       string          `json:"detector_id"`
+	DetectorVersion  string          `json:"detector_version"`
+	CatalogueVersion string          `json:"catalogue_version"`
+	TaxonomyVersion  string          `json:"taxonomy_version"`
+	Evidence         json.RawMessage `bun:"type:jsonb" json:"evidence"`
+	Attribution      json.RawMessage `bun:"type:jsonb" json:"attribution"`
+	Flow             json.RawMessage `bun:"type:jsonb" json:"flow"`
+	Invariant        string          `json:"invariant"`
+	Transfer         string          `json:"transfer"`
+	Control          string          `json:"control"`
+	Segments         json.RawMessage `bun:"type:jsonb" json:"segments"`
+	CreatedAt        time.Time       `json:"created_at"`
 }
 
 type DecisionModelConfig struct {

@@ -59,8 +59,6 @@ func NewEngine(registry *Registry) *Engine {
 
 func (engine *Engine) Version() string { return engine.registry.Version() }
 
-func (engine *Engine) Detectors() []Detector { return engine.detectors }
-
 func (engine *Engine) Evaluate(ctx context.Context, trace *observation.Trace, options Options) Result {
 	options = options.normalized()
 	result := Result{Findings: []Finding{}, Executed: []string{}, Skipped: []string{}, Errors: append([]string{}, options.CoverageErrors...)}

@@ -17,13 +17,7 @@ func (store *Store) RouteAliases(ctx context.Context, routeID string) ([]entity.
 	return aliases, nil
 }
 
-// RouteByAlias resolves an additional model name. Only an enabled, non-deleted route answers.
-func (store *Store) RouteByAlias(ctx context.Context, projectID, alias string) (*entity.Route, error) {
-	return store.routeByAliasInTransaction(ctx, store.DB, projectID, alias, true)
-}
-
-// routeByAliasInTransaction resolves an alias without requiring the route to be enabled; callers
-// that resolve for a client use ResolveRoute.
+// routeByAliasInTransaction resolves an additional model name. Only an enabled, non-deleted route answers.
 func (store *Store) routeByAliasInTransaction(ctx context.Context, db bun.IDB, projectID, alias string, enabledOnly bool) (*entity.Route, error) {
 	query := `SELECT r.* FROM route_aliases ra JOIN model_routes r ON r.id = ra.route_id AND r.deleted_at IS NULL
 		WHERE ra.project_id = ? AND ra.alias = ?`

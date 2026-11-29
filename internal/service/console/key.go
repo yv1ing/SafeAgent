@@ -75,7 +75,7 @@ func (service *KeyService) CreateKey(ctx context.Context, actor access.Actor, pr
 		return nil, access.Forbidden()
 	}
 	secret := keyPrefix + secure.Random(24)
-	key, err := service.store.CreateAgentKey(ctx, projectID, normalized.Label, secret, normalized.RequestsPerMinute, normalized.Concurrency, normalized.TrustLevel, normalized.Role)
+	key, err := service.store.CreateAgentKey(ctx, projectID, normalized.Label, secret, normalized.RequestsPerMinute, normalized.Concurrency, normalized.TrustLevel, normalized.Role, normalized.Enabled)
 	if err != nil {
 		return nil, access.Translate(err)
 	}

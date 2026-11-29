@@ -17,6 +17,7 @@ stop_gateway() {
 
 stop_gateway
 stop_lab_process "$LAB_RUNTIME/faults/fault-server.pid"
+stop_lab_process "$LAB_RUNTIME/approval/fault-server.pid"
 
 down=(down --volumes --remove-orphans)
 if [ "${PURGE:-0}" = "1" ]; then
