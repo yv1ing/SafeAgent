@@ -125,9 +125,6 @@ func (state *call) recordRedactionBlock(code, reason string) {
 
 func (state *call) recordGate(gate string, decision policy.DecisionResult, blockedCall, terminal bool, checks []trajectory.Check) {
 	metrics.GateDecisions.Inc()
-	if blockedCall {
-		metrics.Blocked.Inc()
-	}
 	severity := decision.Severity
 	if severity == "" {
 		severity = threat.SeverityMedium

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/llm/codec"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
@@ -47,6 +48,9 @@ func (pipeline *Pipeline) refuse(state *call, kind model.Format, writer Writer, 
 func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *entity.Model) error {
 	record := state.recorder.Call()
 	settled := settlementFor(failure, state.lane)
+	if settled.outcome == classify.OutcomeBlocked {
+		metrics.Blocked.Inc()
+	}
 	record.Outcome = settled.outcome
 	record.Attempts = state.attempts
 	record.DurationMilliseconds = int(time.Since(state.started).Milliseconds())

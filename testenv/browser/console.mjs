@@ -130,6 +130,7 @@ const L = {
 const stamp = Date.now();
 const startedAt = Date.now();
 const failures = [];
+const trafficSkips = [];
 let steps = 0;
 let recording = false;
 const allowedResponses = [];
@@ -967,6 +968,9 @@ async function trafficChecks() {
     console.log(
       'traffic: the lab has no calls (no upstream configured); asserting empty states and skipping call and trajectory checks',
     );
+    trafficSkips.push(
+      'the lab project has no calls, so the filters, call detail, trajectory and monitor data checks were not asserted',
+    );
     await step('calls empty state', async () => {
       await goto(`/projects/${labProjectId}/calls`);
       await expectText(L.noCalls);
@@ -1190,6 +1194,7 @@ try {
     duration_ms: Date.now() - startedAt,
     steps,
     failures,
+    trafficSkips,
   };
   fs.writeFileSync(`${shots}/report.json`, JSON.stringify(report, null, 2));
   await browser.close();

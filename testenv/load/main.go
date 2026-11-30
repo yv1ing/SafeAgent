@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,6 +33,10 @@ const (
 	defaultMaxTokens = 16
 	maxBodyBytes     = 4 << 20
 	maxErrorSample   = 240
+	bootstrapSamples = 2000
+	bootstrapSeed    = 42
+	ciLow            = 0.05
+	ciHigh           = 0.95
 )
 
 type runConfig struct {
@@ -50,6 +55,17 @@ type runConfig struct {
 	maxTokens   int
 	timeout     time.Duration
 	reportPath  string
+	peerReport  string
+	peer        targetConfig
+	pairBlock   int
+}
+
+type targetConfig struct {
+	endpoint string
+	model    string
+	protocol string
+	auth     string
+	key      string
 }
 
 type outcome struct {
@@ -67,6 +83,8 @@ type result struct {
 	started time.Time
 	latency time.Duration
 	outcome outcome
+	side    int
+	block   int
 }
 
 type latency struct {
@@ -79,6 +97,18 @@ type latency struct {
 	StdDev float64 `json:"stddev_ms"`
 }
 
+type interval struct {
+	Low  float64 `json:"low_ms"`
+	High float64 `json:"high_ms"`
+}
+
+type latencyInterval struct {
+	Mean interval `json:"mean"`
+	P50  interval `json:"p50"`
+	P95  interval `json:"p95"`
+	P99  interval `json:"p99"`
+}
+
 type usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
@@ -89,6 +119,18 @@ type hostInfo struct {
 	Arch   string `json:"arch"`
 	NumCPU int    `json:"num_cpu"`
 	Go     string `json:"go_version"`
+}
+
+type pairedReport struct {
+	Block             int      `json:"block"`
+	Blocks            int      `json:"blocks"`
+	MeanDeltaMS       float64  `json:"mean_delta_ms"`
+	MeanDeltaCI       interval `json:"mean_delta_ci90"`
+	P95DeltaMS        float64  `json:"p95_delta_ms"`
+	P99DeltaMS        float64  `json:"p99_delta_ms"`
+	PeerFirstHalfP95  float64  `json:"peer_first_half_p95_ms"`
+	PeerSecondHalfP95 float64  `json:"peer_second_half_p95_ms"`
+	DriftRatio        float64  `json:"drift_ratio"`
 }
 
 type loadReport struct {
@@ -114,13 +156,24 @@ type loadReport struct {
 	StatusCounts    map[string]int      `json:"status_counts"`
 	ErrorSamples    map[string][]string `json:"error_samples"`
 	LatencyMS       latency             `json:"latency_ms"`
+	LatencyCI       latencyInterval     `json:"latency_ci90_ms"`
+	LatencyCV       float64             `json:"latency_cv"`
 	FirstTokenMS    latency             `json:"first_token_ms"`
+	FirstTokenCI    latencyInterval     `json:"first_token_ci90_ms"`
 	ThroughputRPS   float64             `json:"throughput_rps"`
 	TokensPerSecond float64             `json:"tokens_per_second"`
 	FirstHalfP95MS  float64             `json:"first_half_p95_ms"`
 	SecondHalfP95MS float64             `json:"second_half_p95_ms"`
 	Usage           usage               `json:"usage"`
+	UsageSamples    int                 `json:"usage_samples"`
+	UsageMissing    int                 `json:"usage_missing"`
 	Host            hostInfo            `json:"host"`
+	// LatencySamplesMS and FirstTokenSamplesMS are raw per-request values, kept so the comparator
+	// can build confidence intervals instead of trusting a single sample.
+	LatencySamplesMS    []float64     `json:"latency_samples_ms,omitempty"`
+	FirstTokenSamplesMS []float64     `json:"first_token_samples_ms,omitempty"`
+	Paired              *pairedReport `json:"paired,omitempty"`
+	Peer                *loadReport   `json:"peer,omitempty"`
 }
 
 func main() {
@@ -140,17 +193,27 @@ func run(args []string) int {
 	apiVersion := fs.String("api-version", "v1beta", "Gemini API version for a base URL")
 	stream := fs.Bool("stream", false, "use a streaming response")
 	noThinking := fs.Bool("no-thinking", true, "disable provider reasoning for a text-only load")
-	requests := fs.Int("requests", defaultRequests, "measured requests")
+	requests := fs.Int("requests", defaultRequests, "measured requests per target")
 	concurrency := fs.Int("concurrency", defaultWorkers, "concurrent workers")
-	warmup := fs.Int("warmup", defaultWarmup, "sequential warm-up requests")
+	warmup := fs.Int("warmup", defaultWarmup, "sequential warm-up requests per target")
 	maxTokens := fs.Int("max-tokens", defaultMaxTokens, "completion token cap")
 	timeout := fs.Duration("timeout", 90*time.Second, "per-request timeout")
 	prompt := fs.String("prompt", defaultPrompt, "user prompt")
 	reportPath := fs.String("report", "", "write the JSON report to this path")
+	peerEndpoint := fs.String("peer-endpoint", "", "second endpoint measured interleaved with the first")
+	peerModel := fs.String("peer-model", "", "model name for the second endpoint")
+	peerProtocol := fs.String("peer-protocol", "", "protocol for the second endpoint; defaults to the first")
+	peerAuth := fs.String("peer-auth", "", "auth for the second endpoint; derived when empty")
+	peerReport := fs.String("peer-report", "", "report path for the second endpoint")
+	pairBlock := fs.Int("pair-block", 5, "requests per interleaved block")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	key := os.Getenv("SAFEAGENT_LOAD_KEY")
+	peerKey := os.Getenv("SAFEAGENT_LOAD_PEER_KEY")
+	if peerKey == "" {
+		peerKey = key
+	}
 	if key == "" {
 		fmt.Fprintln(os.Stderr, "SAFEAGENT_LOAD_KEY is required")
 		return 2
@@ -164,56 +227,95 @@ func run(args []string) int {
 		return 2
 	}
 	if *auth == "" {
-		switch *protocol {
-		case "messages":
-			*auth = "anthropic"
-		case "gemini":
-			*auth = "gemini"
-		default:
-			*auth = "bearer"
-		}
+		*auth = defaultAuth(*protocol)
 	}
-	cfg := runConfig{
+	config := runConfig{
 		label: *label, endpoint: *endpoint, model: *model, protocol: *protocol, auth: *auth,
 		apiVersion: *apiVersion, prompt: *prompt, stream: *stream, noThinking: *noThinking, requests: *requests,
 		concurrency: *concurrency, warmup: *warmup, maxTokens: *maxTokens,
-		timeout: *timeout, reportPath: *reportPath,
+		timeout: *timeout, reportPath: *reportPath, peerReport: *peerReport, pairBlock: *pairBlock,
 	}
-	report, err := measure(cfg, key)
+	if *peerEndpoint != "" {
+		if *peerModel == "" || *peerReport == "" {
+			fmt.Fprintln(os.Stderr, "peer-model and peer-report are required with peer-endpoint")
+			return 2
+		}
+		if *pairBlock < 1 {
+			fmt.Fprintln(os.Stderr, "pair-block must be at least one")
+			return 2
+		}
+		if *peerProtocol == "" {
+			*peerProtocol = *protocol
+		}
+		if *peerAuth == "" {
+			*peerAuth = defaultAuth(*peerProtocol)
+		}
+		config.peer = targetConfig{
+			endpoint: *peerEndpoint, model: *peerModel, protocol: *peerProtocol, auth: *peerAuth, key: peerKey,
+		}
+	}
+	if config.peer.endpoint == "" {
+		report, err := measure(config, key)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if err := writeReport(*reportPath, report); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		printReport(report)
+		return 0
+	}
+	primary, peer, err := measurePaired(config, key)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if err := writeReport(*reportPath, report); err != nil {
+	if err := writeReport(config.reportPath, *primary); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	printReport(report)
+	if err := writeReport(config.peerReport, *peer); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	printReport(*primary.Peer)
+	printReport(*primary)
+	if primary.Paired != nil {
+		fmt.Printf("paired: %d blocks of %d requests, mean delta %+.1f ms (90%% CI %+.1f..%+.1f), peer drift %.0f%%\n",
+			primary.Paired.Blocks, primary.Paired.Block,
+			primary.Paired.MeanDeltaMS, primary.Paired.MeanDeltaCI.Low, primary.Paired.MeanDeltaCI.High,
+			primary.Paired.DriftRatio*100)
+	}
 	return 0
 }
 
-func measure(cfg runConfig, key string) (loadReport, error) {
-	body, err := json.Marshal(requestBody(cfg))
-	if err != nil {
-		return loadReport{}, err
+func defaultAuth(protocol string) string {
+	switch protocol {
+	case "messages":
+		return "anthropic"
+	case "gemini":
+		return "gemini"
+	default:
+		return "bearer"
 	}
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns:          cfg.concurrency * 2,
-		MaxIdleConnsPerHost:   cfg.concurrency,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		ForceAttemptHTTP2:     true,
-	}
-	client := &http.Client{Transport: transport}
-	endpoint := endpointFor(cfg)
+}
 
-	for i := 0; i < cfg.warmup; i++ {
+func primaryTarget(config runConfig, key string) targetConfig {
+	return targetConfig{
+		endpoint: config.endpoint, model: config.model, protocol: config.protocol,
+		auth: config.auth, key: key,
+	}
+}
+
+func measure(config runConfig, key string) (loadReport, error) {
+	target := primaryTarget(config, key)
+	client, body := requestContext(config, target)
+	for i := 0; i < config.warmup; i++ {
 		var res result
 		for attempt := 0; attempt < 5; attempt++ {
-			res = call(client, cfg, endpoint, key, body)
+			res = call(client, config, target, body)
 			if res.outcome.ok || (res.outcome.kind != "network" && res.outcome.kind != "timeout") {
 				break
 			}
@@ -223,48 +325,156 @@ func measure(cfg runConfig, key string) (loadReport, error) {
 			return loadReport{}, fmt.Errorf("warm-up request %d failed after retries: %s %s", i+1, res.outcome.kind, res.outcome.detail)
 		}
 	}
+	startedAt := time.Now()
+	results, busy := runBatch(client, config, target, body, config.requests, config.concurrency, 0, 0)
+	elapsed := time.Since(startedAt)
+	return summarize(config, target, config.requests, startedAt, elapsed, busy, results, nil), nil
+}
+
+func measurePaired(config runConfig, key string) (*loadReport, *loadReport, error) {
+	primary := primaryTarget(config, key)
+	peer := config.peer
+	primaryClient, primaryBody := requestContext(config, primary)
+	peerClient, peerBody := requestContext(config, peer)
+
+	for i := 0; i < config.warmup; i++ {
+		for _, pair := range []struct {
+			client *http.Client
+			target targetConfig
+			body   []byte
+		}{{peerClient, peer, peerBody}, {primaryClient, primary, primaryBody}} {
+			res := call(pair.client, config, pair.target, pair.body)
+			if !res.outcome.ok {
+				return nil, nil, fmt.Errorf("warm-up request %d failed: %s %s", i+1, res.outcome.kind, res.outcome.detail)
+			}
+		}
+	}
 
 	startedAt := time.Now()
+	blockSize := config.pairBlock
+	blocks := (config.requests + blockSize - 1) / blockSize
+	primaryResults := make([]result, 0, config.requests)
+	peerResults := make([]result, 0, config.requests)
+	primaryBusy := time.Duration(0)
+	peerBusy := time.Duration(0)
+	remaining := config.requests
+	for index := 0; index < blocks; index++ {
+		count := blockSize
+		if remaining < count {
+			count = remaining
+		}
+		remaining -= count
+		order := []int{1, 0}
+		if index%2 == 1 {
+			order = []int{0, 1}
+		}
+		for _, side := range order {
+			if side == 1 {
+				batch, busy := runBatch(peerClient, config, peer, peerBody, count, config.concurrency, index, 1)
+				peerResults = append(peerResults, batch...)
+				peerBusy += busy
+				continue
+			}
+			batch, busy := runBatch(primaryClient, config, primary, primaryBody, count, config.concurrency, index, 0)
+			primaryResults = append(primaryResults, batch...)
+			primaryBusy += busy
+		}
+	}
+	primarySpan := spanOf(primaryResults)
+	peerSpan := spanOf(peerResults)
+	primaryReport := summarize(config, primary, config.requests, startedAt, primarySpan, primaryBusy, primaryResults, nil)
+	peerReport := summarize(config, peer, config.requests, startedAt, peerSpan, peerBusy, peerResults, nil)
+	primaryReport.Paired = pairedStats(config, primaryResults, peerResults, &peerReport)
+	primaryReport.Peer = &peerReport
+	return &primaryReport, &peerReport, nil
+}
+
+func spanOf(results []result) time.Duration {
+	if len(results) == 0 {
+		return 0
+	}
+	first := results[0].started
+	last := results[0].started.Add(results[0].latency)
+	for _, res := range results[1:] {
+		if res.started.Before(first) {
+			first = res.started
+		}
+		if end := res.started.Add(res.latency); end.After(last) {
+			last = end
+		}
+	}
+	return last.Sub(first)
+}
+
+// runBatch runs count requests with at most limit concurrent workers. The worker count never
+// exceeds the batch, so a small final block does not distort the concurrency of the run.
+func runBatch(client *http.Client, config runConfig, target targetConfig, body []byte, count, limit, block, side int) ([]result, time.Duration) {
+	workers := limit
+	if count < workers {
+		workers = count
+	}
 	jobs := make(chan int)
-	results := make(chan result, cfg.requests)
+	results := make(chan result, count)
 	var wg sync.WaitGroup
-	wg.Add(cfg.concurrency)
-	for i := 0; i < cfg.concurrency; i++ {
+	wg.Add(workers)
+	started := time.Now()
+	for i := 0; i < workers; i++ {
 		go func() {
 			defer wg.Done()
 			for range jobs {
-				results <- call(client, cfg, endpoint, key, body)
+				res := call(client, config, target, body)
+				res.block = block
+				res.side = side
+				results <- res
 			}
 		}()
 	}
-	for i := 0; i < cfg.requests; i++ {
+	for i := 0; i < count; i++ {
 		jobs <- i
 	}
 	close(jobs)
 	wg.Wait()
 	close(results)
-
-	elapsed := time.Since(startedAt)
-	all := make([]result, 0, cfg.requests)
+	busy := time.Since(started)
+	collected := make([]result, 0, count)
 	for res := range results {
-		all = append(all, res)
+		collected = append(collected, res)
 	}
-	return summarize(cfg, startedAt, elapsed, all), nil
+	return collected, busy
 }
 
-func endpointFor(cfg runConfig) string {
-	endpoint := strings.ReplaceAll(cfg.endpoint, "{model}", cfg.model)
-	if cfg.protocol == "gemini" {
+func requestContext(config runConfig, target targetConfig) (*http.Client, []byte) {
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns:          config.concurrency * 2,
+		MaxIdleConnsPerHost:   config.concurrency,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		ForceAttemptHTTP2:     true,
+	}
+	client := &http.Client{Transport: transport}
+	body, err := json.Marshal(requestBody(config, target))
+	if err != nil {
+		panic(err)
+	}
+	return client, body
+}
+
+func endpointFor(config runConfig, target targetConfig) string {
+	endpoint := strings.ReplaceAll(target.endpoint, "{model}", target.model)
+	if target.protocol == "gemini" {
 		if strings.HasSuffix(endpoint, "/") {
 			endpoint = strings.TrimRight(endpoint, "/")
 		}
 		if !strings.Contains(endpoint, ":generateContent") && !strings.Contains(endpoint, ":streamGenerateContent") {
 			action := ":generateContent"
-			if cfg.stream {
+			if config.stream {
 				action = ":streamGenerateContent?alt=sse"
 			}
-			endpoint += "/" + cfg.model + action
-		} else if cfg.stream && !strings.Contains(endpoint, "alt=sse") {
+			endpoint += "/" + target.model + action
+		} else if config.stream && !strings.Contains(endpoint, "alt=sse") {
 			separator := "?"
 			if strings.Contains(endpoint, "?") {
 				separator = "&"
@@ -275,71 +485,75 @@ func endpointFor(cfg runConfig) string {
 	return endpoint
 }
 
-func requestBody(cfg runConfig) map[string]any {
-	switch cfg.protocol {
+func requestBody(config runConfig, target targetConfig) map[string]any {
+	switch target.protocol {
 	case "responses":
 		body := map[string]any{
-			"model": cfg.model, "input": cfg.prompt, "max_output_tokens": cfg.maxTokens,
-			"temperature": 0, "stream": cfg.stream,
+			"model": target.model, "input": config.prompt, "max_output_tokens": config.maxTokens,
+			"temperature": 0, "stream": config.stream,
 		}
-		if cfg.noThinking {
+		if config.noThinking {
 			body["reasoning"] = map[string]any{"effort": "none"}
 		}
 		return body
 	case "messages":
 		body := map[string]any{
-			"model": cfg.model, "max_tokens": cfg.maxTokens, "temperature": 0, "stream": cfg.stream,
-			"messages": []map[string]string{{"role": "user", "content": cfg.prompt}},
+			"model": target.model, "max_tokens": config.maxTokens, "temperature": 0, "stream": config.stream,
+			"messages": []map[string]string{{"role": "user", "content": config.prompt}},
 		}
-		if cfg.noThinking {
+		if config.noThinking {
 			body["thinking"] = map[string]any{"type": "disabled"}
 		}
 		return body
 	case "gemini":
-		config := map[string]any{"maxOutputTokens": cfg.maxTokens, "temperature": 0}
-		if cfg.noThinking {
-			config["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
+		generationConfig := map[string]any{"maxOutputTokens": config.maxTokens, "temperature": 0}
+		if config.noThinking {
+			generationConfig["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
 		}
 		return map[string]any{
-			"contents":         []map[string]any{{"role": "user", "parts": []map[string]string{{"text": cfg.prompt}}}},
-			"generationConfig": config,
+			"contents":         []map[string]any{{"role": "user", "parts": []map[string]string{{"text": config.prompt}}}},
+			"generationConfig": generationConfig,
 		}
 	default:
 		body := map[string]any{
-			"model": cfg.model, "messages": []map[string]string{{"role": "user", "content": cfg.prompt}},
-			"max_tokens": cfg.maxTokens, "temperature": 0, "stream": cfg.stream,
+			"model": target.model, "messages": []map[string]string{{"role": "user", "content": config.prompt}},
+			"max_tokens": config.maxTokens, "temperature": 0, "stream": config.stream,
 		}
-		if cfg.noThinking {
+		if config.noThinking {
 			body["thinking"] = map[string]any{"type": "disabled"}
 		}
-		if cfg.stream {
+		if config.stream {
 			body["stream_options"] = map[string]bool{"include_usage": true}
 		}
 		return body
 	}
 }
 
-func call(client *http.Client, cfg runConfig, endpoint, key string, body []byte) result {
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout)
+func call(client *http.Client, config runConfig, target targetConfig, body []byte) result {
+	ctx, cancel := context.WithTimeout(context.Background(), config.timeout)
 	defer cancel()
+	endpoint := endpointFor(config, target)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return result{started: time.Now(), outcome: outcome{kind: "request", detail: err.Error()}}
 	}
-	switch cfg.auth {
+	// A POST is not idempotent. Clearing GetBody stops net/http from silently replaying it on a
+	// connection error, which would put a second gateway call behind one counted measurement.
+	request.GetBody = nil
+	switch target.auth {
 	case "anthropic":
-		request.Header.Set("x-api-key", key)
+		request.Header.Set("x-api-key", target.key)
 		request.Header.Set("anthropic-version", "2023-06-01")
 	case "gemini":
-		request.Header.Set("x-goog-api-key", key)
+		request.Header.Set("x-goog-api-key", target.key)
 	default:
-		request.Header.Set("Authorization", "Bearer "+key)
+		request.Header.Set("Authorization", "Bearer "+target.key)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "safeagent-load/1")
 
 	started := time.Now()
-	resp, err := client.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		kind := "network"
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -347,21 +561,21 @@ func call(client *http.Client, cfg runConfig, endpoint, key string, body []byte)
 		}
 		return result{started: started, latency: time.Since(started), outcome: outcome{kind: kind, detail: err.Error()}}
 	}
-	defer resp.Body.Close()
+	defer response.Body.Close()
 
-	parsed := outcome{status: resp.StatusCode}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		parsed.kind = statusKind(resp.StatusCode)
-		parsed.detail = readError(resp.Body)
+	parsed := outcome{status: response.StatusCode}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		parsed.kind = statusKind(response.StatusCode)
+		parsed.detail = readError(response.Body)
 		return result{started: started, latency: time.Since(started), outcome: parsed}
 	}
 	validatorStarted := time.Now()
-	if cfg.stream {
-		parsed = validateStream(cfg.protocol, resp.Body)
+	if config.stream {
+		parsed = validateStream(target.protocol, response.Body)
 	} else {
-		parsed = validateJSON(cfg.protocol, resp.Body)
+		parsed = validateJSON(target.protocol, response.Body)
 	}
-	parsed.status = resp.StatusCode
+	parsed.status = response.StatusCode
 	latency := time.Since(started)
 	if parsed.firstToken == 0 {
 		parsed.firstToken = latency
@@ -581,20 +795,22 @@ func validateStream(protocol string, body io.Reader) outcome {
 	return outcome{ok: true, empty: !sawText, promptTokens: promptTokens, completionTokens: completionTokens, firstToken: firstToken}
 }
 
-func summarize(cfg runConfig, startedAt time.Time, elapsed time.Duration, all []result) loadReport {
+func summarize(config runConfig, target targetConfig, expected int, startedAt time.Time, span, busy time.Duration, all []result, paired *pairedReport) loadReport {
 	report := loadReport{
-		Label: cfg.label, Protocol: cfg.protocol, Auth: cfg.auth, Endpoint: sanitizeEndpoint(endpointFor(cfg)),
-		Model: cfg.model, Prompt: cfg.prompt, MaxTokens: cfg.maxTokens, Stream: cfg.stream, NoThinking: cfg.noThinking,
-		Requests: cfg.requests, Concurrency: cfg.concurrency, Warmup: cfg.warmup,
-		StartedAt: startedAt, DurationSeconds: round(elapsed.Seconds(), 3),
+		Label: config.label, Protocol: target.protocol, Auth: target.auth,
+		Endpoint: sanitizeEndpoint(endpointFor(config, target)),
+		Model:    target.model, Prompt: config.prompt, MaxTokens: config.maxTokens, Stream: config.stream,
+		NoThinking: config.noThinking, Requests: expected, Concurrency: config.concurrency, Warmup: config.warmup,
+		StartedAt: startedAt, DurationSeconds: round(span.Seconds(), 3),
 		ErrorCounts: map[string]int{}, StatusCounts: map[string]int{}, ErrorSamples: map[string][]string{},
-		Host: hostInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, NumCPU: runtime.NumCPU(), Go: runtime.Version()},
+		Host:   hostInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, NumCPU: runtime.NumCPU(), Go: runtime.Version()},
+		Paired: paired,
 	}
 	latencies := make([]float64, 0, len(all))
 	firstTokens := make([]float64, 0, len(all))
 	first := make([]float64, 0, len(all))
 	second := make([]float64, 0, len(all))
-	mid := startedAt.Add(elapsed / 2)
+	mid := startedAt.Add(span / 2)
 	for _, res := range all {
 		if res.outcome.empty {
 			report.EmptyText++
@@ -613,6 +829,11 @@ func summarize(cfg runConfig, startedAt time.Time, elapsed time.Duration, all []
 		report.Succeeded++
 		report.Usage.PromptTokens += res.outcome.promptTokens
 		report.Usage.CompletionTokens += res.outcome.completionTokens
+		if res.outcome.promptTokens > 0 || res.outcome.completionTokens > 0 {
+			report.UsageSamples++
+		} else {
+			report.UsageMissing++
+		}
 		ms := float64(res.latency) / float64(time.Millisecond)
 		latencies = append(latencies, ms)
 		firstTokens = append(firstTokens, float64(res.outcome.firstToken)/float64(time.Millisecond))
@@ -625,17 +846,161 @@ func summarize(cfg runConfig, startedAt time.Time, elapsed time.Duration, all []
 	if len(all) > 0 {
 		report.SuccessRate = round(float64(report.Succeeded)/float64(len(all)), 4)
 	}
-	if elapsed > 0 {
-		report.ThroughputRPS = round(float64(len(all))/elapsed.Seconds(), 3)
-		report.TokensPerSecond = round(float64(report.Usage.CompletionTokens)/elapsed.Seconds(), 3)
+	if busy > 0 {
+		report.ThroughputRPS = round(float64(report.Succeeded)/busy.Seconds(), 3)
+		report.TokensPerSecond = round(float64(report.Usage.CompletionTokens)/busy.Seconds(), 3)
 	}
 	report.LatencyMS = latencyFor(latencies)
 	report.FirstTokenMS = latencyFor(firstTokens)
-	sort.Float64s(first)
-	sort.Float64s(second)
+	report.LatencyCV = dispersion(latencies)
+	report.LatencyCI = latencyIntervalFor(latencies)
+	report.FirstTokenCI = latencyIntervalFor(firstTokens)
+	report.LatencySamplesMS = roundedSamples(latencies)
+	report.FirstTokenSamplesMS = roundedSamples(firstTokens)
 	report.FirstHalfP95MS = percentile(first, 95)
 	report.SecondHalfP95MS = percentile(second, 95)
 	return report
+}
+
+func roundedSamples(values []float64) []float64 {
+	if len(values) == 0 {
+		return nil
+	}
+	samples := make([]float64, len(values))
+	for index, value := range values {
+		samples[index] = round(value, 3)
+	}
+	return samples
+}
+
+func dispersion(values []float64) float64 {
+	if len(values) < 2 {
+		return 0
+	}
+	var sum float64
+	for _, value := range values {
+		sum += value
+	}
+	mean := sum / float64(len(values))
+	if mean == 0 {
+		return 0
+	}
+	var variance float64
+	for _, value := range values {
+		delta := value - mean
+		variance += delta * delta
+	}
+	return round(math.Sqrt(variance/float64(len(values)))/mean, 4)
+}
+
+func latencyIntervalFor(values []float64) latencyInterval {
+	return latencyInterval{
+		Mean: intervalFor(values, meanOf),
+		P50:  intervalFor(values, func(sample []float64) float64 { return percentile(sample, 50) }),
+		P95:  intervalFor(values, func(sample []float64) float64 { return percentile(sample, 95) }),
+		P99:  intervalFor(values, func(sample []float64) float64 { return percentile(sample, 99) }),
+	}
+}
+
+func meanOf(values []float64) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, value := range values {
+		sum += value
+	}
+	return sum / float64(len(values))
+}
+
+// intervalFor resamples one sample with replacement and returns the 90 percent interval of the
+// statistic, so the comparator can distinguish a changed gateway from provider noise.
+func intervalFor(values []float64, statistic func([]float64) float64) interval {
+	if len(values) == 0 {
+		return interval{}
+	}
+	point := round(statistic(values), 3)
+	if len(values) < 2 {
+		return interval{Low: point, High: point}
+	}
+	random := rand.New(rand.NewSource(bootstrapSeed))
+	resampled := make([]float64, bootstrapSamples)
+	buffer := make([]float64, len(values))
+	for index := 0; index < bootstrapSamples; index++ {
+		for position := range buffer {
+			buffer[position] = values[random.Intn(len(values))]
+		}
+		resampled[index] = statistic(buffer)
+	}
+	sort.Float64s(resampled)
+	low := resampled[int(math.Floor(ciLow*float64(len(resampled))))]
+	high := resampled[int(math.Ceil(ciHigh*float64(len(resampled))))-1]
+	return interval{Low: round(low, 3), High: round(high, 3)}
+}
+
+func pairedStats(config runConfig, primary, peer []result, peerReport *loadReport) *pairedReport {
+	if len(primary) == 0 || len(peer) == 0 {
+		return nil
+	}
+	blocks := 0
+	for _, res := range primary {
+		if res.block+1 > blocks {
+			blocks = res.block + 1
+		}
+	}
+	primaryMeans := make([]float64, blocks)
+	peerMeans := make([]float64, blocks)
+	primaryCounts := make([]int, blocks)
+	peerCounts := make([]int, blocks)
+	for _, res := range primary {
+		if !res.outcome.ok {
+			continue
+		}
+		primaryMeans[res.block] += float64(res.latency) / float64(time.Millisecond)
+		primaryCounts[res.block]++
+	}
+	for _, res := range peer {
+		if !res.outcome.ok {
+			continue
+		}
+		peerMeans[res.block] += float64(res.latency) / float64(time.Millisecond)
+		peerCounts[res.block]++
+	}
+	deltas := make([]float64, 0, blocks)
+	var deltaSum float64
+	for block := 0; block < blocks; block++ {
+		if primaryCounts[block] == 0 || peerCounts[block] == 0 {
+			continue
+		}
+		delta := primaryMeans[block]/float64(primaryCounts[block]) - peerMeans[block]/float64(peerCounts[block])
+		deltas = append(deltas, delta)
+		deltaSum += delta
+	}
+	report := &pairedReport{Block: config.pairBlock, Blocks: blocks}
+	if len(deltas) > 0 {
+		report.MeanDeltaMS = round(deltaSum/float64(len(deltas)), 3)
+		report.MeanDeltaCI = intervalFor(deltas, meanOf)
+	}
+	primaryLatencies := sampleLatencies(primary)
+	peerLatencies := sampleLatencies(peer)
+	report.P95DeltaMS = round(percentile(primaryLatencies, 95)-percentile(peerLatencies, 95), 3)
+	report.P99DeltaMS = round(percentile(primaryLatencies, 99)-percentile(peerLatencies, 99), 3)
+	report.PeerFirstHalfP95 = peerReport.FirstHalfP95MS
+	report.PeerSecondHalfP95 = peerReport.SecondHalfP95MS
+	if report.PeerFirstHalfP95 > 0 {
+		report.DriftRatio = round(math.Abs(report.PeerSecondHalfP95-report.PeerFirstHalfP95)/report.PeerFirstHalfP95, 4)
+	}
+	return report
+}
+
+func sampleLatencies(results []result) []float64 {
+	values := make([]float64, 0, len(results))
+	for _, res := range results {
+		if res.outcome.ok {
+			values = append(values, float64(res.latency)/float64(time.Millisecond))
+		}
+	}
+	return values
 }
 
 func latencyFor(values []float64) latency {
@@ -643,11 +1008,7 @@ func latencyFor(values []float64) latency {
 		return latency{}
 	}
 	sort.Float64s(values)
-	var sum float64
-	for _, value := range values {
-		sum += value
-	}
-	mean := sum / float64(len(values))
+	mean := meanOf(values)
 	var variance float64
 	for _, value := range values {
 		delta := value - mean
@@ -668,14 +1029,16 @@ func percentile(values []float64, p float64) float64 {
 	if len(values) == 0 {
 		return 0
 	}
-	index := int(math.Ceil(p/100*float64(len(values)))) - 1
+	sorted := append([]float64(nil), values...)
+	sort.Float64s(sorted)
+	index := int(math.Ceil(p/100*float64(len(sorted)))) - 1
 	if index < 0 {
 		index = 0
 	}
-	if index >= len(values) {
-		index = len(values) - 1
+	if index >= len(sorted) {
+		index = len(sorted) - 1
 	}
-	return round(values[index], 2)
+	return round(sorted[index], 2)
 }
 
 func round(value float64, places int) float64 {
@@ -699,8 +1062,9 @@ func printReport(report loadReport) {
 	if report.EmptyText > 0 {
 		empty = fmt.Sprintf(", %d provider completions without text", report.EmptyText)
 	}
-	fmt.Printf("%s: %d/%d succeeded, p95 %.0f ms, first token p95 %.0f ms, %.2f req/s, errors %v%s\n",
-		report.Label, report.Succeeded, report.Requests, report.LatencyMS.P95, report.FirstTokenMS.P95,
+	fmt.Printf("%s: %d/%d succeeded, p95 %.0f ms (CI %.0f..%.0f), first token p95 %.0f ms, %.2f req/s, errors %v%s\n",
+		report.Label, report.Succeeded, report.Requests, report.LatencyMS.P95,
+		report.LatencyCI.P95.Low, report.LatencyCI.P95.High, report.FirstTokenMS.P95,
 		report.ThroughputRPS, report.ErrorCounts, empty)
 }
 
@@ -735,8 +1099,21 @@ func intOf(object map[string]any, key string) int {
 type thresholds struct {
 	maxP95Ratio      float64
 	maxP95AddMS      float64
+	maxP99Ratio      float64
+	maxP99AddMS      float64
+	maxFirstTokenAdd float64
 	minThroughput    float64
 	maxErrorDeltaPct float64
+	maxTokenDelta    float64
+	tokenDeltaMin    int
+	maxUsageMissing  float64
+	ciSlack          float64
+	maxDriftRatio    float64
+	driftFloorMS     float64
+	minRequests      int
+	requireCI        bool
+	requireUsage     bool
+	requirePaired    bool
 }
 
 type check struct {
@@ -749,9 +1126,22 @@ func compare(args []string) int {
 	fs := flag.NewFlagSet("compare", flag.ExitOnError)
 	maxP95Ratio := fs.Float64("max-p95-ratio", 1.20, "candidate p95 divided by baseline p95")
 	maxP95AddMS := fs.Float64("max-p95-add-ms", 100, "allowed p95 addition in milliseconds")
+	maxP99Ratio := fs.Float64("max-p99-ratio", 1.50, "candidate p99 divided by baseline p99")
+	maxP99AddMS := fs.Float64("max-p99-add-ms", 500, "allowed p99 addition in milliseconds")
+	maxFirstTokenAdd := fs.Float64("max-first-token-add-ms", 250, "allowed first-token p95 addition in milliseconds")
 	minThroughput := fs.Float64("min-throughput-ratio", 0.90, "candidate throughput divided by baseline")
 	maxErrorDelta := fs.Float64("max-error-delta-pp", 0.5, "allowed error-rate increase in percentage points")
-	hardPerformance := fs.Bool("hard-performance", false, "fail on p95 and throughput thresholds; the quick smoke only reports them")
+	maxTokenDelta := fs.Float64("max-token-delta-ratio", 0.15, "allowed relative difference in completion tokens")
+	tokenDeltaMin := fs.Int("token-delta-min-tokens", 5, "absolute completion-token difference always tolerated")
+	ciSlack := fs.Float64("ci-slack-ms", 100, "additional allowance for the upper confidence bound of the p95 difference")
+	maxUsageMissing := fs.Float64("max-usage-missing-ratio", 0.0, "allowed share of responses without usage")
+	maxDrift := fs.Float64("max-drift-ratio", 0.30, "allowed relative p95 drift between the halves of the baseline")
+	driftFloor := fs.Float64("drift-floor-ms", 10, "absolute p95 drift below which the relative drift is ignored")
+	minRequests := fs.Int("min-requests", 20, "smallest accepted sample size")
+	requireCI := fs.Bool("require-ci", false, "fail when the p95 difference interval does not fit the budget")
+	requireUsage := fs.Bool("require-usage", false, "fail when a response omits usage")
+	requirePaired := fs.Bool("require-paired", false, "fail when the run was not interleaved")
+	hardPerformance := fs.Bool("hard-performance", false, "fail on performance thresholds; without it only the quick checks count")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -771,12 +1161,18 @@ func compare(args []string) int {
 	}
 	limit := thresholds{
 		maxP95Ratio: *maxP95Ratio, maxP95AddMS: *maxP95AddMS,
-		minThroughput: *minThroughput, maxErrorDeltaPct: *maxErrorDelta,
+		maxP99Ratio: *maxP99Ratio, maxP99AddMS: *maxP99AddMS,
+		maxFirstTokenAdd: *maxFirstTokenAdd,
+		minThroughput:    *minThroughput, maxErrorDeltaPct: *maxErrorDelta,
+		maxTokenDelta: *maxTokenDelta, tokenDeltaMin: *tokenDeltaMin, maxUsageMissing: *maxUsageMissing, ciSlack: *ciSlack,
+		maxDriftRatio: *maxDrift, driftFloorMS: *driftFloor, minRequests: *minRequests,
+		requireCI: *requireCI, requireUsage: *requireUsage, requirePaired: *requirePaired,
 	}
 	checks := evaluate(baseline, candidate, limit)
 	if !*hardPerformance {
 		for index := range checks {
-			if checks[index].name == "p95 latency" || checks[index].name == "throughput" {
+			switch checks[index].name {
+			case "p95 latency", "p95 confidence", "p99 latency", "first token", "throughput", "baseline drift", "token comparability":
 				checks[index].name += " (report)"
 				checks[index].pass = true
 				checks[index].detail = "informational at this sample size: " + checks[index].detail
@@ -792,6 +1188,12 @@ func compare(args []string) int {
 	fmt.Printf("%-22s %10.1f %10.1f\n", "p99 ms", baseline.LatencyMS.P99, candidate.LatencyMS.P99)
 	fmt.Printf("%-22s %10.1f %10.1f\n", "first token p95", baseline.FirstTokenMS.P95, candidate.FirstTokenMS.P95)
 	fmt.Printf("%-22s %10.2f %10.2f\n", "requests/s", baseline.ThroughputRPS, candidate.ThroughputRPS)
+	fmt.Printf("%-22s %10d %10d\n", "completion tokens", baseline.Usage.CompletionTokens, candidate.Usage.CompletionTokens)
+	if candidate.Paired != nil {
+		fmt.Printf("paired mean delta %+.1f ms (90%% CI %+.1f..%+.1f), block count %d\n",
+			candidate.Paired.MeanDeltaMS, candidate.Paired.MeanDeltaCI.Low, candidate.Paired.MeanDeltaCI.High,
+			candidate.Paired.Blocks)
+	}
 	fmt.Println()
 	status := 0
 	for _, item := range checks {
@@ -800,7 +1202,7 @@ func compare(args []string) int {
 			mark = "FAIL"
 			status = 1
 		}
-		fmt.Printf("%s %-18s %s\n", mark, item.name, item.detail)
+		fmt.Printf("%s %-22s %s\n", mark, item.name, item.detail)
 	}
 	return status
 }
@@ -818,6 +1220,11 @@ func evaluate(baseline, candidate loadReport, limit thresholds) []check {
 		detail: fmt.Sprintf("protocol=%s stream=%t requests=%d concurrency=%d max_tokens=%d",
 			candidate.Protocol, candidate.Stream, candidate.Requests, candidate.Concurrency, candidate.MaxTokens),
 	}}
+	checks = append(checks, check{
+		name:   "sample size",
+		pass:   candidate.Requests >= limit.minRequests,
+		detail: fmt.Sprintf("%d requests (minimum %d)", candidate.Requests, limit.minRequests),
+	})
 	baselineErrorRate := 1 - baseline.SuccessRate
 	candidateErrorRate := 1 - candidate.SuccessRate
 	baselineValid := baselineErrorRate <= 0.01 && baseline.ErrorCounts["http_429"] == 0 && baseline.ErrorCounts["protocol"] == 0
@@ -838,18 +1245,109 @@ func evaluate(baseline, candidate loadReport, limit thresholds) []check {
 		detail: fmt.Sprintf("%+.2f pp (limit %.2f pp)", delta*100, limit.maxErrorDeltaPct),
 	})
 
-	allowedP95 := baseline.LatencyMS.P95*limit.maxP95Ratio + limit.maxP95AddMS
+	allowedP95Overhead := baseline.LatencyMS.P95*(limit.maxP95Ratio-1) + limit.maxP95AddMS
+	p95Delta := candidate.LatencyMS.P95 - baseline.LatencyMS.P95
 	checks = append(checks, check{
-		name: "p95 latency", pass: candidate.LatencyMS.P95 <= allowedP95,
-		detail: fmt.Sprintf("%.1f ms (limit %.1f ms)", candidate.LatencyMS.P95, allowedP95),
+		name: "p95 latency", pass: p95Delta <= allowedP95Overhead,
+		detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", p95Delta, allowedP95Overhead),
 	})
+	p95Check := check{name: "p95 confidence", pass: true, detail: "samples unavailable"}
+	if len(baseline.LatencySamplesMS) >= 2 && len(candidate.LatencySamplesMS) >= 2 {
+		upper := differenceIntervalUpper(candidate.LatencySamplesMS, baseline.LatencySamplesMS, func(sample []float64) float64 { return percentile(sample, 95) })
+		fits := upper <= allowedP95Overhead+limit.ciSlack
+		p95Check = check{
+			name:   "p95 confidence",
+			pass:   !limit.requireCI || fits,
+			detail: fmt.Sprintf("90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", upper, allowedP95Overhead, limit.ciSlack),
+		}
+	} else if limit.requireCI {
+		p95Check = check{name: "p95 confidence", pass: false, detail: "latency samples are missing"}
+	}
+	checks = append(checks, p95Check)
+
+	allowedP99Overhead := baseline.LatencyMS.P99*(limit.maxP99Ratio-1) + limit.maxP99AddMS
+	p99Delta := candidate.LatencyMS.P99 - baseline.LatencyMS.P99
+	checks = append(checks, check{
+		name: "p99 latency", pass: p99Delta <= allowedP99Overhead,
+		detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", p99Delta, allowedP99Overhead),
+	})
+
+	if baseline.FirstTokenMS.P95 > 0 && candidate.FirstTokenMS.P95 > 0 {
+		ttftDelta := candidate.FirstTokenMS.P95 - baseline.FirstTokenMS.P95
+		checks = append(checks, check{
+			name: "first token", pass: ttftDelta <= limit.maxFirstTokenAdd,
+			detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", ttftDelta, limit.maxFirstTokenAdd),
+		})
+	} else {
+		checks = append(checks, check{name: "first token", pass: true, detail: "not a streaming scenario"})
+	}
 
 	requiredThroughput := baseline.ThroughputRPS * limit.minThroughput
 	checks = append(checks, check{
 		name: "throughput", pass: candidate.ThroughputRPS >= requiredThroughput,
 		detail: fmt.Sprintf("%.2f req/s (minimum %.2f)", candidate.ThroughputRPS, requiredThroughput),
 	})
+
+	usageMissingRatio := 0.0
+	if total := candidate.Succeeded + candidate.UsageMissing; total > 0 {
+		usageMissingRatio = float64(candidate.UsageMissing) / float64(total)
+	}
+	usageCheck := check{
+		name: "usage coverage", pass: !limit.requireUsage || usageMissingRatio <= limit.maxUsageMissing,
+		detail: fmt.Sprintf("%d without usage of %d (limit %.0f%%)", candidate.UsageMissing, candidate.Succeeded+candidate.UsageMissing, limit.maxUsageMissing*100),
+	}
+	checks = append(checks, usageCheck)
+
+	tokenCheck := check{name: "token comparability", pass: true, detail: "usage unavailable"}
+	if baseline.Usage.CompletionTokens > 0 && candidate.Usage.CompletionTokens > 0 {
+		difference := math.Abs(float64(candidate.Usage.CompletionTokens - baseline.Usage.CompletionTokens))
+		ratio := difference / float64(baseline.Usage.CompletionTokens)
+		within := ratio <= limit.maxTokenDelta || difference <= float64(limit.tokenDeltaMin)
+		tokenCheck = check{
+			name:   "token comparability",
+			pass:   within,
+			detail: fmt.Sprintf("%d vs %d completion tokens (%.1f%% delta, limit %.0f%% or %d tokens)", candidate.Usage.CompletionTokens, baseline.Usage.CompletionTokens, ratio*100, limit.maxTokenDelta*100, limit.tokenDeltaMin),
+		}
+	}
+	checks = append(checks, tokenCheck)
+
+	driftCheck := check{name: "baseline drift", pass: true, detail: "unpaired run"}
+	if candidate.Paired != nil {
+		drift := candidate.Paired.DriftRatio
+		absolute := math.Abs(candidate.Paired.PeerSecondHalfP95 - candidate.Paired.PeerFirstHalfP95)
+		driftCheck = check{
+			name:   "baseline drift",
+			pass:   drift <= limit.maxDriftRatio || absolute <= limit.driftFloorMS,
+			detail: fmt.Sprintf("%.0f%% absolute %.1f ms (limit %.0f%%, floor %.1f ms)", drift*100, absolute, limit.maxDriftRatio*100, limit.driftFloorMS),
+		}
+	} else if limit.requirePaired {
+		driftCheck = check{name: "baseline drift", pass: false, detail: "the run was not interleaved"}
+	}
+	checks = append(checks, driftCheck)
 	return checks
+}
+
+// differenceIntervalUpper returns the upper bound of the 90 percent interval of statistic(a) minus
+// statistic(b), resampling both samples independently.
+func differenceIntervalUpper(a, b []float64, statistic func([]float64) float64) float64 {
+	if len(a) < 2 || len(b) < 2 {
+		return statistic(a) - statistic(b)
+	}
+	random := rand.New(rand.NewSource(bootstrapSeed))
+	bufferA := make([]float64, len(a))
+	bufferB := make([]float64, len(b))
+	differences := make([]float64, bootstrapSamples)
+	for index := 0; index < bootstrapSamples; index++ {
+		for position := range bufferA {
+			bufferA[position] = a[random.Intn(len(a))]
+		}
+		for position := range bufferB {
+			bufferB[position] = b[random.Intn(len(b))]
+		}
+		differences[index] = statistic(bufferA) - statistic(bufferB)
+	}
+	sort.Float64s(differences)
+	return differences[int(math.Ceil(ciHigh*float64(len(differences))))-1]
 }
 
 func readReport(path string) (loadReport, error) {

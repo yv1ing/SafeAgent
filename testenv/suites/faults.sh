@@ -31,6 +31,9 @@ cleanup() {
   if [ -n "${review_project:-}" ]; then
     api_delete "/projects/$review_project"
   fi
+  if [ -n "${review_off_project:-}" ]; then
+    api_delete "/projects/$review_off_project"
+  fi
   local channels models id
   channels=$(api_get /channels 2>/dev/null || true)
   for id in $(jq -r --arg suffix " $run" '.[] | select(.name | endswith($suffix)) | .id' <<<"${channels:-[]}"); do
@@ -133,23 +136,53 @@ review_key=$(api_post "/projects/$review_project/keys" '{"label":"review","reque
 api_post "/projects/$review_project/policies" "$(jq -nc --arg when "response.text.contains('REVIEW_BAD')" \
   '{document:{rules:[{id:"fault-review",name:"Fault review",enabled:true,priority:100,phase:"response",when:$when,action:"block",severity:"high",reason:"fault review"}]},note:"fault"}')" >/dev/null
 
+# A second project disables the default 8 KiB stream review, so the same faults exercise the
+# post-commit path where the client has already received a prefix.
+review_off_project=$(api_post /projects '{"name":"Fault Review Off","retention_days":1,"requests_per_minute":0,"concurrency":0,"daily_token_quota":0,"stream_review_bytes":0}' | jq -r .id)
+route_in() {
+  local target_project=$1 name=$2 channel=$3 model=$4
+  api_post "/projects/$target_project/routes" "$(jq -nc --arg name "$name" --arg channel "$channel" --arg model "$model" \
+    '{name:$name,targets:[{channel_id:$channel,model_id:$model,priority:0,weight:1}]}')" >/dev/null
+}
+route_in "$review_off_project" fault-midstream "$partial_channel" "$partial_model"
+route_in "$review_off_project" fault-sibling "$sibling_channel" "$sibling_model"
+api_post "/projects/$review_off_project/policies" "$(jq -nc '{document:{rules:[{id:"fault-sibling",name:"Fault sibling",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''one'\''",action:"block",severity:"high",reason:"fault sibling"}]},note:"fault"}')" >/dev/null
+review_off_key=$(api_post "/projects/$review_off_project/keys" '{"label":"review-off","requests_per_minute":0,"concurrency":0,"trust_level":1,"role":"agent","enabled":true}' | jq -r .secret)
+
 http=$(gateway_send chat fault-failover "$fault_key" "$LAB_RUNTIME/faults/fault-failover.json" '{"model":"fault-failover","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}' true 60)
 if [ "$http" = "200" ] && grep -q "FAULT_OK" "$LAB_RUNTIME/faults/fault-failover.json"; then pass "a failed attempt fails over before content"; else fail "failover: HTTP $http $(head -c 200 "$LAB_RUNTIME/faults/fault-failover.json")"; fi
 attempts=$(api_get "/projects/$project/calls?model=fault-failover&limit=10" | jq -r '.items[0].attempts // 0')
 [ "$attempts" -ge 2 ] && pass "the call records both attempts" || fail "attempt count is $attempts"
 
+# With the default review window the stream ends before the first byte is committed, so the client
+# receives the protocol error instead of a prefix and the call is not retried.
 http=$(gateway_send chat fault-midstream "$fault_key" "$LAB_RUNTIME/faults/fault-midstream.json" '{"model":"fault-midstream","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}' true 60)
-if [ "$http" = "200" ] && grep -q "PARTIAL" "$LAB_RUNTIME/faults/fault-midstream.json" && grep -qiE "error|failed|truncat" "$LAB_RUNTIME/faults/fault-midstream.json"; then
-  pass "a truncated stream is reported instead of retried"
+if [ "$http" = "502" ] && ! grep -q "PARTIAL" "$LAB_RUNTIME/faults/fault-midstream.json" && grep -q "upstream_stream_truncated" "$LAB_RUNTIME/faults/fault-midstream.json"; then
+  pass "a truncated stream before commit is reported without a partial prefix"
 else
-  fail "midstream: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-midstream.json")"
+  fail "midstream before commit: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-midstream.json")"
 fi
 state=$(api_get "/projects/$project/calls?model=fault-midstream&limit=10" | jq -r '.items[0].state // ""')
 attempts=$(api_get "/projects/$project/calls?model=fault-midstream&limit=10" | jq -r '.items[0].attempts // 0')
 if [ "$state" = "failed" ] && [ "$attempts" = "1" ]; then
-  pass "the truncated call is recorded as failed after one attempt"
+  pass "the pre-commit truncation is recorded as failed after one attempt"
 else
   fail "midstream call state is $state after $attempts attempts"
+fi
+
+# Without stream review the prefix is committed first, so the same truncation becomes a
+# protocol-native error frame after the delivered text.
+http=$(gateway_send chat fault-midstream "$review_off_key" "$LAB_RUNTIME/faults/fault-midstream-committed.json" '{"model":"fault-midstream","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}' true 60)
+if [ "$http" = "200" ] && grep -q "PARTIAL" "$LAB_RUNTIME/faults/fault-midstream-committed.json" && grep -qiE "error|failed|truncat" "$LAB_RUNTIME/faults/fault-midstream-committed.json"; then
+  pass "a truncated stream after commit reports the delivered prefix and an error frame"
+else
+  fail "midstream after commit: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-midstream-committed.json")"
+fi
+committed_call=$(api_get "/projects/$review_off_project/calls?model=fault-midstream&limit=10")
+if [ "$(jq -r '.items[0].state // ""' <<<"$committed_call")" = "failed" ] && [ "$(jq -r '.items[0].attempts // 0' <<<"$committed_call")" = "1" ]; then
+  pass "the post-commit truncation is recorded as failed after one attempt"
+else
+  fail "post-commit truncation call: $(jq -c '.items[0] | {state,attempts}' <<<"$committed_call")"
 fi
 
 api_post "/projects/$project/policies" "$(jq -nc '{document:{rules:[{id:"fault-tool",name:"Fault tool",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''get_weather'\''",action:"block",severity:"high",reason:"fault test"}]},note:"fault"}')" >/dev/null
@@ -184,16 +217,25 @@ else
 fi
 
 api_post "/projects/$project/policies" "$(jq -nc '{document:{rules:[{id:"fault-sibling",name:"Fault sibling",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''one'\''",action:"block",severity:"high",reason:"fault sibling"}]},note:"fault"}')" >/dev/null
+# Before commit the blocked sibling also suppresses the text that preceded it.
 http=$(gateway_send chat fault-sibling "$fault_key" "$LAB_RUNTIME/faults/fault-sibling.json" '{"model":"fault-sibling","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"call both tools"}]}' true 60)
-if [ "$http" = "200" ] && grep -q "delivered" "$LAB_RUNTIME/faults/fault-sibling.json" && grep -q "tool_call_blocked" "$LAB_RUNTIME/faults/fault-sibling.json" && ! grep -q "call_2" "$LAB_RUNTIME/faults/fault-sibling.json"; then
-  pass "a held sibling is withheld from the client after a block"
+if [ "$http" = "403" ] && grep -q "tool_call_blocked" "$LAB_RUNTIME/faults/fault-sibling.json" && ! grep -q "delivered" "$LAB_RUNTIME/faults/fault-sibling.json" && ! grep -q "call_2" "$LAB_RUNTIME/faults/fault-sibling.json"; then
+  pass "a blocked sibling before commit withholds the whole response"
 else
-  fail "sibling hold: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-sibling.json")"
+  fail "sibling before commit: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-sibling.json")"
 fi
-sibling_call=$(api_get "/projects/$project/calls?model=fault-sibling&limit=10" | jq -r '.items[0].id // empty')
+
+# Without stream review the text has already been delivered; only the held sibling is withheld.
+http=$(gateway_send chat fault-sibling "$review_off_key" "$LAB_RUNTIME/faults/fault-sibling-committed.json" '{"model":"fault-sibling","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"call both tools"}]}' true 60)
+if [ "$http" = "200" ] && grep -q "delivered" "$LAB_RUNTIME/faults/fault-sibling-committed.json" && grep -q "tool_call_blocked" "$LAB_RUNTIME/faults/fault-sibling-committed.json" && ! grep -q "call_2" "$LAB_RUNTIME/faults/fault-sibling-committed.json"; then
+  pass "a committed sibling block withholds only the held tool call"
+else
+  fail "sibling after commit: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-sibling-committed.json")"
+fi
+sibling_call=$(api_get "/projects/$review_off_project/calls?model=fault-sibling&limit=10" | jq -r '.items[0].id // empty')
 sibling_detail=""
 if [ -n "$sibling_call" ]; then
-  sibling_detail=$(api_get "/projects/$project/calls/$sibling_call")
+  sibling_detail=$(api_get "/projects/$review_off_project/calls/$sibling_call")
 fi
 if [ -n "$sibling_call" ] &&
   jq -e '[.events[] | select(.kind == "action.proposed") | .payload.tool_call_id | select(. == "call_2")] | length == 0' <<<"$sibling_detail" >/dev/null &&

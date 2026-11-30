@@ -107,6 +107,7 @@ fi
 instance_key=$(cat "$instance_key_file")
 cat > "$runtime/config.toml" <<EOF
 listen = "0.0.0.0:8080"
+metrics_listen = "127.0.0.1:19090"
 database_url = "postgres://safeagent:safeagent@127.0.0.1:55432/safeagent?sslmode=disable"
 instance_key = "$instance_key"
 secure_cookies = false
@@ -270,6 +271,7 @@ jq -n \
 available_list=${available[*]}
 cat > "$runtime/env" <<EOF
 SAFEAGENT_BASE_URL=$base
+SAFEAGENT_METRICS_URL=http://127.0.0.1:19090
 SAFEAGENT_PROJECT=$project
 SAFEAGENT_AVAILABLE_FORMATS="$available_list"
 SAFEAGENT_CLAUDE_KEY=$claude_key

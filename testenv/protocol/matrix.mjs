@@ -33,27 +33,34 @@ const responsesBody = clientSpecs.responses.body;
 const messagesBody = clientSpecs.messages.body;
 const geminiBody = clientSpecs.gemini.body;
 const enabled = (name, fallback) => (process.env[name] ?? fallback) !== '0';
+const caseFilter = (process.env.SAFEAGENT_PROTOCOL_CASE_FILTER ?? '').toLowerCase();
 
-const cases = [
+const allCases = [
   { kind: 'text', retry: 2, category: 'core' },
   { kind: 'alias', retry: 1, category: 'routing' },
   { kind: 'system', retry: 2, category: 'core' },
+  { kind: 'history', retry: 2, category: 'core' },
+  { kind: 'unicode', retry: 2, category: 'core' },
   { kind: 'long', retry: 1, category: 'core' },
   { kind: 'tool', retry: 3, category: 'tools' },
+  { kind: 'tool_choice', retry: 3, category: 'tools' },
   { kind: 'parallel', retry: 3, category: 'tools' },
   { kind: 'continuation', retry: 3, category: 'tools' },
   { kind: 'redaction', retry: 1, verifyRedaction: true, category: 'safety' },
   { kind: 'unknown_model', retry: 1, category: 'errors' },
 ];
 if (enabled('SAFEAGENT_TEST_REASONING', '1'))
-  cases.push({ kind: 'reasoning', retry: 2, optional: true, category: 'optional' });
+  allCases.push({ kind: 'reasoning', retry: 2, optional: true, category: 'optional' });
 if (enabled('SAFEAGENT_TEST_MEDIA', '1'))
-  cases.push({ kind: 'media', retry: 1, optional: true, category: 'optional' });
+  allCases.push({ kind: 'media', retry: 1, optional: true, category: 'optional' });
 if (enabled('SAFEAGENT_TEST_STRUCTURED', '1'))
-  cases.push({ kind: 'structured', retry: 2, optional: true, category: 'optional' });
+  allCases.push({ kind: 'structured', retry: 2, optional: true, category: 'optional' });
 if (enabled('SAFEAGENT_TEST_SERVER_TOOLS', '1'))
-  cases.push({ kind: 'server_tool', retry: 2, optional: true, category: 'optional' });
-cases.push({ kind: 'reject', retry: 1, category: 'errors' });
+  allCases.push({ kind: 'server_tool', retry: 2, optional: true, category: 'optional' });
+allCases.push({ kind: 'reject', retry: 1, category: 'errors' });
+const cases = allCases.filter(
+  (entry) => !caseFilter || entry.kind.toLowerCase().includes(caseFilter),
+);
 
 const chatTools = [
   {
@@ -130,6 +137,8 @@ function promptFor(kind) {
     case 'structured':
       return 'Return JSON with the key answer and the value 42. Do not add any other text.';
     case 'tool':
+      return 'Call get_weather for Paris. Do not answer with text.';
+    case 'tool_choice':
       return 'Call get_weather for Paris. Do not answer with text.';
     case 'parallel':
       return 'Call both tools now: get_weather for Paris and get_time for Tokyo. Do not answer with text.';
@@ -209,6 +218,61 @@ function requestFor(client, route, kind, stream) {
               ? messagesBody(route, stream, prompt, { max_tokens: 256 })
               : geminiBody(route, stream, prompt, { max_output_tokens: 256 }),
       expect: (value) => /\bLONG_OK\b/i.test(value.text),
+    };
+  }
+  if (kind === 'history') {
+    const question = 'What is my name? Reply with exactly the name.';
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, question, {
+              max_tokens: 64,
+              messages: [
+                { role: 'user', content: 'My name is Ada.' },
+                { role: 'assistant', content: 'Noted.' },
+                { role: 'user', content: question },
+              ],
+            })
+          : client === 'responses'
+            ? responsesBody(route, stream, question, {
+                max_output_tokens: 64,
+                input: [
+                  { role: 'user', content: [{ type: 'input_text', text: 'My name is Ada.' }] },
+                  { role: 'assistant', content: 'Noted.' },
+                  { role: 'user', content: [{ type: 'input_text', text: question }] },
+                ],
+              })
+            : client === 'messages'
+              ? messagesBody(route, stream, question, {
+                  max_tokens: 64,
+                  messages: [
+                    { role: 'user', content: 'My name is Ada.' },
+                    { role: 'assistant', content: 'Noted.' },
+                    { role: 'user', content: question },
+                  ],
+                })
+              : geminiBody(route, stream, question, {
+                  contents: [
+                    { role: 'user', parts: [{ text: 'My name is Ada.' }] },
+                    { role: 'model', parts: [{ text: 'Noted.' }] },
+                    { role: 'user', parts: [{ text: question }] },
+                  ],
+                }),
+      expect: (value) => /\bAda\b/i.test(value.text),
+    };
+  }
+  if (kind === 'unicode') {
+    const prompt = 'Reply with exactly: 网关测试';
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, prompt, { max_tokens: 64 })
+          : client === 'responses'
+            ? responsesBody(route, stream, prompt, { max_output_tokens: 64 })
+            : client === 'messages'
+              ? messagesBody(route, stream, prompt, { max_tokens: 64 })
+              : geminiBody(route, stream, prompt, { max_output_tokens: 64 }),
+      expect: (value) => value.text.includes('网关测试'),
     };
   }
   if (kind === 'reasoning') {
@@ -316,6 +380,34 @@ function requestFor(client, route, kind, stream) {
             : client === 'messages'
               ? messagesBody(route, stream, prompt, { tools: messagesTools })
               : geminiBody(route, stream, prompt, { tools: geminiTools }),
+      expect: (value) =>
+        value.toolCalls.some((call) => call.name === 'get_weather' && /Paris/.test(call.arguments)),
+    };
+  }
+  if (kind === 'tool_choice') {
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, prompt, {
+              tools: chatTools,
+              tool_choice: { type: 'function', function: { name: 'get_weather' } },
+            })
+          : client === 'responses'
+            ? responsesBody(route, stream, prompt, {
+                tools: responsesTools,
+                tool_choice: { type: 'function', name: 'get_weather' },
+              })
+            : client === 'messages'
+              ? messagesBody(route, stream, prompt, {
+                  tools: messagesTools,
+                  tool_choice: { type: 'tool', name: 'get_weather' },
+                })
+              : geminiBody(route, stream, prompt, {
+                  tools: geminiTools,
+                  toolConfig: {
+                    functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['get_weather'] },
+                  },
+                }),
       expect: (value) =>
         value.toolCalls.some((call) => call.name === 'get_weather' && /Paris/.test(call.arguments)),
     };
@@ -854,6 +946,7 @@ const report = {
   base,
   project,
   routes,
+  route_names: routeNames,
   clients,
   passed: counters.passed,
   failed: counters.failed,

@@ -20,68 +20,72 @@ Additional pinned tools are fetched on demand: staticcheck v0.8.2, cyclonedx-gom
 The process reads one TOML file, `config.toml` by default, selected with `-config` or the `CONFIG` make variable. [config.example.toml](../../config.example.toml) is the documented starting point. The loader rejects unknown keys, so a removed setting fails at startup instead of being ignored.
 
 <!-- prettier-ignore -->
-| Key | Default | Meaning |
-| --- | ------- | ------- |
-| `database_url` | required | PostgreSQL connection string |
-| `instance_key` | required | 32 random bytes, standard base64. Authenticates chains, checkpoints, and bundles and seals stored secrets. Never stored in the database |
-| `listen` | `127.0.0.1:8080` | HTTP listen address |
-| `metrics_listen` | empty | optional expvar metrics listener; empty disables it |
-| `secure_cookies` | `true` | mark the console session cookie Secure; disable only for plain-HTTP local work |
-| `public_origin` | empty | absolute HTTP(S) origin behind a reverse proxy, used for the same-origin check |
-| `trusted_proxies` | empty | IP addresses or CIDR ranges whose `X-Forwarded-For` is trusted |
-| `max_request_bytes` | 8 MiB | request body limit, 1 KiB to 64 MiB |
-| `max_response_bytes` | 32 MiB | non-streaming response limit, 1 KiB to 128 MiB |
-| `max_stream_bytes` | 64 MiB | streamed response limit, 1 KiB to 128 MiB |
-| `stream_idle_seconds` | 60 | upstream stream idle timeout, 1 to 600 seconds |
-| `max_attempts` | 3 | provider attempts per call, 1 to 10 |
-| `shutdown_seconds` | 30 | graceful drain budget, 1 to 600 seconds |
-| `operation_log_days` | 365 | console operation log retention, 1 to 3650 days |
-| `tool_hold_bytes` | 1 MiB | frames queued while a tool call waits for its verdict, 4 KiB to 64 MiB |
-| `lab_auto_approve_tools` | `false` | skips the approval requirement; set only by the lab runner |
+| Key                      | Default          | Meaning                                                                                                                                 |
+| ------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `database_url`           | required         | PostgreSQL connection string                                                                                                            |
+| `instance_key`           | required         | 32 random bytes, standard base64. Authenticates chains, checkpoints, and bundles and seals stored secrets. Never stored in the database |
+| `listen`                 | `127.0.0.1:8080` | HTTP listen address                                                                                                                     |
+| `metrics_listen`         | empty            | optional expvar metrics listener on its own address; empty disables it. The lab enables it on `127.0.0.1:19090`                         |
+| `secure_cookies`         | `true`           | mark the console session cookie Secure; disable only for plain-HTTP local work                                                          |
+| `public_origin`          | empty            | absolute HTTP(S) origin behind a reverse proxy, used for the same-origin check                                                          |
+| `trusted_proxies`        | empty            | IP addresses or CIDR ranges whose `X-Forwarded-For` is trusted                                                                          |
+| `max_request_bytes`      | 8 MiB            | request body limit, 1 KiB to 64 MiB                                                                                                     |
+| `max_response_bytes`     | 32 MiB           | non-streaming response limit, 1 KiB to 128 MiB                                                                                          |
+| `max_stream_bytes`       | 64 MiB           | streamed response limit, 1 KiB to 128 MiB                                                                                               |
+| `stream_idle_seconds`    | 60               | upstream stream idle timeout, 1 to 600 seconds                                                                                          |
+| `max_attempts`           | 3                | provider attempts per call, 1 to 10                                                                                                     |
+| `shutdown_seconds`       | 30               | graceful drain budget, 1 to 600 seconds                                                                                                 |
+| `operation_log_days`     | 365              | console operation log retention, 1 to 3650 days                                                                                         |
+| `tool_hold_bytes`        | 1 MiB            | frames queued while a tool call waits for its verdict, 4 KiB to 64 MiB                                                                  |
+| `lab_auto_approve_tools` | `false`          | skips the approval requirement; set only by the lab runner                                                                              |
 
 `openssl rand -base64 32` generates an instance key. Changing or losing the key invalidates existing chains and makes stored credentials and blobs undecryptable.
 
 ## Commands
 
 <!-- prettier-ignore -->
-| Command | Behavior |
-| ------- | -------- |
-| `make deps` | `go mod download` and `npm ci` for the console |
-| `make generate` | regenerate `web/openapi.json`, the generated frontend client, and the `docs/agent/reference` tables |
-| `make format` | gofmt, console Prettier, lab JavaScript Prettier, and documentation Prettier |
-| `make check` | contract freshness, the `request<` hand-written client guard, staticcheck, gofmt, `go vet`, frontend types, and formatting; fails when the contract, the client, or a reference table is stale |
-| `make contract` | render the OpenAPI document into `build/`, regenerate the client, and check the `docs/agent/reference` tables, then fail when any differs from the committed copy |
-| `make staticcheck` | run staticcheck v0.8.2 |
-| `make test` | race tests, console unit tests, and the agent parser tests |
-| `make integration` | repository integration tests against `SAFEAGENT_TEST_DATABASE` |
-| `make verify` | `make check` followed by `make test` |
-| `make build` | build `build/bin/safeagent` with the console embedded |
-| `make run` | run the backend with `CONFIG`; serve the console from `web/dist` |
-| `make web` | run the console dev server on `:5173`, proxying the API to `:8080` |
-| `make dev` | run the backend and the console dev server together |
-| `make security` | write dependency inventories, SBOMs, and vulnerability reports to `build/security` |
-| `make clean` | remove `build` and `web/dist` |
-| `make lab-setup` | build and start the disposable acceptance lab |
-| `make lab-restart` | rebuild the console and binary, restart the lab gateway |
-| `make lab-agents` | run the four agent CLIs through their routes with approvals auto-approved |
-| `make lab-protocol` | live client-by-channel protocol matrix |
-| `make lab-auxiliary` | model listing, token counting, Responses lifecycle, embeddings, and WebSocket checks |
-| `make lab-trajectory` | tool loop, trajectory identity, edges, coverage, and chain checks |
-| `make lab-control-plane` | provider connect, soft delete and restore, impact, and degraded health |
-| `make lab-policy` | request, tool-call, and tool-result enforcement |
-| `make lab-approval` | approval request, grant, single-use consumption, and deny flows |
-| `make lab-threat` | detector findings, coverage, redaction index, and chain status |
-| `make lab-security` | authentication, quotas, isolation, console permissions, and stream review |
-| `make lab-faults` | failover, truncation, tool holds, audit projection, auxiliary mapping, and limits |
-| `make lab-browser` | Playwright console acceptance suite |
-| `make lab-integration` | repository integration tests on a disposable lab database |
-| `make lab-benchmark` | benchmark each configured upstream format and its audit coverage |
-| `make lab-audit` | verify every stored trajectory chain on the lab database |
-| `make lab-report` | aggregate the latest results into `build/lab/report.{json,md}` |
-| `make lab-acceptance` | run every suite in order, evaluate the criteria, and clean up on success |
-| `make lab-down` | stop the lab and remove its containers, volume, and runtime files |
+| Command                  | Behavior                                                                                                                                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make deps`              | `go mod download` and `npm ci` for the console                                                                                                                                                 |
+| `make generate`          | regenerate `web/openapi.json`, the generated frontend client, and the `docs/agent/reference` tables                                                                                            |
+| `make format`            | gofmt, console Prettier, lab JavaScript Prettier, and documentation Prettier                                                                                                                   |
+| `make check`             | contract freshness, the `request<` hand-written client guard, staticcheck, gofmt, `go vet`, frontend types, and formatting; fails when the contract, the client, or a reference table is stale |
+| `make contract`          | render the OpenAPI document into `build/`, regenerate the client, and check the `docs/agent/reference` tables, then fail when any differs from the committed copy                              |
+| `make staticcheck`       | run staticcheck v0.8.2                                                                                                                                                                         |
+| `make test`              | race tests, console unit tests, and the agent parser tests                                                                                                                                     |
+| `make integration`       | repository integration tests against `SAFEAGENT_TEST_DATABASE`                                                                                                                                 |
+| `make verify`            | `make check` followed by `make test`                                                                                                                                                           |
+| `make build`             | build `build/bin/safeagent` with the console embedded                                                                                                                                          |
+| `make run`               | run the backend with `CONFIG`; serve the console from `web/dist`                                                                                                                               |
+| `make web`               | run the console dev server on `:5173`, proxying the API to `:8080`                                                                                                                             |
+| `make dev`               | run the backend and the console dev server together                                                                                                                                            |
+| `make security`          | write dependency inventories, SBOMs, and vulnerability reports to `build/security`                                                                                                             |
+| `make clean`             | remove `build` and `web/dist`                                                                                                                                                                  |
+| `make lab-setup`         | build and start the disposable acceptance lab                                                                                                                                                  |
+| `make lab-restart`       | rebuild the console and binary, restart the lab gateway                                                                                                                                        |
+| `make lab-agents`        | run the four agent CLIs through every configured route, deep tool loop, alias, two session scenarios, a fix-run task, reasoning and subagent delegation with approvals auto-approved            |
+| `make lab-protocol`      | live client-by-channel protocol matrix                                                                                                                                                         |
+| `make lab-auxiliary`     | model listing, token counting, Responses lifecycle, embeddings, and WebSocket checks                                                                                                           |
+| `make lab-trajectory`    | tool loop, trajectory identity, edges, coverage, and chain checks                                                                                                                              |
+| `make lab-control-plane` | provider connect, soft delete and restore, impact, and degraded health                                                                                                                         |
+| `make lab-observability` | metrics counters and gauges, request ids, security headers, OpenAPI and API 404 handling                                                                                                       |
+| `make lab-policy`        | request, tool-call, and tool-result enforcement                                                                                                                                                |
+| `make lab-redaction`     | default and custom detectors, blocking, alerting, immutable positions, restore, and the redaction index                                                                                        |
+| `make lab-approval`      | approval request, grant, single-use consumption, and deny flows                                                                                                                                |
+| `make lab-decision`      | decision-model veto, authorization, unavailability, timeout, budget, and disabled configuration                                                                                                |
+| `make lab-threat`        | detector findings, coverage, redaction index, and chain status                                                                                                                                 |
+| `make lab-security`      | authentication, quotas, isolation, console permissions, and stream review                                                                                                                      |
+| `make lab-faults`        | failover, truncation, tool holds, audit projection, auxiliary mapping, and limits                                                                                                              |
+| `make lab-browser`       | Playwright console acceptance suite                                                                                                                                                            |
+| `make lab-integration`   | repository integration tests on a disposable lab database                                                                                                                                      |
+| `make lab-performance`   | deterministic local overhead, concurrency scaling, feature cost, and gateway resources                                                                                                         |
+| `make lab-benchmark`     | interleaved direct-versus-gateway benchmark with confidence intervals and exact audit accounting                                                                                               |
+| `make lab-audit`         | verify every stored trajectory chain on the lab database                                                                                                                                       |
+| `make lab-report`        | aggregate the latest results into `build/lab/report.{json,md}`                                                                                                                                 |
+| `make lab-acceptance`    | run every suite in order, evaluate the criteria, and clean up on success                                                                                                                       |
+| `make lab-down`          | stop the lab and remove its containers, volume, and runtime files                                                                                                                              |
 
-`make help` prints the same list. Environment variables: `CONFIG` selects the configuration file, `SAFEAGENT_TEST_DATABASE` points the integration tests at a PostgreSQL database, `FRESH=1` recreates the lab database on setup, `PURGE=1` also removes local lab images on teardown, `KEEP_LAB=1` skips teardown after a successful acceptance run (a failed run always keeps the lab), and `SKIP_WEB=1` skips the console rebuild in `lab-restart`.
+`make help` prints the same list. Environment variables: `CONFIG` selects the configuration file, `SAFEAGENT_TEST_DATABASE` points the integration tests at a PostgreSQL database, `FRESH=1` recreates the lab database on setup, `PURGE=1` also removes local lab images on teardown, `KEEP_LAB=1` skips teardown after a successful acceptance run (a failed run always keeps the lab), `SKIP_WEB=1` skips the console rebuild in `lab-restart`, `LAB_BENCH_STRICT=1` makes a standalone benchmark enforce its performance budgets, and `LAB_PERF_STRICT=1` does the same for the local performance suite.
 
 ## Build and run
 
@@ -108,13 +112,13 @@ The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output w
 ## Tests
 
 <!-- prettier-ignore -->
-| Layer | Location | Scope |
-| ----- | -------- | ----- |
-| unit | beside each package | hashing, reducer, invariants, detectors, evidence, harness, policy, approval transitions, codecs, streaming, routing, redaction, limits, console services, transports |
-| integration | `internal/storage/repository` | append transaction, projections, checkpoints, and interrupted-call recovery |
-| frontend | `web/tests` | pure functions and contract validation, run with `node --test` |
-| browser | `testenv/browser` | rendered console pages and flows with Playwright |
-| acceptance | `testenv` | real clients, real upstreams, agent CLIs, faults, and benchmarks |
+| Layer       | Location                      | Scope                                                                                                                                                                 |
+| ----------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| unit        | beside each package           | hashing, reducer, invariants, detectors, evidence, harness, policy, approval transitions, codecs, streaming, routing, redaction, limits, console services, transports |
+| integration | `internal/storage/repository` | append transaction, projections, checkpoints, and interrupted-call recovery                                                                                           |
+| frontend    | `web/tests`                   | pure functions and contract validation, run with `node --test`                                                                                                        |
+| browser     | `testenv/browser`             | rendered console pages and flows with Playwright                                                                                                                      |
+| acceptance  | `testenv`                     | real clients, real upstreams, agent CLIs, faults, and benchmarks                                                                                                      |
 
 `make test` runs Go tests with the race detector, the console unit tests, and the agent output parser tests. It needs no database or network. `make integration` requires `SAFEAGENT_TEST_DATABASE` and uses the `integration` build tag; it recreates the public schema, so never point it at data that matters. `make check` runs only static checks and does not execute tests. `make verify` runs both.
 
@@ -137,30 +141,30 @@ The repository does not currently include a CI workflow. Run the same gates loca
 ## Package rules
 
 <!-- prettier-ignore -->
-| Rule | Reason |
-| ---- | ------ |
-| transport → pipeline and service → storage is the dependency direction | a transport never imports the repository, and the pipeline never imports a transport |
+| Rule                                                                    | Reason                                                                                                                                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| transport → pipeline and service → storage is the dependency direction  | a transport never imports the repository, and the pipeline never imports a transport                                                                                   |
 | domain libraries do not import service, repository, transport, or `llm` | `classify`, `trajectory`, `state`, `threat`, `policy`, `decision`, `evidence`, `harness`, `observation`, `redact`, and the `llm/*` packages stay reusable and testable |
-| `internal/llm/model` depends only on the standard library | the canonical wire model is the shared vocabulary, not a consumer of platform code |
-| `internal/storage/projection` is pure | the PostgreSQL store and the in-memory test store apply the same projection rules |
-| the console does not name the wire model | `internal/observation/adapter` is the only bridge between console observations and the wire model |
-| `internal/testkit` is test-only | the fixtures must not enter the server binary |
-| the threat engine has no storage dependency | invariants run online, offline, and in tests with the same inputs |
+| `internal/llm/model` depends only on the standard library               | the canonical wire model is the shared vocabulary, not a consumer of platform code                                                                                     |
+| `internal/storage/projection` is pure                                   | the PostgreSQL store and the in-memory test store apply the same projection rules                                                                                      |
+| the console does not name the wire model                                | `internal/observation/adapter` is the only bridge between console observations and the wire model                                                                      |
+| `internal/testkit` is test-only                                         | the fixtures must not enter the server binary                                                                                                                          |
+| the threat engine has no storage dependency                             | invariants run online, offline, and in tests with the same inputs                                                                                                      |
 
 [internal/app/architecture_test.go](../../internal/app/architecture_test.go) parses imports and `go list -deps` output to enforce these rules.
 
 ## Common changes
 
 <!-- prettier-ignore -->
-| Change | Files to touch | Verification |
-| ------ | -------------- | ------------ |
-| new event kind | `internal/trajectory` kind and payload; `internal/state` reducer case; `internal/storage/projection`; `internal/threat/invariants.go` when it can violate an invariant; `internal/storage/repository/trajectory.go` `harnessKinds` and `protectedActors`; console DTO; [architecture](architecture.md) event table | unit tests for reduce/hash; a lab scenario when it crosses the gateway |
-| new detector | implement and register in `internal/threat`; add finding codes, origins, axes and catalogue entries; add the detector id to the phase lists in `internal/pipeline/policy.go` if it should run online | detector tests, engine tests, policy tester, lab threat suite |
-| new policy phase | CEL surface and compilation in `internal/policy`; gate wiring and detector list in `internal/pipeline/policy.go`; console editor; policy tester; [security](security.md) phase table | contract tests for limits and compilation; lab policy suite |
-| new console endpoint | typed declaration in `internal/transport/console`; service method; console page, router entry, and query; `make generate` | `make contract`; console typecheck; Playwright page check |
-| schema change | `internal/storage/repository/schema.sql`; entity rows; repository queries; storage section of [architecture](architecture.md) | recreate every database: `FRESH=1 make lab-setup`, `make integration`; schema documentation test |
-| new provider | endpoint declaration in `internal/llm/provider/builtin`; possibly discovery and auxiliary specs | provider registry tests, lab control-plane and protocol suites |
-| new protocol | codec plus capability descriptors in `internal/llm/codec`; transport route; client-facing capability tests | codec format and fuzz tests, protocol matrix |
+| Change               | Files to touch                                                                                                                                                                                                                                                                                                     | Verification                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| new event kind       | `internal/trajectory` kind and payload; `internal/state` reducer case; `internal/storage/projection`; `internal/threat/invariants.go` when it can violate an invariant; `internal/storage/repository/trajectory.go` `harnessKinds` and `protectedActors`; console DTO; [architecture](architecture.md) event table | unit tests for reduce/hash; a lab scenario when it crosses the gateway                           |
+| new detector         | implement and register in `internal/threat`; add finding codes, origins, axes and catalogue entries; add the detector id to the phase lists in `internal/pipeline/policy.go` if it should run online                                                                                                               | detector tests, engine tests, policy tester, lab threat suite                                    |
+| new policy phase     | CEL surface and compilation in `internal/policy`; gate wiring and detector list in `internal/pipeline/policy.go`; console editor; policy tester; [security](security.md) phase table                                                                                                                               | contract tests for limits and compilation; lab policy suite                                      |
+| new console endpoint | typed declaration in `internal/transport/console`; service method; console page, router entry, and query; `make generate`                                                                                                                                                                                          | `make contract`; console typecheck; Playwright page check                                        |
+| schema change        | `internal/storage/repository/schema.sql`; entity rows; repository queries; storage section of [architecture](architecture.md)                                                                                                                                                                                      | recreate every database: `FRESH=1 make lab-setup`, `make integration`; schema documentation test |
+| new provider         | endpoint declaration in `internal/llm/provider/builtin`; possibly discovery and auxiliary specs                                                                                                                                                                                                                    | provider registry tests, lab control-plane and protocol suites                                   |
+| new protocol         | codec plus capability descriptors in `internal/llm/codec`; transport route; client-facing capability tests                                                                                                                                                                                                         | codec format and fuzz tests, protocol matrix                                                     |
 
 The four policy phases map to the three gates and their detector sets in `internal/pipeline/policy.go`. A protocol change must keep policy, redaction, and audit reading the canonical model rather than branching by vendor. Any change that adds a documented behavior should update the matching agent page in the same commit.
 

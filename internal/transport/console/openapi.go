@@ -23,6 +23,8 @@ func serveSpecification(ctx *gin.Context) {
 		ctx.Status(http.StatusInternalServerError)
 		return
 	}
+	// The document bypasses the session middleware, so it sets the console cache policy itself.
+	ctx.Header("Cache-Control", "no-store")
 	ctx.Data(http.StatusOK, "application/json", payload)
 }
 

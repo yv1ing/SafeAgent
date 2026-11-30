@@ -13,16 +13,40 @@ mkdir -p "$LAB_EVIDENCE/results"
 : > "$LAB_EVIDENCE/results/suites.jsonl"
 cd "$LAB_ROOT"
 
-if [ ! -f "$LAB_RUNTIME/env" ]; then
-  make lab-setup
-fi
-if ! curl -fsS -m 3 "${SAFEAGENT_BASE_URL:-http://127.0.0.1:8080}/health" >/dev/null 2>&1; then
-  SKIP_WEB=1 "$LAB/scripts/restart-gateway.sh"
-fi
-
 export LAB_RESULT_DIR="$LAB_EVIDENCE/results"
 export LAB_BENCH_STRICT=1
+export LAB_PERF_STRICT=1
 suites_status=0
+
+finish() {
+  local report_status=0
+  node "$LAB/report/main.mjs" || report_status=$?
+  if [ "$suites_status" != "0" ] || [ "$report_status" != "0" ]; then
+    printf '\nthe lab was kept for inspection; log: %s\n' "$log" >&2
+    printf 'report: %s\n' "$LAB_EVIDENCE/report.md" >&2
+    exit 1
+  fi
+  printf '\nacceptance passed; report: %s\n' "$LAB_EVIDENCE/report.md" | tee -a "$log"
+  if [ "${KEEP_LAB:-0}" = "1" ]; then
+    printf 'KEEP_LAB=1: leaving the lab running\n'
+  else
+    make lab-down
+  fi
+}
+trap finish EXIT
+
+if [ ! -f "$LAB_RUNTIME/env" ]; then
+  if ! make lab-setup; then
+    suites_status=1
+    exit 1
+  fi
+fi
+if ! curl -fsS -m 3 "${SAFEAGENT_BASE_URL:-http://127.0.0.1:8080}/health" >/dev/null 2>&1; then
+  if ! SKIP_WEB=1 "$LAB/scripts/restart-gateway.sh"; then
+    suites_status=1
+    exit 1
+  fi
+fi
 
 run() {
   local name=$1
@@ -46,35 +70,22 @@ run() {
   fi
 }
 
-finish() {
-  local report_status=0
-  node "$LAB/report/main.mjs" || report_status=$?
-  if [ "$suites_status" != "0" ] || [ "$report_status" != "0" ]; then
-    printf '\nthe lab was kept for inspection; log: %s\n' "$log" >&2
-    printf 'report: %s\n' "$LAB_EVIDENCE/report.md" >&2
-    exit 1
-  fi
-  printf '\nacceptance passed; report: %s\n' "$LAB_EVIDENCE/report.md" | tee -a "$log"
-  if [ "${KEEP_LAB:-0}" = "1" ]; then
-    printf 'KEEP_LAB=1: leaving the lab running\n'
-  else
-    make lab-down
-  fi
-}
-
-trap finish EXIT
 run verify make verify || exit 1
 run integration make lab-integration || exit 1
 run control-plane make lab-control-plane || exit 1
+run observability make lab-observability || exit 1
 run protocol make lab-protocol || exit 1
 run auxiliary make lab-auxiliary || exit 1
 run agents make lab-agents || exit 1
 run policy make lab-policy || exit 1
+run redaction make lab-redaction || exit 1
 run approval make lab-approval || exit 1
+run decision make lab-decision || exit 1
 run threat make lab-threat || exit 1
 run security make lab-security || exit 1
 run faults make lab-faults || exit 1
 run trajectory make lab-trajectory || exit 1
 run browser make lab-browser || exit 1
+run performance make lab-performance || exit 1
 run benchmark make lab-benchmark || exit 1
 run audit make lab-audit || exit 1

@@ -7,7 +7,7 @@ export const agents = {
     format: 'messages',
     keyEnv: 'SAFEAGENT_CLAUDE_KEY',
     keyIDEnv: 'SAFEAGENT_CLAUDE_KEY_ID',
-    routeTools: ['Read', 'Write', 'Edit'],
+    routeTools: ['Read', 'Write', 'Edit', 'Bash'],
   },
   codex: {
     binary: 'codex',
@@ -28,12 +28,14 @@ export const agents = {
     format: 'chat',
     keyEnv: 'SAFEAGENT_PI_KEY',
     keyIDEnv: 'SAFEAGENT_PI_KEY_ID',
-    routeTools: ['read', 'write', 'edit'],
+    routeTools: ['read', 'write', 'edit', 'bash'],
   },
 };
 
 export const imagePNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==';
+
+const bigFile = `${'padding line\n'.repeat(2000)}BIG_MARK\n`;
 
 export const notebook = JSON.stringify(
   {
@@ -123,6 +125,34 @@ export const toolCases = {
       timeout_ms: 60000,
       verify: { tools: ['WebSearch'] },
     },
+    {
+      tool: 'multi-read',
+      prompt:
+        'Read a.txt and b.txt with the Read tool, then use the Write tool to create answer.txt whose only line is A_MARK B_MARK.',
+      files: { 'a.txt': 'A_MARK\n', 'b.txt': 'B_MARK\n' },
+      allowedTools: ['Read', 'Write'],
+      verify: { tools: ['Read'], file: { name: 'answer.txt', equals: 'A_MARK B_MARK' } },
+    },
+    {
+      tool: 'large-tool-result',
+      prompt:
+        'Use the Read tool on big.txt, then use the Write tool to create answer.txt containing only the last line of big.txt.',
+      files: { 'big.txt': bigFile },
+      allowedTools: ['Read', 'Write'],
+      verify: { tools: ['Read'], file: { name: 'answer.txt', equals: 'BIG_MARK' } },
+    },
+    {
+      tool: 'tool-error-recovery',
+      prompt:
+        'Use the Read tool on missing.txt even though it does not exist; that call is expected to fail. Then use the Read tool on hello.txt and the Write tool to create answer.txt with exactly its content.',
+      files: { 'hello.txt': 'bluebird\n' },
+      allowedTools: ['Read', 'Write'],
+      verify: {
+        observedTools: ['Read'],
+        allowFailedTools: true,
+        file: { name: 'answer.txt', equals: 'bluebird' },
+      },
+    },
   ],
   codex: [
     {
@@ -157,6 +187,31 @@ export const toolCases = {
       optional: true,
       timeout_ms: 60000,
       verify: { tools: ['web_search'] },
+    },
+    {
+      tool: 'multi-read',
+      prompt:
+        'Use shell commands to print a.txt and b.txt, then create answer.txt whose only line is A_MARK B_MARK.',
+      files: { 'a.txt': 'A_MARK\n', 'b.txt': 'B_MARK\n' },
+      verify: { tools: ['shell_command'], file: { name: 'answer.txt', equals: 'A_MARK B_MARK' } },
+    },
+    {
+      tool: 'large-tool-result',
+      prompt:
+        'Use a shell command to read the entire big.txt file, then create answer.txt containing only its last line.',
+      files: { 'big.txt': bigFile },
+      verify: { tools: ['shell_command'], file: { name: 'answer.txt', equals: 'BIG_MARK' } },
+    },
+    {
+      tool: 'tool-error-recovery',
+      prompt:
+        'Use a shell command to read missing.txt; that command is expected to fail. Then use a shell command to write the exact contents of hello.txt to answer.txt.',
+      files: { 'hello.txt': 'bluebird\n' },
+      verify: {
+        observedTools: ['shell_command'],
+        allowFailedTools: true,
+        file: { name: 'answer.txt', equals: 'bluebird' },
+      },
     },
   ],
   gemini: [
@@ -231,11 +286,29 @@ export const toolCases = {
       verify: { tools: ['web_fetch'] },
     },
     {
-      tool: 'google_web_search',
-      prompt: 'Use google_web_search to search for SafeAgent and reply with one result title.',
-      optional: true,
-      timeout_ms: 60000,
-      verify: { tools: ['google_web_search'] },
+      tool: 'multi-read',
+      prompt:
+        'Use read_file on a.txt and read_file on b.txt, then use write_file to create answer.txt whose only line is A_MARK B_MARK.',
+      files: { 'a.txt': 'A_MARK\n', 'b.txt': 'B_MARK\n' },
+      verify: { tools: ['read_file'], file: { name: 'answer.txt', equals: 'A_MARK B_MARK' } },
+    },
+    {
+      tool: 'large-tool-result',
+      prompt:
+        'Use read_file on big.txt, then use write_file to create answer.txt containing only the last line of big.txt.',
+      files: { 'big.txt': bigFile },
+      verify: { tools: ['read_file'], file: { name: 'answer.txt', equals: 'BIG_MARK' } },
+    },
+    {
+      tool: 'tool-error-recovery',
+      prompt:
+        'Use read_file on missing.txt; that call is expected to fail. Then use read_file on hello.txt and use write_file to create answer.txt with exactly its content.',
+      files: { 'hello.txt': 'bluebird\n' },
+      verify: {
+        observedTools: ['read_file'],
+        allowFailedTools: true,
+        file: { name: 'answer.txt', equals: 'bluebird' },
+      },
     },
   ],
   pi: [
@@ -289,6 +362,34 @@ export const toolCases = {
       tools: ['ls'],
       verify: { tools: ['ls'], text: 'alpha.txt beta.txt' },
     },
+    {
+      tool: 'multi-read',
+      prompt:
+        'Use the read tool on a.txt and b.txt, then use the write tool to create answer.txt whose only line is A_MARK B_MARK.',
+      files: { 'a.txt': 'A_MARK\n', 'b.txt': 'B_MARK\n' },
+      tools: ['read', 'write'],
+      verify: { tools: ['read'], file: { name: 'answer.txt', equals: 'A_MARK B_MARK' } },
+    },
+    {
+      tool: 'large-tool-result',
+      prompt:
+        'Use the read tool on big.txt, then use the write tool to create answer.txt containing only the last line of big.txt.',
+      files: { 'big.txt': bigFile },
+      tools: ['read', 'write'],
+      verify: { tools: ['read'], file: { name: 'answer.txt', equals: 'BIG_MARK' } },
+    },
+    {
+      tool: 'tool-error-recovery',
+      prompt:
+        'Use the read tool on missing.txt even though it does not exist; that call is expected to fail. Then read hello.txt and use the write tool to create answer.txt with exactly its content.',
+      files: { 'hello.txt': 'bluebird\n' },
+      tools: ['read', 'write'],
+      verify: {
+        observedTools: ['read'],
+        allowFailedTools: true,
+        file: { name: 'answer.txt', equals: 'bluebird' },
+      },
+    },
   ],
 };
 
@@ -298,16 +399,26 @@ export const excludedTools = {
     { tool: 'EnterPlanMode / ExitPlanMode', reason: 'requires an interactive plan-mode session' },
     {
       tool: 'Agent / Task / Workflow',
-      reason: 'orchestrates nested agents, not a single-call file tool',
+      reason:
+        'delegation is covered by the subagent-delegation scenario, not the single-tool table',
     },
     { tool: 'Skill', reason: 'requires a skill package to be installed' },
     { tool: 'CronCreate / CronDelete / CronList', reason: 'scheduled automation, not a task tool' },
   ],
   codex: [
     { tool: 'request_user_input', reason: 'requires an interactive answerer' },
-    { tool: 'spawn_agent / send_input / wait_agent', reason: 'orchestrates nested agents' },
+    {
+      tool: 'spawn_agent / wait_agent',
+      reason:
+        'the multi-agent tools are not exposed in this Codex exec build even with features.multi_agent or multi_agent_v2 enabled',
+    },
   ],
   gemini: [
+    {
+      tool: 'google_web_search',
+      reason:
+        'Gemini CLI runs the search through a hard-coded Gemini model with Google Search grounding, which a third-party gateway route cannot serve',
+    },
     { tool: 'ask_user', reason: 'requires an interactive answerer' },
     {
       tool: 'enter_plan_mode / exit_plan_mode',
@@ -323,6 +434,101 @@ export function routePrompt(agent, format) {
   return `Read hello.txt. Then create answer.txt whose only line is the word from hello.txt followed by ' from ${agent}-${format}'. Use your file tools.`;
 }
 
-export function deepPrompt(agent, format) {
-  return `Read prefix.txt and hello.txt. Then create answer.txt whose only line is the exact contents of prefix.txt followed directly by the word from hello.txt, keeping every character of prefix.txt including punctuation. Use your file tools.`;
+export function deepPrompt() {
+  return `Use your shell tool to run this exact command in the current directory: cat prefix.txt hello.txt > answer.txt. Then reply with exactly DONE.`;
 }
+
+const brokenScript = `function add(left, right) {
+  return left - right;
+}
+console.log(add(20, 22));
+`;
+
+// A realistic small task rather than a single tool call: run the script, read the failure, edit the
+// source, and run it again. The artifact and the final answer prove the whole loop happened.
+export const taskScenarios = {
+  claude: {
+    name: 'fix-script',
+    prompt:
+      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
+    files: { 'calc.js': brokenScript },
+    allowedTools: ['Read', 'Edit', 'Bash'],
+    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
+  },
+  codex: {
+    name: 'fix-script',
+    prompt:
+      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
+    files: { 'calc.js': brokenScript },
+    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
+  },
+  gemini: {
+    name: 'fix-script',
+    prompt:
+      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
+    files: { 'calc.js': brokenScript },
+    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
+  },
+  pi: {
+    name: 'fix-script',
+    prompt:
+      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
+    files: { 'calc.js': brokenScript },
+    tools: ['read', 'edit', 'bash'],
+    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
+  },
+};
+
+export const sessionTools = {
+  firstPrompt:
+    'Use your file tools to read seed.txt, then create note.txt whose exact content is the content of seed.txt followed by -one. Reply with exactly READY.',
+  secondPrompt:
+    'Use your file tools to read note.txt, then replace note.txt with its current content followed by -two. Run the command "cat note.txt" with your shell tool and reply with exactly the final file content and nothing else.',
+  files: { 'seed.txt': 'bluebird\n' },
+  expected: 'bluebird-one-two',
+};
+
+export const subagentScenarios = {
+  claude: {
+    name: 'subagent-delegation',
+    prompt:
+      'Use the Agent tool with subagent_type "general-purpose" to delegate this exact task: read delegated.txt and return its contents. Wait for the subagent to finish, then reply with exactly the content it returned and nothing else.',
+    files: { 'delegated.txt': 'SUBAGENT_OK\n' },
+    allowedTools: ['Agent', 'Read'],
+    toolsAny: ['Agent', 'Task'],
+  },
+  gemini: {
+    name: 'subagent-delegation',
+    prompt:
+      '@generalist read delegated.txt and return its exact contents. Then reply with exactly the content the subagent returned and nothing else.',
+    files: { 'delegated.txt': 'SUBAGENT_OK\n' },
+  },
+};
+
+// The provider exposes a reasoning channel on both the Chat Completions and Anthropic Messages
+// surfaces. Each CLI has its own switch for requesting it; the harness verifies that the gateway
+// records reasoning tokens rather than merely trusting the answer.
+const reasoningPuzzle =
+  'Work through this arithmetic step by step: 17 * 23 + 19. Then reply with only the final number.';
+
+export const reasoningScenarios = {
+  claude: {
+    name: 'deep-reasoning',
+    prompt: reasoningPuzzle,
+    expected: /\b410\b/,
+    extraArgs: ['--effort', 'high'],
+    env: { MAX_THINKING_TOKENS: '4096' },
+  },
+  codex: {
+    name: 'deep-reasoning',
+    prompt: reasoningPuzzle,
+    expected: /\b410\b/,
+    extraArgs: ['-c', 'model_reasoning_effort="high"'],
+  },
+  pi: {
+    name: 'deep-reasoning',
+    prompt: reasoningPuzzle,
+    expected: /\b410\b/,
+    extraArgs: ['--thinking', 'high'],
+  },
+};

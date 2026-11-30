@@ -36,6 +36,8 @@ type Writer interface {
 // path writes something: an admitted call ends in settle, a refused one in writeError.
 func (pipeline *Pipeline) Serve(ctx context.Context, input Request, writer Writer) {
 	metrics.Calls.Inc()
+	metrics.InFlight.Inc()
+	defer metrics.InFlight.Dec()
 	if input.Operation != "" && input.Operation != classify.Generation {
 		pipeline.WriteError(writer, input.Kind, internal("unsupported_operation", "This endpoint does not serve the requested operation."))
 		return

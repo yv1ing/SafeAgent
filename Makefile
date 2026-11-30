@@ -11,7 +11,7 @@ DOCS_ZH := README_zh.md $(shell find docs -name '*_zh.md' | sort)
 LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
 
 .PHONY: help deps generate format check contract staticcheck test integration verify build run web dev security clean \
-	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-policy lab-approval lab-threat lab-security lab-faults lab-browser lab-integration lab-benchmark lab-audit lab-report lab-acceptance lab-down
+	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-observability 	lab-policy lab-redaction lab-approval lab-decision lab-threat lab-security lab-faults lab-browser lab-performance 	lab-integration lab-benchmark lab-audit lab-report lab-acceptance lab-down
 
 help:
 	@printf '%s\n' \
@@ -27,16 +27,20 @@ help:
 		'  lab-setup    Build and start the acceptance lab: make lab-setup [FRESH=1]' \
 		'  lab-restart  Rebuild the console and binary, then restart the lab gateway' \
 		'  lab-control-plane Check connect, soft delete/restore, impact, aliases and degraded configuration health' \
+		'  lab-observability Check the metrics listener, request ids, security headers and JSON 404 handling' \
 		'  lab-agents   Run Claude Code, Codex, Gemini CLI and Pi through every lab route' \
 		'  lab-protocol Run the live client-by-channel protocol matrix' \
 		'  lab-auxiliary Run model, counting, Responses lifecycle and WebSocket checks' \
 		'  lab-trajectory Drive a tool loop and check trajectory identity, edges, coverage and chain' \
 		'  lab-policy   Check request, tool-call and tool-result enforcement across client protocols' \
+		'  lab-redaction Check default and custom detector rules, blocking, alerting and restore behavior' \
 		'  lab-approval Check approval request, grant, single-use consumption and deny flows' \
+		'  lab-decision Check decision-model veto, authorization, unavailability, budget and timeout paths' \
 		'  lab-threat Check detector findings, coverage, redaction index and trajectory chain status' \
 		'  lab-security Check authentication, quotas, isolation, console permissions and stream review settings' \
 		'  lab-faults   Check failover, truncation, tool holds, stream review, audit projection, auxiliary mapping and limits' \
 		'  lab-browser  Run the Playwright console acceptance suite' \
+		'  lab-performance Run the deterministic local overhead, concurrency and feature-cost suites' \
 		'  lab-integration Run repository integration tests on the lab database' \
 		'  lab-audit    Verify every stored trajectory chain on the lab database' \
 		'  lab-benchmark Run the protocol benchmark and audit-coverage metrics' \
@@ -123,11 +127,20 @@ lab-trajectory:
 lab-control-plane:
 	testenv/suites/control.sh
 
+lab-observability:
+	testenv/suites/observability.sh
+
 lab-policy:
 	testenv/suites/policy.sh
 
+lab-redaction:
+	testenv/suites/redaction.sh
+
 lab-approval:
 	testenv/suites/approval.sh
+
+lab-decision:
+	testenv/suites/decision.sh
 
 lab-threat:
 	testenv/suites/threat.sh
@@ -140,6 +153,9 @@ lab-faults:
 
 lab-browser:
 	testenv/scripts/run-suite.sh browser
+
+lab-performance:
+	testenv/suites/performance.sh
 
 lab-integration:
 	testenv/scripts/integration.sh

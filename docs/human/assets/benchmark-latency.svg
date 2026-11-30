@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="418" viewBox="0 0 940 418" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="940" height="418" fill="#ffffff"/>
+<text x="24" y="34" font-size="20" font-weight="600" fill="#24292f" text-anchor="start">Benchmark: direct versus gateway p95</text>
+<text x="24" y="58" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">120 requests per native scenario, concurrency 4, 24 cross-format cells of 30 requests each</text>
+<rect x="230" y="74" width="10" height="10" rx="2" fill="#8c959f"/>
+<text x="246" y="83" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">direct</text>
+<rect x="310" y="74" width="10" height="10" rx="2" fill="#1f6feb"/>
+<text x="326" y="83" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">gateway</text>
+<text x="24" y="116" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">chat-json</text>
+<text x="24" y="132" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">120 req · 6.04 req/s</text>
+<rect x="230" y="104" width="448.4084104991994" height="12" rx="3" fill="#8c959f"/>
+<text x="684.4084104991994" y="114" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">818 ms</text>
+<rect x="230" y="120" width="459.63726241036" height="12" rx="3" fill="#1f6feb"/>
+<text x="695.63726241036" y="130" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">838 ms</text>
+<text x="24" y="162" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">chat-stream</text>
+<text x="24" y="178" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">120 req · 6.10 req/s</text>
+<rect x="230" y="150" width="457.08225997354316" height="12" rx="3" fill="#8c959f"/>
+<text x="693.0822599735432" y="160" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">834 ms</text>
+<rect x="230" y="166" width="505.4957181647289" height="12" rx="3" fill="#1f6feb"/>
+<text x="741.4957181647289" y="176" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">922 ms</text>
+<text x="24" y="208" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">responses-json</text>
+<text x="24" y="224" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">120 req · 5.18 req/s</text>
+<rect x="230" y="196" width="495.61564436399084" height="12" rx="3" fill="#8c959f"/>
+<text x="731.6156443639909" y="206" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">904 ms</text>
+<rect x="230" y="212" width="630" height="12" rx="3" fill="#1f6feb"/>
+<text x="866" y="222" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1149 ms</text>
+<text x="24" y="254" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">responses-stream</text>
+<text x="24" y="270" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">120 req · 6.64 req/s</text>
+<rect x="230" y="242" width="546.9185581006753" height="12" rx="3" fill="#8c959f"/>
+<text x="782.9185581006753" y="252" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">998 ms</text>
+<rect x="230" y="258" width="522.6405521130683" height="12" rx="3" fill="#1f6feb"/>
+<text x="758.6405521130683" y="268" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">953 ms</text>
+<text x="24" y="300" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">messages-json</text>
+<text x="24" y="316" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">120 req · 6.53 req/s</text>
+<rect x="230" y="288" width="560.8065863677505" height="12" rx="3" fill="#8c959f"/>
+<text x="796.8065863677505" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1023 ms</text>
+<rect x="230" y="304" width="528.9129186103181" height="12" rx="3" fill="#1f6feb"/>
+<text x="764.9129186103181" y="314" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">965 ms</text>
+<text x="24" y="346" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">messages-stream</text>
+<text x="24" y="362" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">120 req · 6.89 req/s</text>
+<rect x="230" y="334" width="504.63491262271117" height="12" rx="3" fill="#8c959f"/>
+<text x="740.6349126227112" y="344" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">920 ms</text>
+<rect x="230" y="350" width="522.300616166539" height="12" rx="3" fill="#1f6feb"/>
+<text x="758.300616166539" y="360" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">953 ms</text>
+</svg>

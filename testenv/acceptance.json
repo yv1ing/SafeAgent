@@ -1,35 +1,76 @@
 {
-  "version": 1,
+  "version": 2,
   "suites": {
     "verify": "required",
     "integration": "required",
     "control-plane": "required",
+    "observability": "required",
     "protocol": "required",
     "auxiliary": "required",
     "agents": "required",
     "policy": "required",
+    "redaction": "required",
     "approval": "required",
+    "decision": "required",
     "threat": "required",
     "security": "required",
     "faults": "required",
     "trajectory": "required",
     "browser": "required",
+    "performance": "required",
     "benchmark": "required",
     "audit": "required"
   },
   "protocol": {
-    "maxRequiredSkips": 0
+    "maxRequiredSkips": 0,
+    "maxOptionalSkipRatio": 0.35,
+    "minCases": 100
   },
   "agents": {
     "requireConfiguredRoutes": true,
     "requireRequiredTools": true,
-    "maxOptionalSkips": 9
+    "requireScenarios": true,
+    "minRouteRuns": 16,
+    "maxOptionalSkips": 9,
+    "minRequiredChecks": 36,
+    "minScenarioRuns": 17
   },
   "benchmark": {
     "maxErrorRate": 0.01,
     "maxP95OverheadRatio": 1.3,
     "maxP95OverheadMS": 250,
+    "maxP99OverheadRatio": 1.5,
+    "maxP99OverheadMS": 500,
+    "maxFirstTokenOverheadMS": 250,
     "minThroughputRatio": 0.6,
+    "minAuditCoverage": 1.0,
+    "maxTokenDeltaRatio": 0.25,
+    "maxUsageMissingRatio": 0.0,
+    "maxBaselineDriftRatio": 0.5,
+    "minRequests": 20
+  },
+  "performance": {
+    "maxErrorRate": 0.0,
+    "maxP95OverheadMS": 100,
+    "maxP99OverheadMS": 150,
+    "maxFirstTokenOverheadMS": 100,
+    "minThroughputRatio": 0.0001,
+    "maxFeatureOverheadMS": 30,
+    "maxMemoryGrowthMB": 128,
+    "maxGoroutineGrowth": 64,
+    "minGatewayRPS": 10,
+    "minScalingRatio": 2.5,
     "minAuditCoverage": 1.0
+  },
+  "minChecks": {
+    "control-plane": 18,
+    "observability": 30,
+    "policy": 6,
+    "redaction": 35,
+    "approval": 7,
+    "decision": 25,
+    "threat": 8,
+    "security": 12,
+    "faults": 18
   }
 }

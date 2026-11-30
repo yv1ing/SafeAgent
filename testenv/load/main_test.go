@@ -1,8 +1,11 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateStreamAcceptsTextAndTerminalEvent(t *testing.T) {
@@ -163,4 +166,96 @@ func checksByName(checks []check) map[string]check {
 		index[item.name] = item
 	}
 	return index
+}
+
+func TestMeasurePairedInterleavesBothTargets(t *testing.T) {
+	server := func(content string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"` + content + `"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`))
+		}))
+	}
+	primaryServer := server("primary")
+	defer primaryServer.Close()
+	peerServer := server("peer")
+	defer peerServer.Close()
+	config := runConfig{
+		label: "paired", endpoint: primaryServer.URL, model: "route", protocol: "chat", auth: "bearer",
+		prompt: defaultPrompt, requests: 10, concurrency: 2, warmup: 1, maxTokens: 8, pairBlock: 3,
+		timeout: 5 * time.Second, peer: targetConfig{endpoint: peerServer.URL, model: "direct", protocol: "chat", auth: "bearer", key: "peer"},
+	}
+	primary, peer, err := measurePaired(config, "key")
+	if err != nil {
+		t.Fatalf("measure paired: %v", err)
+	}
+	if primary.Succeeded != 10 || peer.Succeeded != 10 {
+		t.Fatalf("succeeded = %d/%d, want 10/10", primary.Succeeded, peer.Succeeded)
+	}
+	if primary.Paired == nil {
+		t.Fatal("paired statistics are missing")
+	}
+	if primary.Paired.Blocks != 4 {
+		t.Fatalf("blocks = %d, want 4 for 10 requests of block 3", primary.Paired.Blocks)
+	}
+	if len(primary.LatencySamplesMS) != 10 || len(peer.LatencySamplesMS) != 10 {
+		t.Fatalf("sample sizes = %d/%d, want 10/10", len(primary.LatencySamplesMS), len(peer.LatencySamplesMS))
+	}
+	if primary.Usage.CompletionTokens != 10 || primary.UsageMissing != 0 {
+		t.Fatalf("usage = %+v, missing %d", primary.Usage, primary.UsageMissing)
+	}
+	if primary.Peer == nil || primary.Peer.Label != "paired" {
+		t.Fatalf("peer report was not attached: %+v", primary.Peer)
+	}
+}
+
+func TestIntervalForBracketsThePoint(t *testing.T) {
+	values := []float64{10, 12, 14, 16, 18, 20}
+	got := intervalFor(values, func(sample []float64) float64 { return percentile(sample, 95) })
+	if got.Low > 20 || got.High < 20 || got.Low > got.High {
+		t.Fatalf("interval = %+v, want it to bracket the p95", got)
+	}
+	if empty := intervalFor(nil, meanOf); empty != (interval{}) {
+		t.Fatalf("empty interval = %+v", empty)
+	}
+}
+
+func TestEvaluateRequiresConfidenceSamplesWhenRequested(t *testing.T) {
+	baseline := loadReport{Stream: false, Requests: 40, Concurrency: 2, SuccessRate: 1, LatencyMS: latency{P50: 90, P95: 100, P99: 120}, ThroughputRPS: 5, ErrorCounts: map[string]int{}}
+	candidate := loadReport{Stream: false, Requests: 40, Concurrency: 2, SuccessRate: 1, LatencyMS: latency{P50: 95, P95: 120, P99: 140}, ThroughputRPS: 4.8, ErrorCounts: map[string]int{}}
+	checks := checksByName(evaluate(baseline, candidate, thresholds{
+		maxP95Ratio: 1.2, maxP95AddMS: 100, minThroughput: 0.9, maxErrorDeltaPct: 0.5, minRequests: 20, requireCI: true,
+	}))
+	item, found := checks["p95 confidence"]
+	if !found || item.pass {
+		t.Fatalf("missing confidence samples must fail the p95 confidence check: %+v", item)
+	}
+}
+
+func TestEvaluateRejectsUsageAndTokenMismatch(t *testing.T) {
+	baseline := loadReport{Stream: false, Requests: 40, Concurrency: 2, SuccessRate: 1, LatencyMS: latency{P95: 100}, ThroughputRPS: 5, Usage: usage{CompletionTokens: 100}, ErrorCounts: map[string]int{}}
+	candidate := loadReport{Stream: false, Requests: 40, Concurrency: 2, SuccessRate: 1, LatencyMS: latency{P95: 110}, ThroughputRPS: 4.8, Usage: usage{CompletionTokens: 200}, UsageMissing: 2, ErrorCounts: map[string]int{}}
+	checks := checksByName(evaluate(baseline, candidate, thresholds{
+		maxP95Ratio: 1.2, maxP95AddMS: 100, minThroughput: 0.9, maxErrorDeltaPct: 0.5, minRequests: 20,
+		maxTokenDelta: 0.15, requireUsage: true,
+	}))
+	if checks["token comparability"].pass {
+		t.Fatalf("a doubled completion token count must fail comparability: %+v", checks["token comparability"])
+	}
+	if checks["usage coverage"].pass {
+		t.Fatalf("a response without usage must fail usage coverage: %+v", checks["usage coverage"])
+	}
+}
+
+func TestEvaluateRejectsBaselineDrift(t *testing.T) {
+	baseline := loadReport{Stream: false, Requests: 40, Concurrency: 2, SuccessRate: 1, LatencyMS: latency{P95: 100}, ThroughputRPS: 5, ErrorCounts: map[string]int{}}
+	candidate := baseline
+	candidate.LatencyMS = latency{P95: 110}
+	candidate.Paired = &pairedReport{DriftRatio: 0.5, PeerFirstHalfP95: 100, PeerSecondHalfP95: 150}
+	checks := checksByName(evaluate(baseline, candidate, thresholds{
+		maxP95Ratio: 1.2, maxP95AddMS: 100, minThroughput: 0.9, maxErrorDeltaPct: 0.5, minRequests: 20,
+		maxDriftRatio: 0.3, driftFloorMS: 10,
+	}))
+	if checks["baseline drift"].pass {
+		t.Fatalf("a large baseline drift must fail: %+v", checks["baseline drift"])
+	}
 }

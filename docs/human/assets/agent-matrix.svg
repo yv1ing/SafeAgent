@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="348" viewBox="0 0 1032 348" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="1032" height="348" fill="#ffffff"/>
+<text x="24" y="34" font-size="20" font-weight="600" fill="#24292f" text-anchor="start">Agent deep-interaction matrix</text>
+<text x="24" y="58" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">route checks and scenarios per CLI; tools are counted separately</text>
+<text x="24" y="84" font-size="11" font-weight="600" fill="#57606a" text-anchor="start">CLI</text>
+<text x="248" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">routes</text>
+<text x="364" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">session-resume</text>
+<text x="480" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">session-tools</text>
+<text x="596" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">fix-script</text>
+<text x="712" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">deep-reasoning</text>
+<text x="828" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">subagent-delegation</text>
+<text x="24" y="120" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">claude</text>
+<text x="24" y="136" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">2.1.332 · 11 tools</text>
+<rect x="193" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="248" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
+<rect x="309" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="364" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
+<rect x="425" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="480" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 10c</text>
+<rect x="541" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="596" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
+<rect x="657" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="712" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 1c</text>
+<rect x="773" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="828" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
+<text x="24" y="174" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">codex</text>
+<text x="24" y="190" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.172.0 · 5 tools</text>
+<rect x="193" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="248" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
+<rect x="309" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="364" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
+<rect x="425" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="480" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 6c</text>
+<rect x="541" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="596" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 3c</text>
+<rect x="657" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="712" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 1c</text>
+<rect x="773" y="156" width="110" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="828" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<text x="24" y="228" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">gemini</text>
+<text x="24" y="244" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.71.1 · 10 tools</text>
+<rect x="193" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="248" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
+<rect x="309" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="364" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
+<rect x="425" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="480" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 7c</text>
+<rect x="541" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="596" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
+<rect x="657" y="210" width="110" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="712" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<rect x="773" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="828" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
+<text x="24" y="282" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">pi</text>
+<text x="24" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.73.1 · 10 tools</text>
+<rect x="193" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="248" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
+<rect x="309" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="364" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
+<rect x="425" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="480" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 7c</text>
+<rect x="541" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="596" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
+<rect x="657" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="712" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 1c</text>
+<rect x="773" y="264" width="110" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="828" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+</svg>

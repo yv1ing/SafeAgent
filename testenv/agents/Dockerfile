@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git jq procps ripgrep \
+    && apt-get install -y --no-install-recommends ca-certificates curl fd-find git jq procps ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
 ARG NPM_REGISTRY=https://registry.npmjs.org
@@ -17,9 +17,11 @@ RUN npm config set registry "$NPM_REGISTRY" \
     @google/gemini-cli@${GEMINI_CLI_VERSION} \
     @mariozechner/pi-coding-agent@${PI_VERSION}
 
+COPY config/fd.sh /usr/local/bin/fd
 COPY config/codex.toml /home/node/.codex/config.toml
 COPY config/gemini-settings.json /home/node/.gemini/settings.json
-RUN mkdir -p /home/node/.pi/agent /home/node/.cache /home/node/.config /home/node/.local \
+RUN chmod +x /usr/local/bin/fd \
+    && mkdir -p /home/node/.pi/agent /home/node/.cache /home/node/.config /home/node/.local \
     && printf '#!/bin/sh\nprintf "claude "\nclaude --version\nprintf "codex "\ncodex --version\nprintf "gemini "\ngemini --version\nprintf "pi "\npi --version\nnpm ls -g --depth=0\n' > /usr/local/bin/agent-versions \
     && chmod +x /usr/local/bin/agent-versions \
     && chmod -R 0777 /home/node
