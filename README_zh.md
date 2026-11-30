@@ -228,6 +228,23 @@ build/bin/safeagent -config config.toml serve
 | benchmark     | 36           | 36 通过         | 359.3 s | 配对直连/网关对比、跨格式样本、审计记账与资源占用                                                         |
 | audit         | 7,050 条轨迹 | 0 失败          | 21.3 s  | 每条已存轨迹的签名链、覆盖率与完整性状态                                                                  |
 
+## 截图示例
+
+<table>
+  <tr>
+    <td align="center"><a href="docs/human/assets/console-monitor.png"><img src="docs/human/assets/console-monitor.png" width="480" alt="监控"></a></td>
+    <td align="center"><a href="docs/human/assets/console-overview.png"><img src="docs/human/assets/console-overview.png" width="480" alt="项目总览"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/human/assets/console-calls.png"><img src="docs/human/assets/console-calls.png" width="480" alt="调用列表"></a></td>
+    <td align="center"><a href="docs/human/assets/console-call.png"><img src="docs/human/assets/console-call.png" width="480" alt="调用详情"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/human/assets/console-trajectory.png"><img src="docs/human/assets/console-trajectory.png" width="480" alt="轨迹详情"></a></td>
+    <td align="center"><a href="docs/human/assets/console-redaction.png"><img src="docs/human/assets/console-redaction.png" width="480" alt="脱敏规则"></a></td>
+  </tr>
+</table>
+
 ## 文档链接
 
 | 文档                                         | 内容                                         |

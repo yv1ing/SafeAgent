@@ -189,7 +189,7 @@ Lifecycle flags are passed in the environment: `FRESH=1` recreates the lab datab
 | `testenv/suites` | shell acceptance suites |
 | `testenv/protocol` | Node protocol suites: matrix, auxiliary and trajectory |
 | `testenv/agents` | agent CLI image, configs, cases, two-turn session scripts, event parsers and the runner |
-| `testenv/browser` | Playwright console suite and its image |
+| `testenv/browser` | Playwright console suite, the README page capture and its image |
 | `testenv/load` | load generator and the direct-versus-gateway comparison |
 | `testenv/faults` | deterministic upstream used by the faults, approval, observability, redaction, decision and performance suites |
 | `testenv/report` | aggregate report generator |
@@ -313,6 +313,8 @@ Drives a chat session through the gateway and reads the projection back. Checks 
 ### browser
 
 One Playwright session drives the console at desktop and at 390 px mobile width. Every page must render an `h1` without a client error, a console error or a failed API call, and screenshots are written for each page and flow. Desktop flows cover sign-in, project create, switch and settings, the provider connect wizard, route aliases, agent keys, channel, model and route soft delete and restore, policy save and rollback, redaction rule creation, tester, edit and delete, user create, disable and enable, forced password change, member add and remove, the default route, language and theme switching, and traffic checks when the lab project already has calls. Traffic-dependent assertions are skipped with a log line when no calls exist, so the suite also runs without upstream credentials.
+
+The console examples in the project README are captured by `testenv/browser/showcase.mjs` through the same browser service: it signs in with the lab credentials, picks an agent call and its trajectory from the live console API, and writes one 1920×1080 screenshot per page.
 
 ### performance
 

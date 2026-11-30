@@ -228,6 +228,23 @@ Resources: 50.6 MB peak RSS, 4.7 MB growth over the run, 14.7 seconds of CPU (10
 | benchmark | 36 | 36 pass | 359.3 s | paired direct/gateway comparison, cross-format samples, audit accounting and resource usage |
 | audit | 7,050 trajectories | 0 failed | 21.3 s | the signature chain, coverage and integrity status of every stored trajectory |
 
+## Screenshot examples
+
+<table>
+  <tr>
+    <td align="center"><a href="docs/human/assets/console-monitor.png"><img src="docs/human/assets/console-monitor.png" width="480" alt="Monitor"></a></td>
+    <td align="center"><a href="docs/human/assets/console-overview.png"><img src="docs/human/assets/console-overview.png" width="480" alt="Project overview"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/human/assets/console-calls.png"><img src="docs/human/assets/console-calls.png" width="480" alt="Calls"></a></td>
+    <td align="center"><a href="docs/human/assets/console-call.png"><img src="docs/human/assets/console-call.png" width="480" alt="Call detail"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/human/assets/console-trajectory.png"><img src="docs/human/assets/console-trajectory.png" width="480" alt="Trajectory detail"></a></td>
+    <td align="center"><a href="docs/human/assets/console-redaction.png"><img src="docs/human/assets/console-redaction.png" width="480" alt="Redaction rules"></a></td>
+  </tr>
+</table>
+
 ## Documentation links
 
 <!-- prettier-ignore -->

@@ -288,18 +288,18 @@ done
 
 stop_sampler
 sleep 0.3
-resources_json=$(jq -s '.' "$resources")
 host=$(jq -r '.host' "$out/gateway-$(echo "${formats[0]}")-json.json" 2>/dev/null || echo '{}')
 duration=$(( $(date +%s%3N) - started ))
 jq -s '.' "$scenarios" > "$out/scenarios.json"
 { jq -s '.' "$crossings"; } > "$out/cross.json"
-jq -n --argjson scenarios "$(cat "$out/scenarios.json")" --argjson cross "$(cat "$out/cross.json")" \
+jq -n --slurpfile scenario_file "$out/scenarios.json" --slurpfile cross_file "$out/cross.json" \
+  --slurpfile resources_file "$resources" \
   --arg started_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson duration "$duration" \
   --argjson requests "$requests" --argjson concurrency "$concurrency" --argjson warmup "$warmup" \
   --argjson pair_block "$pair_block" --argjson max_tokens "$max_tokens" \
   --argjson passed "$bench_passed" --argjson failed "$bench_failed" \
-  --argjson min_coverage "$min_audit_coverage" --argjson resources "$resources_json" \
-  --argjson host "$host" '
+  --argjson min_coverage "$min_audit_coverage" --argjson host "$host" '
+  ($scenario_file[0]) as $scenarios | ($cross_file[0]) as $cross | ($resources_file) as $resources |
   {suite:"benchmark",started_at:$started_at,duration_ms:$duration,
    requests:$requests,concurrency:$concurrency,warmup:$warmup,pair_block:$pair_block,max_tokens:$max_tokens,
    host:$host,passed:$passed,failed:$failed,scenarios:$scenarios,cross:$cross,
