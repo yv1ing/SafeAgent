@@ -3,6 +3,7 @@ package pipeline
 import (
 	"testing"
 
+	"github.com/yv1ing/SafeAgent/internal/llm/codec"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
@@ -129,5 +130,23 @@ func TestMultiChoiceRequiresEveryTargetToMatchTheClientFormat(t *testing.T) {
 	}
 	if state.hasSameFormat(nil) {
 		t.Fatal("an empty route has no same-format target")
+	}
+}
+
+func TestUnsealReportsForeignSignatureAndClearsIt(t *testing.T) {
+	request := &model.Request{Items: []model.Item{{
+		Kind: model.ItemReasoning,
+		Reasoning: &model.Reasoning{
+			Visibility: "full",
+			Signature:  &model.Signature{Vendor: model.VendorAnthropic, Blob: "foreign"},
+		},
+		Parts: []model.Part{{Kind: model.PartReasoningText, Text: "think"}},
+	}}}
+	losses := unsealRequest(codec.Peer{Side: codec.Client, Vendor: model.VendorAnthropic}, request)
+	if len(losses) != 1 || losses[0].Code != model.LossSignatureUnverified {
+		t.Fatalf("losses = %+v", losses)
+	}
+	if request.Items[0].Reasoning.Signature != nil {
+		t.Fatal("the foreign signature was not cleared")
 	}
 }

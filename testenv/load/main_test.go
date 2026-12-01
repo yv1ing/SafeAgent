@@ -57,6 +57,17 @@ func TestValidateJSONRejectsAMalformedCompletion(t *testing.T) {
 	}
 }
 
+func TestToolCallValidationAcceptsStructuredArguments(t *testing.T) {
+	messages := `{"content":[{"type":"tool_use","name":"get_weather","input":{"city":"Paris"}}]}`
+	if got := validateJSON("messages", strings.NewReader(messages), "tool-call"); !got.ok {
+		t.Fatalf("messages tool call rejected: %+v", got)
+	}
+	gemini := `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"get_weather","args":{"city":"Paris"}}}]}}]}`
+	if got := validateJSON("gemini", strings.NewReader(gemini), "tool-call"); !got.ok {
+		t.Fatalf("gemini tool call rejected: %+v", got)
+	}
+}
+
 func TestSanitizeEndpointRemovesQuerySecrets(t *testing.T) {
 	got := sanitizeEndpoint("https://provider.example/v1/chat?key=sk-secret&model=m")
 	if strings.Contains(got, "sk-secret") || !strings.Contains(got, "REDACTED") {

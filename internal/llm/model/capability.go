@@ -66,6 +66,7 @@ type Compat struct {
 	NoTools             bool
 	HTTP200FailedStatus bool
 	DefaultMaxOutput    int64
+	LegacyMaxTokens     bool
 }
 
 // Profile is the capability and compatibility of one endpoint; codecs are given the profile of the

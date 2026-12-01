@@ -35,4 +35,4 @@ trap restore EXIT
 
 SAFEAGENT_LAB_CONFIG="$agents_config" SKIP_WEB=1 "$LAB/scripts/restart-gateway.sh" >/dev/null
 export SAFEAGENT_AGENT_APPROVAL_MODE=lab_auto_approve
-node "$LAB/agents/run.mjs"
+node "$LAB/agents/runner/index.mjs"

@@ -1,9 +1,9 @@
-// Normalises the JSONL event streams of the four agent CLIs into one result shape:
-// final text, tool executions, usage and cost. The parsers are tolerant of extra fields so a CLI
-// upgrade does not silently turn an observed tool call into a missing one.
+// Normalises the JSONL event streams of the four agent CLIs into one result shape: final text, tool
+// executions, usage, cost, session identity, compaction and hook evidence. Parsers tolerate extra
+// fields so a CLI upgrade does not silently turn an observed action into a missing one.
 function records(raw) {
   const entries = [];
-  for (const line of raw.split('\n')) {
+  for (const line of String(raw ?? '').split('\n')) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('{')) continue;
     try {
@@ -53,7 +53,9 @@ function usageOf(raw) {
     total_tokens: Number(total ?? Number(input ?? 0) + Number(output ?? 0)),
     cache_read_tokens: Number(raw.cache_read_input_tokens ?? raw.cached_input_tokens ?? 0),
     cache_write_tokens: Number(raw.cache_creation_input_tokens ?? 0),
-    reasoning_tokens: Number(raw.reasoning_output_tokens ?? 0),
+    reasoning_tokens: Number(
+      raw.reasoning_output_tokens ?? raw.reasoning_tokens ?? raw.thoughtsTokenCount ?? 0,
+    ),
   };
 }
 
@@ -68,6 +70,12 @@ function result(agent) {
     duration_ms: 0,
     error: '',
     models: [],
+    session_id: '',
+    thread_id: '',
+    compactions: 0,
+    hooks: 0,
+    structured: null,
+    parallel_groups: 0,
   };
 }
 
@@ -98,22 +106,40 @@ function finishTool(value, id, ok, output) {
   tool.output = output;
 }
 
-export function parseClaude(raw) {
+function compactEvent(event) {
+  const type = `${event.type ?? ''} ${event.subtype ?? ''} ${event.item?.type ?? ''}`.toLowerCase();
+  return /compact|compress/.test(type);
+}
+
+function isHookEvent(event) {
+  const type = `${event.type ?? ''} ${event.event ?? ''} ${event.subtype ?? ''}`.toLowerCase();
+  return type.includes('hook');
+}
+
+function parseClaude(raw) {
   const value = result('claude');
-  const pending = new Map();
+  const toolBatches = new Map();
   let assistantText = '';
   let resultText = '';
   for (const event of records(raw)) {
+    if (isHookEvent(event)) value.hooks += 1;
+    if (compactEvent(event)) value.compactions += 1;
     if (event.type === 'system' && event.subtype === 'init') {
       value.models = [event.model].filter(Boolean);
+      value.session_id = event.session_id ?? value.session_id;
       continue;
     }
     if (event.type === 'assistant') {
+      const messageID = event.message?.id;
       for (const block of event.message?.content ?? []) {
         if (block.type === 'text') assistantText += block.text ?? '';
         if (block.type === 'tool_use') {
-          pending.set(block.id, block.name);
           addTool(value, { id: block.id, name: block.name, input: block.input });
+          if (messageID) {
+            const count = (toolBatches.get(messageID) ?? 0) + 1;
+            toolBatches.set(messageID, count);
+            value.parallel_groups = Math.max(value.parallel_groups, count);
+          }
         }
       }
       continue;
@@ -122,14 +148,12 @@ export function parseClaude(raw) {
       const blocks = Array.isArray(event.message?.content) ? event.message.content : [];
       for (const block of blocks) {
         if (block.type !== 'tool_result') continue;
-        const name = pending.get(block.tool_use_id);
         finishTool(
           value,
           block.tool_use_id,
           !block.is_error,
           textOf(block.content) || valueOf(block.content),
         );
-        if (name) pending.delete(block.tool_use_id);
       }
       continue;
     }
@@ -139,6 +163,8 @@ export function parseClaude(raw) {
       value.cost_usd = event.total_cost_usd ?? null;
       value.turns = event.num_turns ?? 0;
       value.duration_ms = event.duration_ms ?? 0;
+      value.session_id = event.session_id ?? value.session_id;
+      if (event.structured_output != null) value.structured = event.structured_output;
       if (event.is_error) value.error = event.subtype ?? 'agent_error';
       if (event.modelUsage && typeof event.modelUsage === 'object') {
         value.models = Object.keys(event.modelUsage);
@@ -156,21 +182,24 @@ export function parseClaude(raw) {
   return value;
 }
 
-export function parseCodex(raw) {
+function parseCodex(raw) {
   const value = result('codex');
-  const items = new Map();
   let finalText = '';
+  let batch = 0;
   for (const event of records(raw)) {
+    if (compactEvent(event)) value.compactions += 1;
     if (event.type === 'thread.started') {
-      value.thread = event.thread_id;
+      value.thread_id = event.thread_id;
+      value.session_id = event.thread_id ?? '';
       continue;
     }
     if (event.type === 'item.started' || event.type === 'item.completed') {
       const item = event.item ?? {};
-      const id = item.id ?? `${item.type}-${items.size}`;
+      const id = item.id ?? `${item.type}-${value.tools.length}`;
       const completed = event.type === 'item.completed';
       if (item.type === 'agent_message') {
         if (item.text) finalText = item.text;
+        batch = 0;
         continue;
       }
       if (item.type === 'reasoning') continue;
@@ -191,16 +220,18 @@ export function parseCodex(raw) {
       } else if (item.type === 'web_search') {
         name = 'web_search';
         ok = completed;
+      } else if (item.type === 'mcp_tool_call') {
+        name = `mcp__${item.server ?? 'unknown'}__${item.tool ?? 'unknown'}`;
+        ok = completed && !item.error;
       }
+      batch += 1;
+      value.parallel_groups = Math.max(value.parallel_groups, batch);
       const entry = addTool(value, { id, name, input: item });
       entry.ok = ok;
       entry.output = valueOf(item.aggregated_output ?? item.output ?? item.changes ?? item.query);
-      items.set(id, entry);
       continue;
     }
-    if (event.type === 'turn.completed') {
-      value.usage = usageOf(event.usage);
-    }
+    if (event.type === 'turn.completed') value.usage = usageOf(event.usage);
     if (event.type === 'turn.failed' || event.type === 'error') {
       value.error = valueOf(event.error ?? event.message);
     }
@@ -209,23 +240,31 @@ export function parseCodex(raw) {
   return value;
 }
 
-export function parseGemini(raw) {
+function parseGemini(raw) {
   const value = result('gemini');
-  const pending = new Map();
   let text = '';
+  let batch = 0;
   for (const event of records(raw)) {
+    if (compactEvent(event)) value.compactions += 1;
     if (event.type === 'init') {
       value.models = [event.model].filter(Boolean);
+      value.session_id = event.session_id ?? value.session_id;
       continue;
     }
     if (event.type === 'message' && event.role === 'assistant') {
-      text += typeof event.content === 'string' ? event.content : textOf(event.content);
+      const chunk = typeof event.content === 'string' ? event.content : textOf(event.content);
+      text += chunk;
+      if (chunk.trim() !== '') batch = 0;
       continue;
     }
     if (event.type === 'tool_use') {
-      const id = event.tool_id ?? event.id;
-      pending.set(id, event.tool_name);
-      addTool(value, { id, name: event.tool_name, input: event.parameters });
+      batch += 1;
+      value.parallel_groups = Math.max(value.parallel_groups, batch);
+      addTool(value, {
+        id: event.tool_id ?? event.id,
+        name: event.tool_name,
+        input: event.parameters,
+      });
       continue;
     }
     if (event.type === 'tool_result') {
@@ -249,10 +288,27 @@ export function parseGemini(raw) {
   return value;
 }
 
-export function parsePi(raw) {
+function parsePi(raw) {
   const value = result('pi');
   let text = '';
+  let batch = 0;
   for (const event of records(raw)) {
+    if (compactEvent(event)) value.compactions += 1;
+    if (event.type === 'session') {
+      value.session_id = event.id ?? event.sessionId ?? value.session_id;
+      continue;
+    }
+    if (event.type === 'tool_execution_start') {
+      batch += 1;
+      value.parallel_groups = Math.max(value.parallel_groups, batch);
+      addTool(value, {
+        id: event.toolCallId,
+        name: event.toolName,
+        ok: null,
+        input: event.args,
+      });
+      continue;
+    }
     if (event.type === 'tool_execution_end') {
       addTool(value, {
         id: event.toolCallId,
@@ -262,21 +318,13 @@ export function parsePi(raw) {
       });
       continue;
     }
-    if (event.type === 'tool_execution_start') {
-      addTool(value, {
-        id: event.toolCallId,
-        name: event.toolName,
-        ok: null,
-        input: event.args,
-      });
-      continue;
-    }
     if (event.type === 'message_end' && event.message?.role === 'assistant') {
       const message = event.message;
       text = textOf(message.content) || text;
       value.usage = usageOf(message.usage) ?? value.usage;
       if (message.model) value.models = [message.model];
       if (message.errorMessage) value.error = message.errorMessage;
+      batch = 0;
     }
     if (event.type === 'agent_end' && event.errorMessage) value.error = event.errorMessage;
   }
@@ -308,4 +356,28 @@ export function toolSucceeded(value, names) {
 
 export function failedTools(value) {
   return value.tools.filter((tool) => tool.ok === false).map((tool) => tool.name);
+}
+
+export function mergeParsed(turns, agent) {
+  const merged = result(agent);
+  const texts = [];
+  for (const turn of turns) {
+    if (!turn) continue;
+    if (turn.text) texts.push(turn.text);
+    merged.tools.push(...turn.tools);
+    merged.usage = turn.usage ?? merged.usage;
+    merged.cost_usd = turn.cost_usd ?? merged.cost_usd;
+    merged.turns += turn.turns;
+    merged.duration_ms += turn.duration_ms;
+    merged.error ||= turn.error;
+    merged.models = turn.models.length > 0 ? turn.models : merged.models;
+    merged.session_id ||= turn.session_id;
+    merged.thread_id ||= turn.thread_id;
+    merged.compactions += turn.compactions;
+    merged.hooks += turn.hooks;
+    merged.structured = turn.structured ?? merged.structured;
+    merged.parallel_groups = Math.max(merged.parallel_groups, turn.parallel_groups);
+  }
+  merged.text = texts.join('\n').trim();
+  return merged;
 }

@@ -60,7 +60,7 @@ jq -n --arg base "http://host.docker.internal:8080/v1" '{
 for format in "${available[@]}"; do
   route="lab-$format"
   jq --arg id "$route" --arg name "$route" \
-    '.providers.safeagent.models += [{id:$id, name:$name, reasoning:true, input:["text"], contextWindow:131072, maxTokens:8192}]' \
+    '.providers.safeagent.models += [{id:$id, name:$name, reasoning:true, input:["text","image"], contextWindow:200000, maxTokens:32768}]' \
     "$models_json" > "$models_json.tmp"
   mv "$models_json.tmp" "$models_json"
 done
@@ -206,11 +206,13 @@ done
 for format in "${available[@]}"; do
   route_name[$format]="lab-$format"
   route_alias[$format]="lab-$format-v1"
+  aliases=$(jq -nc --arg alias "${route_alias[$format]}" --arg format "$format" \
+    '[$alias] + (if $format == "chat" then ["gemini-2.5-pro","gemini-2.5-flash","gemini-3-pro","gemini-3-flash"] else [] end)')
   route_id[$format]=$(api_post "/projects/$project/routes" "$(jq -nc \
-    --arg name "${route_name[$format]}" --arg alias "${route_alias[$format]}" \
+    --arg name "${route_name[$format]}" --argjson aliases "$aliases" \
     --arg channel "${channel_id[$format]}" --arg model_id "${model_id[$format]}" \
     --arg format "${channel_format[$format]}" \
-    '{name:$name,aliases:[$alias],targets:[{channel_id:$channel,model_id:$model_id,format:$format,priority:0,weight:1}]}')" | jq -r .id)
+    '{name:$name,aliases:$aliases,targets:[{channel_id:$channel,model_id:$model_id,format:$format,priority:0,weight:1}]}')" | jq -r .id)
 done
 
 # The default route serves side and auxiliary calls whose model has no route of its own.

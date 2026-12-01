@@ -213,6 +213,13 @@ await check('expected auxiliary refusals', async () => {
   if (missing.status !== 404) throw new Error(`missing response ${missing.status}`);
   const mismatch = await gatewayRequest('POST', '/v1/embeddings', { model: name, input: 'hello' });
   if (mismatch.status !== 422) throw new Error(`kind mismatch ${mismatch.status}`);
+  const moderation = await gatewayRequest('POST', '/v1/moderations', {
+    model: name,
+    input: 'hello',
+  });
+  if (![200, 422].includes(moderation.status)) {
+    throw new Error(`moderations refusal ${moderation.status}: ${moderation.text.slice(0, 200)}`);
+  }
   pass('expected auxiliary refusals');
 });
 
@@ -284,6 +291,9 @@ await check('auxiliary calls carry the derived axes', async () => {
       throw new Error(`${call.id} purpose ${call.purpose}`);
     }
     if (call.operation === 'embeddings' && call.purpose !== 'embedding') {
+      throw new Error(`${call.id} purpose ${call.purpose}`);
+    }
+    if (call.operation === 'moderations' && call.purpose !== 'moderation') {
       throw new Error(`${call.id} purpose ${call.purpose}`);
     }
     if (call.session_id !== '') throw new Error(`${call.id} has session ${call.session_id}`);

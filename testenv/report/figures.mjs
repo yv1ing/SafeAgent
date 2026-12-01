@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { benchmarkHeader, featureCapabilities } from './formulas.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const evidence = path.join(root, 'build', 'lab');
@@ -99,7 +100,11 @@ function protocolFigure(matrix) {
     label(
       24,
       58,
-      `${matrix.passed} passed, ${matrix.failed} failed, ${matrix.skipped} skipped; colour is gateway p95`,
+      `${matrix.passed} passed, ${matrix.failed} failed, ${matrix.skipped} skipped; families ${Object.entries(
+        matrix.by_family ?? {},
+      )
+        .map(([family, stats]) => `${family} ${stats.passed}/${stats.total}`)
+        .join(', ')}; colour is gateway p95`,
       { size: 12, fill: '#57606a' },
     ),
   );
@@ -197,9 +202,7 @@ function benchmarkFigure(benchmark) {
     label(
       24,
       58,
-      `${benchmark.requests ?? ''} requests per native scenario, concurrency ${
-        benchmark.concurrency ?? ''
-      }, ${benchmark.cross?.length ?? 0} cross-format cells of 30 requests each`,
+      `${benchmarkHeader(benchmark)}; ${benchmark.cross?.length ?? 0} cross-format cells`,
       { size: 12, fill: '#57606a' },
     ),
   );
@@ -246,34 +249,37 @@ function benchmarkFigure(benchmark) {
   fs.writeFileSync(path.join(out, 'benchmark-latency.svg'), svg(width, height, body.join('\n')));
 }
 
+function agentCapabilityCell(agents, agent, capability) {
+  const entry = agents?.feature_matrix?.[agent]?.[capability];
+  if (!entry) return { text: '-', fill: '#f6f8fa' };
+  if (entry.status === 'passed') return { text: 'pass', fill: '#dafbe1' };
+  if (entry.status === 'unavailable') return { text: 'n/a', fill: '#f6f8fa' };
+  if (entry.status === 'skipped') return { text: 'skip', fill: '#fff8c5' };
+  return { text: 'fail', fill: '#ffebe9' };
+}
+
 function agentFigure(agents) {
   if (!agents) return;
   const names = Object.keys(agents.agents ?? {});
-  const scenarios = [
-    'routes',
-    'session-resume',
-    'session-tools',
-    'fix-script',
-    'deep-reasoning',
-    'subagent-delegation',
-  ];
-  const columns = scenarios.length + 1;
-  const cellWidth = 116;
+  const capabilities = featureCapabilities(agents);
+  const cellWidth = 104;
   const cellHeight = 54;
-  const width = 190 + columns * cellWidth + 30;
+  const width = 190 + capabilities.length * cellWidth + 30;
   const height = 96 + names.length * cellHeight + 36;
   const body = [];
-  body.push(label(24, 34, 'Agent deep-interaction matrix', { size: 20, weight: 600 }));
+  body.push(label(24, 34, 'Agent capability matrix', { size: 20, weight: 600 }));
   body.push(
-    label(24, 58, 'route checks and scenarios per CLI; tools are counted separately', {
-      size: 12,
-      fill: '#57606a',
-    }),
+    label(
+      24,
+      58,
+      'pass means the scenario ran through the gateway; skip carries a reason in the report',
+      { size: 12, fill: '#57606a' },
+    ),
   );
   body.push(label(24, 84, 'CLI', { size: 11, weight: 600, fill: '#57606a' }));
-  scenarios.forEach((scenario, index) => {
+  capabilities.forEach((capability, index) => {
     body.push(
-      label(190 + index * cellWidth + cellWidth / 2, 84, scenario, {
+      label(190 + index * cellWidth + cellWidth / 2, 84, capability, {
         size: 10,
         weight: 600,
         fill: '#57606a',
@@ -286,39 +292,25 @@ function agentFigure(agents) {
     const value = agents.agents[name];
     body.push(label(24, y + 24, name, { size: 13, weight: 600 }));
     body.push(
-      label(24, y + 40, `${value.version ?? ''} · ${value.required_tool_passed ?? 0} tools`, {
-        size: 10,
-        fill: '#57606a',
-      }),
+      label(
+        24,
+        y + 40,
+        `${value.version ?? ''} · ${value.scenario_passed ?? 0}/${value.scenario_total ?? 0} scenarios`,
+        { size: 10, fill: '#57606a' },
+      ),
     );
-    const routes = `${value.route_passed ?? 0}/${value.route_total ?? 0}`;
-    body.push(
-      `<rect x="193" y="${y + 6}" width="${cellWidth - 6}" height="${cellHeight - 10}" rx="5" fill="#dafbe1" stroke="#d0d7de"/>`,
-    );
-    body.push(
-      label(190 + cellWidth / 2, y + 32, routes, { size: 12, weight: 600, anchor: 'middle' }),
-    );
-    scenarios.slice(1).forEach((scenario, index) => {
-      const runs = (agents.scenario_runs ?? []).filter(
-        (entry) => entry.agent === name && entry.scenario === scenario,
-      );
-      const calls = runs.reduce((sum, entry) => sum + (entry.audit?.calls ?? 0), 0);
-      const cell =
-        runs.length === 0
-          ? 'n/a'
-          : `${runs.filter((entry) => entry.status === 'passed').length}/${runs.length} · ${calls}c`;
-      const fill =
-        runs.length === 0
-          ? '#f6f8fa'
-          : cell.startsWith(`${runs.length}/${runs.length}`)
-            ? '#dafbe1'
-            : '#ffebe9';
-      const x = 190 + (index + 1) * cellWidth;
+    capabilities.forEach((capability, index) => {
+      const cell = agentCapabilityCell(agents, name, capability);
+      const x = 190 + index * cellWidth;
       body.push(
-        `<rect x="${x + 3}" y="${y + 6}" width="${cellWidth - 6}" height="${cellHeight - 10}" rx="5" fill="${fill}" stroke="#d0d7de"/>`,
+        `<rect x="${x + 3}" y="${y + 6}" width="${cellWidth - 6}" height="${cellHeight - 10}" rx="5" fill="${cell.fill}" stroke="#d0d7de"/>`,
       );
       body.push(
-        label(x + cellWidth / 2, y + 32, cell, { size: 12, weight: 600, anchor: 'middle' }),
+        label(x + cellWidth / 2, y + 32, cell.text, {
+          size: 11,
+          weight: 600,
+          anchor: 'middle',
+        }),
       );
     });
   });

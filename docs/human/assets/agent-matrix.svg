@@ -1,68 +1,113 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1032" height="348" viewBox="0 0 1032 348" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-<rect width="1032" height="348" fill="#ffffff"/>
-<text x="24" y="34" font-size="20" font-weight="600" fill="#24292f" text-anchor="start">Agent deep-interaction matrix</text>
-<text x="24" y="58" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">route checks and scenarios per CLI; tools are counted separately</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1364" height="348" viewBox="0 0 1364 348" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="1364" height="348" fill="#ffffff"/>
+<text x="24" y="34" font-size="20" font-weight="600" fill="#24292f" text-anchor="start">Agent capability matrix</text>
+<text x="24" y="58" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">pass means the scenario ran through the gateway; skip carries a reason in the report</text>
 <text x="24" y="84" font-size="11" font-weight="600" fill="#57606a" text-anchor="start">CLI</text>
-<text x="248" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">routes</text>
-<text x="364" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">session-resume</text>
-<text x="480" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">session-tools</text>
-<text x="596" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">fix-script</text>
-<text x="712" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">deep-reasoning</text>
-<text x="828" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">subagent-delegation</text>
+<text x="242" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">command</text>
+<text x="346" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">compaction</text>
+<text x="450" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">fork</text>
+<text x="554" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">hook</text>
+<text x="658" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">image</text>
+<text x="762" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">mcp</text>
+<text x="866" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">parallel</text>
+<text x="970" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">reasoning</text>
+<text x="1074" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">skills</text>
+<text x="1178" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">structured</text>
+<text x="1282" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">subagent</text>
 <text x="24" y="120" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">claude</text>
-<text x="24" y="136" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">2.1.332 · 11 tools</text>
-<rect x="193" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="248" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
-<rect x="309" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="364" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
-<rect x="425" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="480" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 10c</text>
-<rect x="541" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="596" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
-<rect x="657" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="712" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 1c</text>
-<rect x="773" y="102" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="828" y="128" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
+<text x="24" y="136" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">2.1.333 · 14/14 scenarios</text>
+<rect x="193" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="242" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="297" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="346" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="401" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="450" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="505" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="554" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="609" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="658" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="713" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="762" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="817" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="866" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="921" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="970" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1025" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1074" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1129" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1178" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1233" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1282" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <text x="24" y="174" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">codex</text>
-<text x="24" y="190" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.172.0 · 5 tools</text>
-<rect x="193" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="248" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
-<rect x="309" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="364" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
-<rect x="425" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="480" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 6c</text>
-<rect x="541" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="596" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 3c</text>
-<rect x="657" y="156" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="712" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 1c</text>
-<rect x="773" y="156" width="110" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
-<text x="828" y="182" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<text x="24" y="190" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.172.0 · 9/11 scenarios</text>
+<rect x="193" y="156" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="242" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<rect x="297" y="156" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="346" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="401" y="156" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="450" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="505" y="156" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
+<text x="554" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
+<rect x="609" y="156" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="658" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="713" y="156" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
+<text x="762" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
+<rect x="817" y="156" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="866" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="921" y="156" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="970" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1025" y="156" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="1074" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<rect x="1129" y="156" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1178" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1233" y="156" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
+<text x="1282" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
 <text x="24" y="228" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">gemini</text>
-<text x="24" y="244" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.71.1 · 10 tools</text>
-<rect x="193" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="248" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
-<rect x="309" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="364" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
-<rect x="425" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="480" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 7c</text>
-<rect x="541" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="596" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
-<rect x="657" y="210" width="110" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
-<text x="712" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
-<rect x="773" y="210" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="828" y="236" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
+<text x="24" y="244" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.71.1 · 10/13 scenarios</text>
+<rect x="193" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="242" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="297" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="346" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="401" y="210" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="450" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<rect x="505" y="210" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
+<text x="554" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
+<rect x="609" y="210" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
+<text x="658" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
+<rect x="713" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="762" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="817" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="866" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="921" y="210" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="970" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<rect x="1025" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1074" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1129" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1178" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1233" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1282" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <text x="24" y="282" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">pi</text>
-<text x="24" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.73.1 · 10 tools</text>
-<rect x="193" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="248" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">5/5</text>
-<rect x="309" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="364" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 2c</text>
-<rect x="425" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="480" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 7c</text>
-<rect x="541" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="596" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 4c</text>
-<rect x="657" y="264" width="110" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
-<text x="712" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">1/1 · 1c</text>
-<rect x="773" y="264" width="110" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
-<text x="828" y="290" font-size="12" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<text x="24" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1.7.0 · 11/11 scenarios</text>
+<rect x="193" y="264" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="242" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<rect x="297" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="346" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="401" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="450" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="505" y="264" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="554" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
+<rect x="609" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="658" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="713" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="762" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="817" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="866" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="921" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="970" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1025" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1074" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1129" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="1178" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
+<rect x="1233" y="264" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="1282" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
 </svg>

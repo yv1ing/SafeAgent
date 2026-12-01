@@ -23,7 +23,11 @@ func EncodeParams(request *model.Request, target model.Format, root map[string]a
 	if request.MaxOutputTokens != nil {
 		switch target {
 		case model.Chat:
-			root["max_completion_tokens"] = *request.MaxOutputTokens
+			if profile.Compat.LegacyMaxTokens {
+				root["max_tokens"] = *request.MaxOutputTokens
+			} else {
+				root["max_completion_tokens"] = *request.MaxOutputTokens
+			}
 		case model.Responses:
 			root["max_output_tokens"] = *request.MaxOutputTokens
 		case model.Messages:

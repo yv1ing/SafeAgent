@@ -350,6 +350,9 @@ export const clientSpecs = {
       stream,
       max_tokens: extra.max_tokens ?? 300,
       messages: [{ role: 'user', content }],
+      ...(stream && extra.stream_options == null
+        ? { stream_options: { include_usage: true } }
+        : {}),
       ...extra,
     }),
     json: chatValue,
@@ -405,7 +408,11 @@ export async function send(client, route, body, stream = false, extraHeaders = {
     headers: { ...spec.authHeaders(), ...extraHeaders },
     body: JSON.stringify(body),
   });
-  return { status: response.status, text: await response.text() };
+  return {
+    status: response.status,
+    text: await response.text(),
+    headers: Object.fromEntries(response.headers.entries()),
+  };
 }
 
 export function parseResponse(client, raw, stream) {

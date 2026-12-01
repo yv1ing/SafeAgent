@@ -1,10 +1,12 @@
 package responses_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/yv1ing/SafeAgent/internal/llm/codec"
+	"github.com/yv1ing/SafeAgent/internal/llm/codec/chat"
 	"github.com/yv1ing/SafeAgent/internal/llm/codec/responses"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/testkit"
@@ -57,6 +59,69 @@ func TestDuplicateOutputItemDoneIsDroppedAtTheDecoder(t *testing.T) {
 	response := testkit.Aggregate(events)
 	if len(response.Items) != 1 || response.Items[0].ToolCall.Arguments != `{"p":1}` || response.Finish.Kind != model.FinishToolCalls {
 		t.Fatalf("%+v", response)
+	}
+}
+
+func TestStreamedToolArgumentsGetOneStopPart(t *testing.T) {
+	events := decode(t,
+		`{"type":"response.created","response":{"id":"r1","model":"m"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read","arguments":""}}`,
+		`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"p\":1}"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read","arguments":"{\"p\":1}"}}`,
+	)
+	stops := 0
+	for _, event := range events {
+		if event.Kind == model.EventPartStop && event.Part != nil && event.Part.Kind == model.PartToolArguments {
+			stops++
+		}
+	}
+	if stops != 1 {
+		t.Fatalf("tool arguments need one stop part, got %d events: %+v", stops, events)
+	}
+}
+
+func TestStreamedToolArgumentsAreNotRepeatedWhenEncodedForChat(t *testing.T) {
+	events := decode(t,
+		`{"type":"response.created","response":{"id":"r1","model":"m"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read","arguments":""}}`,
+		`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"p\":1}"}`,
+		`{"type":"response.function_call_arguments.done","item_id":"fc_1","output_index":0,"arguments":"{\"p\":1}"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read","arguments":"{\"p\":1}"}}`,
+		`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read","arguments":"{\"p\":1}"}]}}`,
+	)
+	for _, event := range events {
+		t.Logf("event %s item=%d part=%d delta=%q partKind=%v", event.Kind, event.ItemIndex, event.PartIndex, event.Delta, func() model.PartKind {
+			if event.Part != nil {
+				return event.Part.Kind
+			}
+			return ""
+		}())
+	}
+	chatClient, _ := testkit.Peers(model.Chat)
+	encoder := chat.New().NewStreamEncoder(model.ResponseMeta{ID: "r1", Model: "m"}, chatClient)
+	frames, _ := testkit.EncodeEvents(t, encoder, events)
+	var arguments strings.Builder
+	for _, frame := range frames {
+		var chunk map[string]any
+		if err := json.Unmarshal(frame.Data, &chunk); err != nil {
+			continue
+		}
+		choices, _ := chunk["choices"].([]any)
+		for _, choiceValue := range choices {
+			choice, _ := choiceValue.(map[string]any)
+			delta, _ := choice["delta"].(map[string]any)
+			calls, _ := delta["tool_calls"].([]any)
+			for _, callValue := range calls {
+				call, _ := callValue.(map[string]any)
+				function, _ := call["function"].(map[string]any)
+				if text, ok := function["arguments"].(string); ok {
+					arguments.WriteString(text)
+				}
+			}
+		}
+	}
+	if got := arguments.String(); got != `{"p":1}` {
+		t.Fatalf("chat tool arguments = %q, frames %+v", got, frames)
 	}
 }
 

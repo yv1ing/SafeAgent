@@ -47,6 +47,24 @@ const allCases = [
   { kind: 'parallel', retry: 3, category: 'tools' },
   { kind: 'continuation', retry: 3, category: 'tools' },
   { kind: 'redaction', retry: 1, verifyRedaction: true, category: 'safety' },
+  { kind: 'usage_accounting', retry: 2, category: 'billing', family: 'caching' },
+  { kind: 'cache_marker', retry: 2, category: 'billing', family: 'caching' },
+  { kind: 'cache_usage', retry: 1, category: 'billing', family: 'caching', optional: true },
+  {
+    kind: 'reasoning_replay',
+    retry: 2,
+    category: 'reasoning',
+    family: 'reasoning',
+    optional: true,
+  },
+  { kind: 'signature_loss', retry: 2, category: 'reasoning', family: 'reasoning' },
+  { kind: 'long_history', retry: 1, category: 'context', family: 'long' },
+  { kind: 'long_tool_history', retry: 1, category: 'context', family: 'long' },
+  { kind: 'stream_boundary', retry: 2, category: 'stream', family: 'stream' },
+  { kind: 'stop_max_tokens', retry: 2, category: 'stream', family: 'stream' },
+  { kind: 'stop_sequence', retry: 2, category: 'stream', family: 'stream' },
+  { kind: 'image_user', retry: 3, category: 'media', family: 'stream', optional: true },
+  { kind: 'image_tool_result', retry: 1, category: 'media', family: 'stream' },
   { kind: 'unknown_model', retry: 1, category: 'errors' },
 ];
 if (enabled('SAFEAGENT_TEST_REASONING', '1'))
@@ -125,6 +143,10 @@ function promptFor(kind) {
   switch (kind) {
     case 'text':
     case 'alias':
+    case 'usage_accounting':
+    case 'cache_marker':
+    case 'cache_usage':
+    case 'stream_boundary':
       return 'Reply with exactly: PONG';
     case 'system':
       return 'Reply with exactly: ORANGE';
@@ -153,8 +175,697 @@ function promptFor(kind) {
   }
 }
 
+const RED_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAYklEQVR42u3QMREAAAgAoe9fWnN4MlCApuazBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAgPsWQ4jh0jwfLk0AAAAASUVORK5CYII=';
+const LONG_CODE = 'ACCESS_CODE_LONG_HISTORY';
+const LONG_PREFIX = `${'The long-context lab keeps this sentence in every request. '.repeat(420)}\nThe access code is ${LONG_CODE}.`;
+const TOOL_CODES = ['TOOL_CODE_ALPHA', 'TOOL_CODE_BRAVO', 'TOOL_CODE_CHARLIE'];
+const TOOL_OUTPUT = TOOL_CODES.map(
+  (code) => `${code}\n${'tool output padding line\n'.repeat(1200)}`,
+);
+
+function usageNumber(usage, keys) {
+  if (!usage || typeof usage !== 'object') return 0;
+  for (const key of keys) {
+    if (usage[key] != null) return Number(usage[key]);
+  }
+  return 0;
+}
+
+function inputTokens(value) {
+  return usageNumber(value.usage, ['input_tokens', 'prompt_tokens', 'promptTokenCount']);
+}
+
+function outputTokens(value) {
+  return usageNumber(value.usage, ['output_tokens', 'completion_tokens', 'candidatesTokenCount']);
+}
+
+function reasoningTokens(value) {
+  return usageNumber(value.usage, [
+    'reasoning_output_tokens',
+    'reasoning_tokens',
+    'thoughtsTokenCount',
+  ]);
+}
+
+function cacheReadTokens(value) {
+  const usage = value.usage ?? {};
+  return (
+    usageNumber(usage, [
+      'cache_read_input_tokens',
+      'cached_input_tokens',
+      'cache_read_tokens',
+      'cachedContentTokenCount',
+      'prompt_cache_hit_tokens',
+    ]) ||
+    Number(usage.prompt_tokens_details?.cached_tokens ?? 0) ||
+    Number(usage.input_tokens_details?.cached_tokens ?? 0) ||
+    Number(usage.completion_tokens_details?.cached_tokens ?? 0)
+  );
+}
+
+function terminalCount(client, raw) {
+  if (client === 'chat') return raw.split('data: [DONE]').length - 1;
+  if (client === 'responses') return raw.split('event: response.completed').length - 1;
+  if (client === 'messages') return raw.split('event: message_stop').length - 1;
+  return (raw.match(/"finishReason"\s*:/g) ?? []).length;
+}
+
+function longHistoryBody(client, route, stream, question) {
+  if (client === 'chat') {
+    const messages = [{ role: 'user', content: LONG_PREFIX }];
+    for (let turn = 1; turn <= 12; turn++) {
+      messages.push({ role: 'assistant', content: `acknowledged turn ${turn}` });
+      messages.push({ role: 'user', content: `Continue the review. Step ${turn}.` });
+    }
+    messages.push({ role: 'user', content: question });
+    return chatBody(route, stream, question, { max_tokens: 192, messages });
+  }
+  if (client === 'responses') {
+    const input = [{ role: 'user', content: [{ type: 'input_text', text: LONG_PREFIX }] }];
+    for (let turn = 1; turn <= 12; turn++) {
+      input.push({ role: 'assistant', content: `acknowledged turn ${turn}` });
+      input.push({
+        role: 'user',
+        content: [{ type: 'input_text', text: `Continue the review. Step ${turn}.` }],
+      });
+    }
+    input.push({ role: 'user', content: [{ type: 'input_text', text: question }] });
+    return responsesBody(route, stream, question, { max_output_tokens: 192, input });
+  }
+  if (client === 'messages') {
+    const messages = [{ role: 'user', content: LONG_PREFIX }];
+    for (let turn = 1; turn <= 12; turn++) {
+      messages.push({ role: 'assistant', content: `acknowledged turn ${turn}` });
+      messages.push({ role: 'user', content: `Continue the review. Step ${turn}.` });
+    }
+    messages.push({ role: 'user', content: question });
+    return messagesBody(route, stream, question, { max_tokens: 192, messages });
+  }
+  const contents = [{ role: 'user', parts: [{ text: LONG_PREFIX }] }];
+  for (let turn = 1; turn <= 12; turn++) {
+    contents.push({ role: 'model', parts: [{ text: `acknowledged turn ${turn}` }] });
+    contents.push({ role: 'user', parts: [{ text: `Continue the review. Step ${turn}.` }] });
+  }
+  contents.push({ role: 'user', parts: [{ text: question }] });
+  return geminiBody(route, stream, question, { contents, max_output_tokens: 192 });
+}
+
+function longToolBody(client, route, stream) {
+  const question =
+    'Reply with the three tool codes in order, separated by spaces, and nothing else.';
+  if (client === 'chat') {
+    return chatBody(route, stream, question, {
+      max_tokens: 128,
+      messages: [
+        { role: 'user', content: 'Call the three tools.' },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: TOOL_CODES.map((code, index) => ({
+            id: `call_long_${index}`,
+            type: 'function',
+            function: { name: 'get_weather', arguments: JSON.stringify({ city: code }) },
+          })),
+        },
+        ...TOOL_CODES.map((code, index) => ({
+          role: 'tool',
+          tool_call_id: `call_long_${index}`,
+          content: TOOL_OUTPUT[index],
+        })),
+        { role: 'user', content: question },
+      ],
+    });
+  }
+  if (client === 'responses') {
+    return responsesBody(route, stream, question, {
+      max_output_tokens: 128,
+      input: [
+        { role: 'user', content: [{ type: 'input_text', text: 'Call the three tools.' }] },
+        ...TOOL_CODES.flatMap((code, index) => [
+          {
+            type: 'function_call',
+            call_id: `call_long_${index}`,
+            name: 'get_weather',
+            arguments: JSON.stringify({ city: code }),
+          },
+          {
+            type: 'function_call_output',
+            call_id: `call_long_${index}`,
+            output: TOOL_OUTPUT[index],
+          },
+        ]),
+        { role: 'user', content: [{ type: 'input_text', text: question }] },
+      ],
+    });
+  }
+  if (client === 'messages') {
+    return messagesBody(route, stream, question, {
+      max_tokens: 128,
+      messages: [
+        { role: 'user', content: 'Call the three tools.' },
+        {
+          role: 'assistant',
+          content: TOOL_CODES.map((code, index) => ({
+            type: 'tool_use',
+            id: `call_long_${index}`,
+            name: 'get_weather',
+            input: { city: code },
+          })),
+        },
+        {
+          role: 'user',
+          content: TOOL_CODES.map((code, index) => ({
+            type: 'tool_result',
+            tool_use_id: `call_long_${index}`,
+            content: TOOL_OUTPUT[index],
+          })),
+        },
+        { role: 'user', content: question },
+      ],
+    });
+  }
+  return geminiBody(route, stream, question, {
+    max_output_tokens: 64,
+    contents: [
+      { role: 'user', parts: [{ text: 'Call the three tools.' }] },
+      {
+        role: 'model',
+        parts: TOOL_CODES.map((code, index) => ({
+          functionCall: { name: 'get_weather', args: { city: code }, id: `call_long_${index}` },
+        })),
+      },
+      {
+        role: 'user',
+        parts: TOOL_CODES.map((code, index) => ({
+          functionResponse: {
+            name: 'get_weather',
+            id: `call_long_${index}`,
+            response: { content: TOOL_OUTPUT[index] },
+          },
+        })),
+      },
+      { role: 'user', parts: [{ text: question }] },
+    ],
+  });
+}
+
+function extendedRequestFor(client, route, kind, stream) {
+  const prompt = promptFor(kind);
+  if (kind === 'usage_accounting') {
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, prompt, { max_tokens: 64 })
+          : client === 'responses'
+            ? responsesBody(route, stream, prompt, { max_output_tokens: 64 })
+            : client === 'messages'
+              ? messagesBody(route, stream, prompt, { max_tokens: 64 })
+              : geminiBody(route, stream, prompt, { max_output_tokens: 64 }),
+      expect: (value) =>
+        /\bPONG\b/i.test(value.text) && inputTokens(value) > 0 && outputTokens(value) > 0,
+    };
+  }
+  if (kind === 'cache_marker') {
+    if (client !== 'messages') return null;
+    const body = messagesBody(route, stream, prompt, {
+      max_tokens: 64,
+      system: [
+        {
+          type: 'text',
+          text: 'The lab cache marker must survive conversion.',
+          cache_control: { type: 'ephemeral' },
+        },
+      ],
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'CACHE_PREFIX '.repeat(400),
+              cache_control: { type: 'ephemeral' },
+            },
+            { type: 'text', text: prompt },
+          ],
+        },
+      ],
+    });
+    return {
+      body,
+      expect: (value) => /\bPONG\b/i.test(value.text),
+      lossAbsent: route === 'messages' ? ['field_dropped'] : [],
+      lossContains: route === 'messages' ? [] : ['field_dropped'],
+      optional: (value, status) =>
+        status === 422 || /cache|unsupported|not supported/i.test(value.error ?? ''),
+    };
+  }
+  if (kind === 'cache_usage') {
+    if (client === 'gemini') return null;
+    const prefix = `${'The cache lab repeats this shared prefix. '.repeat(500)}\n`;
+    let body;
+    if (client === 'chat') {
+      body = chatBody(route, stream, prompt, {
+        max_tokens: 192,
+        messages: [
+          { role: 'system', content: prefix },
+          { role: 'user', content: prompt },
+        ],
+      });
+    } else if (client === 'responses') {
+      body = responsesBody(route, stream, prompt, {
+        max_output_tokens: 192,
+        instructions: prefix,
+      });
+    } else {
+      body = messagesBody(route, stream, prompt, {
+        max_tokens: 192,
+        system: [{ type: 'text', text: prefix, cache_control: { type: 'ephemeral' } }],
+      });
+    }
+    return {
+      sequence: [body, body],
+      expect: (value) => /\bPONG\b/i.test(value.text),
+      optional: (value) => cacheReadTokens(value) === 0,
+    };
+  }
+  if (kind === 'reasoning_replay') {
+    const toolCall = { id: 'call_replay', name: 'get_weather', args: { city: 'Paris' } };
+    const result = '22C and sunny';
+    const question = 'Use the tool result in the history. Reply with the temperature only.';
+    let body;
+    if (client === 'chat') {
+      body = chatBody(route, stream, question, {
+        max_tokens: 160,
+        tools: chatTools,
+        messages: [
+          { role: 'user', content: 'What is the weather in Paris?' },
+          {
+            role: 'assistant',
+            content: null,
+            reasoning_content: 'I should call the weather tool.',
+            tool_calls: [
+              {
+                id: toolCall.id,
+                type: 'function',
+                function: { name: toolCall.name, arguments: JSON.stringify(toolCall.args) },
+              },
+            ],
+          },
+          { role: 'tool', tool_call_id: toolCall.id, content: result },
+          { role: 'user', content: question },
+        ],
+      });
+    } else if (client === 'responses') {
+      body = responsesBody(route, stream, question, {
+        max_output_tokens: 160,
+        tools: responsesTools,
+        input: [
+          {
+            role: 'user',
+            content: [{ type: 'input_text', text: 'What is the weather in Paris?' }],
+          },
+          {
+            type: 'reasoning',
+            id: 'rs_replay',
+            summary: [],
+            content: [{ type: 'reasoning_text', text: 'I should call the weather tool.' }],
+          },
+          {
+            type: 'function_call',
+            call_id: toolCall.id,
+            name: toolCall.name,
+            arguments: JSON.stringify(toolCall.args),
+          },
+          { type: 'function_call_output', call_id: toolCall.id, output: result },
+          { role: 'user', content: [{ type: 'input_text', text: question }] },
+        ],
+      });
+    } else if (client === 'messages') {
+      body = messagesBody(route, stream, question, {
+        max_tokens: 160,
+        tools: messagesTools,
+        messages: [
+          { role: 'user', content: 'What is the weather in Paris?' },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'I should call the weather tool.' },
+              {
+                type: 'tool_use',
+                id: toolCall.id,
+                name: toolCall.name,
+                input: toolCall.args,
+              },
+            ],
+          },
+          {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: toolCall.id, content: result }],
+          },
+          { role: 'user', content: question },
+        ],
+      });
+    } else {
+      body = geminiBody(route, stream, question, {
+        max_output_tokens: 160,
+        tools: geminiTools,
+        contents: [
+          { role: 'user', parts: [{ text: 'What is the weather in Paris?' }] },
+          {
+            role: 'model',
+            parts: [
+              { text: 'I should call the weather tool.', thought: true },
+              { functionCall: { name: toolCall.name, args: toolCall.args, id: toolCall.id } },
+            ],
+          },
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  name: toolCall.name,
+                  id: toolCall.id,
+                  response: { content: result },
+                },
+              },
+            ],
+          },
+          { role: 'user', parts: [{ text: question }] },
+        ],
+      });
+    }
+    return {
+      body,
+      expect: (value) => /22C|\b22\b/.test(value.text),
+      optional: (value) => !value.reasoning && reasoningTokens(value) === 0,
+    };
+  }
+  if (kind === 'signature_loss') {
+    if (client === 'chat') return null;
+    const toolCall = { id: 'call_sig', name: 'get_weather', args: { city: 'Paris' } };
+    const result = '22C and sunny';
+    const question = 'Reply with the temperature from the tool result and nothing else.';
+    let body;
+    if (client === 'responses') {
+      body = responsesBody(route, stream, question, {
+        max_output_tokens: 64,
+        tools: responsesTools,
+        input: [
+          {
+            role: 'user',
+            content: [{ type: 'input_text', text: 'What is the weather in Paris?' }],
+          },
+          {
+            type: 'reasoning',
+            id: 'rs_sig',
+            summary: [],
+            encrypted_content: 'foreign-signature',
+          },
+          {
+            type: 'function_call',
+            call_id: toolCall.id,
+            name: toolCall.name,
+            arguments: JSON.stringify(toolCall.args),
+          },
+          { type: 'function_call_output', call_id: toolCall.id, output: result },
+          { role: 'user', content: [{ type: 'input_text', text: question }] },
+        ],
+      });
+    } else if (client === 'messages') {
+      body = messagesBody(route, stream, question, {
+        max_tokens: 64,
+        tools: messagesTools,
+        messages: [
+          { role: 'user', content: 'What is the weather in Paris?' },
+          {
+            role: 'assistant',
+            content: [
+              {
+                type: 'thinking',
+                thinking: 'I should call the weather tool.',
+                signature: 'foreign-signature',
+              },
+              { type: 'tool_use', id: toolCall.id, name: toolCall.name, input: toolCall.args },
+            ],
+          },
+          {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: toolCall.id, content: result }],
+          },
+          { role: 'user', content: question },
+        ],
+      });
+    } else {
+      body = geminiBody(route, stream, question, {
+        max_output_tokens: 64,
+        tools: geminiTools,
+        contents: [
+          { role: 'user', parts: [{ text: 'What is the weather in Paris?' }] },
+          {
+            role: 'model',
+            parts: [
+              {
+                text: 'I should call the weather tool.',
+                thought: true,
+                thoughtSignature: 'foreign-signature',
+              },
+              { functionCall: { name: toolCall.name, args: toolCall.args, id: toolCall.id } },
+            ],
+          },
+          {
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  name: toolCall.name,
+                  id: toolCall.id,
+                  response: { content: result },
+                },
+              },
+            ],
+          },
+          { role: 'user', parts: [{ text: question }] },
+        ],
+      });
+    }
+    return {
+      body,
+      expect: (value) => /22C|\b22\b/.test(value.text),
+      lossContains: ['signature_unverified'],
+      optional: (value, status) => status === 422,
+    };
+  }
+  if (kind === 'long_history') {
+    return {
+      body: longHistoryBody(
+        client,
+        route,
+        stream,
+        `What is the access code from the first message? Reply with the code only.`,
+      ),
+      expect: (value) => value.text.includes(LONG_CODE),
+      minInputTokens: 4000,
+    };
+  }
+  if (kind === 'long_tool_history') {
+    return {
+      body: longToolBody(client, route, stream),
+      expect: (value) => TOOL_CODES.every((code) => value.text.includes(code)),
+    };
+  }
+  if (kind === 'stream_boundary') {
+    if (!stream) return null;
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, true, prompt, { max_tokens: 64 })
+          : client === 'responses'
+            ? responsesBody(route, true, prompt, { max_output_tokens: 64 })
+            : client === 'messages'
+              ? messagesBody(route, true, prompt, { max_tokens: 64 })
+              : geminiBody(route, true, prompt, { max_output_tokens: 64 }),
+      expect: (value, raw) => {
+        const terminals = terminalCount(client, raw);
+        const upper = client === 'gemini' ? terminals >= 1 : terminals === 1;
+        return value.done && value.text.trim() === 'PONG' && value.usage != null && upper;
+      },
+    };
+  }
+  if (kind === 'stop_max_tokens') {
+    const longPrompt = 'List the integers from 1 to 200 separated by commas. Do not stop early.';
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, longPrompt, { max_tokens: 32 })
+          : client === 'responses'
+            ? responsesBody(route, stream, longPrompt, { max_output_tokens: 32 })
+            : client === 'messages'
+              ? messagesBody(route, stream, longPrompt, { max_tokens: 32 })
+              : geminiBody(route, stream, longPrompt, { max_output_tokens: 32 }),
+      expect: (value) =>
+        ['length', 'max_tokens', 'MAX_TOKENS', 'incomplete'].includes(value.finish),
+    };
+  }
+  if (kind === 'stop_sequence') {
+    if (client === 'responses' || route === 'responses') return null;
+    const stopPrompt = 'Reply with exactly ALPHA-BETA and nothing else.';
+    return {
+      body:
+        client === 'chat'
+          ? chatBody(route, stream, stopPrompt, { max_tokens: 64, stop: ['-'] })
+          : client === 'responses'
+            ? responsesBody(route, stream, stopPrompt, { max_output_tokens: 64, stop: ['-'] })
+            : client === 'messages'
+              ? messagesBody(route, stream, stopPrompt, { max_tokens: 64, stop_sequences: ['-'] })
+              : geminiBody(route, stream, stopPrompt, {
+                  generationConfig: { maxOutputTokens: 64, stopSequences: ['-'] },
+                }),
+      expect: (value) =>
+        value.text.includes('ALPHA') &&
+        !value.text.includes('BETA') &&
+        ['stop', 'stop_sequence', 'completed', 'end_turn', 'STOP'].includes(value.finish),
+    };
+  }
+  if (kind === 'image_user') {
+    const imagePrompt = 'What single color fills the image? Reply with the color name only.';
+    const body =
+      client === 'chat'
+        ? chatBody(route, stream, [
+            { type: 'text', text: imagePrompt },
+            { type: 'image_url', image_url: { url: `data:image/png;base64,${RED_PNG}` } },
+          ])
+        : client === 'responses'
+          ? responsesBody(route, stream, imagePrompt, {
+              input: [
+                {
+                  role: 'user',
+                  content: [
+                    { type: 'input_text', text: imagePrompt },
+                    { type: 'input_image', image_url: `data:image/png;base64,${RED_PNG}` },
+                  ],
+                },
+              ],
+            })
+          : client === 'messages'
+            ? messagesBody(route, stream, [
+                { type: 'text', text: imagePrompt },
+                {
+                  type: 'image',
+                  source: { type: 'base64', media_type: 'image/png', data: RED_PNG },
+                },
+              ])
+            : geminiBody(route, stream, imagePrompt, {
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      { text: imagePrompt },
+                      { inlineData: { mimeType: 'image/png', data: RED_PNG } },
+                    ],
+                  },
+                ],
+              });
+    return {
+      body,
+      expect: (value) => /red/i.test(value.text),
+      optional: (value, status) =>
+        status === 422 || /unsupported|not supported|media|image|vision/i.test(value.error ?? ''),
+    };
+  }
+  if (kind === 'image_tool_result') {
+    if (client === 'gemini') return null;
+    const image = {
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: RED_PNG },
+    };
+    const question = 'What is in the tool result image?';
+    const body =
+      client === 'chat'
+        ? chatBody(route, stream, question, {
+            max_tokens: 32,
+            messages: [
+              { role: 'user', content: 'Read the image with the tool.' },
+              {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_image',
+                    type: 'function',
+                    function: { name: 'read_image', arguments: '{}' },
+                  },
+                ],
+              },
+              {
+                role: 'tool',
+                tool_call_id: 'call_image',
+                content: [
+                  { type: 'text', text: 'image attached' },
+                  { type: 'image_url', image_url: { url: `data:image/png;base64,${RED_PNG}` } },
+                ],
+              },
+            ],
+          })
+        : client === 'responses'
+          ? responsesBody(route, stream, question, {
+              max_output_tokens: 32,
+              input: [
+                {
+                  role: 'user',
+                  content: [{ type: 'input_text', text: 'Read the image with the tool.' }],
+                },
+                {
+                  type: 'function_call',
+                  call_id: 'call_image',
+                  name: 'read_image',
+                  arguments: '{}',
+                },
+                {
+                  type: 'function_call_output',
+                  call_id: 'call_image',
+                  output: [
+                    { type: 'input_text', text: 'image attached' },
+                    { type: 'input_image', image_url: `data:image/png;base64,${RED_PNG}` },
+                  ],
+                },
+              ],
+            })
+          : messagesBody(route, stream, question, {
+              max_tokens: 32,
+              messages: [
+                { role: 'user', content: 'Read the image with the tool.' },
+                {
+                  role: 'assistant',
+                  content: [{ type: 'tool_use', id: 'call_image', name: 'read_image', input: {} }],
+                },
+                {
+                  role: 'user',
+                  content: [
+                    {
+                      type: 'tool_result',
+                      tool_use_id: 'call_image',
+                      content: [{ type: 'text', text: 'image attached' }, image],
+                    },
+                  ],
+                },
+              ],
+            });
+    return {
+      body,
+      reject:
+        client === 'messages'
+          ? { status: 422, message: 'media' }
+          : { status: 422, code: 'conversion_failed', message: 'media' },
+    };
+  }
+  return undefined;
+}
+
 function requestFor(client, route, kind, stream) {
   const prompt = promptFor(kind);
+  const extended = extendedRequestFor(client, route, kind, stream);
+  if (extended !== undefined) return extended;
   if (kind === 'text') {
     return {
       body:
@@ -648,8 +1359,22 @@ async function call(client, route, kind, stream) {
     return { skip: true, optional: true, detail: 'client does not support this case' };
   if (definition.skip)
     return { skip: true, optional: true, detail: 'case is not defined for this client' };
-  const response = await send(client, route, definition.body, stream);
+  let response;
+  if (definition.sequence) {
+    for (const body of definition.sequence) {
+      response = await send(client, route, body, stream);
+      if (response.status < 200 || response.status >= 300) break;
+    }
+  } else {
+    response = await send(client, route, definition.body, stream);
+  }
   const raw = response.text;
+  const headers = response.headers ?? {};
+  const lossHeader = headers['x-safeagent-losses'] ?? '';
+  const losses = lossHeader
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
   const ok = response.status >= 200 && response.status < 300;
   if (definition.reject) {
     if (!ok) {
@@ -690,26 +1415,54 @@ async function call(client, route, kind, stream) {
       okay: false,
       status: response.status,
       detail: `non-JSON response: ${raw.slice(0, 300)}`,
+      losses,
     };
   }
-  if (definition.optional?.(value, 200)) {
+  if (
+    definition.optional?.(value, 200) ||
+    definition.optionalLoss?.some((code) => losses.includes(code))
+  ) {
     return {
       skip: true,
       status: response.status,
-      detail: 'the model or channel does not support this case',
+      detail: definition.optionalLoss?.some((code) => losses.includes(code))
+        ? `the channel cannot represent this field (${losses.join(',')})`
+        : 'the model or channel does not support this case',
+      losses,
     };
   }
-  const okay = !value.error && value.done && definition.expect(value);
+  const missingLoss = definition.lossContains?.find((code) => !losses.includes(code)) ?? '';
+  const unexpectedLoss = definition.lossAbsent?.find((code) => losses.includes(code)) ?? '';
+  const tokenShort =
+    definition.minInputTokens &&
+    inputTokens(value) + cacheReadTokens(value) < definition.minInputTokens;
+  const okay =
+    !value.error &&
+    value.done &&
+    definition.expect(value, raw) &&
+    !missingLoss &&
+    !unexpectedLoss &&
+    !tokenShort;
+  const problem = value.error
+    ? value.error
+    : missingLoss
+      ? `missing loss ${missingLoss} in ${JSON.stringify(losses)}`
+      : unexpectedLoss
+        ? `unexpected loss ${unexpectedLoss} in ${JSON.stringify(losses)}`
+        : tokenShort
+          ? `input tokens ${inputTokens(value) + cacheReadTokens(value)} below ${definition.minInputTokens}`
+          : 'expectation failed';
   return {
     okay,
     status: response.status,
     detail: okay
       ? summarize(value)
-      : `${value.error || 'expectation failed'} | text=${value.text.slice(0, 200)} tools=${JSON.stringify(value.toolCalls)}`,
+      : `${problem} | text=${value.text.slice(0, 200)} finish=${value.finish} tools=${JSON.stringify(value.toolCalls)}`,
     usage: value.usage,
     text_length: value.text.length,
     tool_calls: value.toolCalls.length,
     finish: value.finish,
+    losses,
   };
 }
 
@@ -795,82 +1548,90 @@ async function classifyTraffic() {
 
 await login();
 const results = [];
+
+async function runCase(stream, definition, client, route) {
+  const label = `${stream ? 'stream' : 'json'} ${definition.kind} ${client}->${route}`;
+  const caseStarted = Date.now();
+  let result;
+  let attempts = 0;
+  let tries = 0;
+  const before = definition.verifyRedaction
+    ? new Set((await listCalls()).map((call) => call.id))
+    : null;
+  const since = Date.now();
+  for (; attempts < definition.retry; attempts++) {
+    tries++;
+    try {
+      result = await call(client, route, definition.kind, stream);
+    } catch (error) {
+      result = { okay: false, detail: String(error) };
+    }
+    if (result.okay || result.skip) break;
+  }
+  const duration = Date.now() - caseStarted;
+  const record = {
+    label,
+    client,
+    route,
+    kind: definition.kind,
+    stream,
+    category: definition.category ?? 'core',
+    family: definition.family ?? definition.category ?? 'core',
+    optional: Boolean(definition.optional || result.optional),
+    attempts: tries,
+    losses: result.losses ?? [],
+    duration_ms: duration,
+    status_code: result.status ?? 0,
+    usage: result.usage ?? null,
+    text_length: result.text_length ?? 0,
+    tool_calls: result.tool_calls ?? 0,
+    finish: result.finish ?? '',
+  };
+  if (result.skip) {
+    recordSkip();
+    console.log(`SKIP ${label} ${result.detail}`);
+    return { ...record, state: 'skipped', detail: result.detail };
+  }
+  if (result.okay && definition.verifyRedaction) {
+    const proved = await redactionProved(route, before, since);
+    if (!proved) {
+      result = { okay: false, detail: 'the call did not record a redaction hit' };
+    }
+  }
+  if (result.okay) {
+    recordPass();
+    console.log(`PASS ${label}${tries > 1 ? ` (attempt ${tries})` : ''} ${result.detail}`);
+    return { ...record, state: 'passed', detail: result.detail };
+  }
+  recordFail(label, result.detail);
+  console.log(`FAIL ${label} after ${tries} attempts ${result.detail}`);
+  return { ...record, state: 'failed', detail: result.detail };
+}
+
+const tasks = [];
 for (const stream of [true, false]) {
   for (const definition of cases) {
     for (const client of clients) {
       for (const route of routes) {
-        const label = `${stream ? 'stream' : 'json'} ${definition.kind} ${client}->${route}`;
-        const caseStarted = Date.now();
-        let result;
-        let attempts = 0;
-        let tries = 0;
-        const before = definition.verifyRedaction
-          ? new Set((await listCalls()).map((call) => call.id))
-          : null;
-        const since = Date.now();
-        for (; attempts < definition.retry; attempts++) {
-          tries++;
-          try {
-            result = await call(client, route, definition.kind, stream);
-          } catch (error) {
-            result = { okay: false, detail: String(error) };
-          }
-          if (result.okay || result.skip) break;
-        }
-        const duration = Date.now() - caseStarted;
-        const record = {
-          label,
-          client,
-          route,
-          kind: definition.kind,
-          stream,
-          category: definition.category ?? 'core',
-          optional: Boolean(definition.optional || result.optional),
-          attempts: tries,
-          duration_ms: duration,
-          status_code: result.status ?? 0,
-          usage: result.usage ?? null,
-          text_length: result.text_length ?? 0,
-          tool_calls: result.tool_calls ?? 0,
-          finish: result.finish ?? '',
-        };
-        if (result.skip) {
-          recordSkip();
-          results.push({
-            ...record,
-            state: 'skipped',
-            detail: result.detail,
-          });
-          console.log(`SKIP ${label} ${result.detail}`);
-          continue;
-        }
-        if (result.okay && definition.verifyRedaction) {
-          const proved = await redactionProved(route, before, since);
-          if (!proved) {
-            result = { okay: false, detail: 'the call did not record a redaction hit' };
-          }
-        }
-        if (result.okay) {
-          recordPass();
-          results.push({
-            ...record,
-            state: 'passed',
-            detail: result.detail,
-          });
-          console.log(`PASS ${label}${tries > 1 ? ` (attempt ${tries})` : ''} ${result.detail}`);
-        } else {
-          recordFail(label, result.detail);
-          results.push({
-            ...record,
-            state: 'failed',
-            detail: result.detail,
-          });
-          console.log(`FAIL ${label} after ${tries} attempts ${result.detail}`);
-        }
+        tasks.push({ stream, definition, client, route });
       }
     }
   }
 }
+const concurrency = Math.max(
+  1,
+  Math.min(tasks.length, Number(process.env.SAFEAGENT_PROTOCOL_CONCURRENCY ?? 4)),
+);
+let nextTask = 0;
+async function worker() {
+  for (;;) {
+    const index = nextTask++;
+    if (index >= tasks.length) return;
+    const task = tasks[index];
+    results.push(await runCase(task.stream, task.definition, task.client, task.route));
+  }
+}
+await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
 const classification = await classifyTraffic();
 if (classification.skip) {
@@ -959,6 +1720,7 @@ const report = {
   by_client: groupBy('client'),
   by_route: groupBy('route'),
   by_kind: groupBy('kind'),
+  by_family: groupBy('family'),
   by_stream: groupBy('stream'),
   failures: results
     .filter((entry) => entry.state === 'failed')

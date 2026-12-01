@@ -27,6 +27,9 @@ acceptance="$LAB_ROOT/testenv/acceptance.json"
 max_p95_add=$(jq -r '.performance.maxP95OverheadMS' "$acceptance")
 max_p99_add=$(jq -r '.performance.maxP99OverheadMS' "$acceptance")
 max_ttft_add=$(jq -r '.performance.maxFirstTokenOverheadMS' "$acceptance")
+large_p95_add=$(jq -r '.performance.maxLargeP95OverheadMS' "$acceptance")
+large_p99_add=$(jq -r '.performance.maxLargeP99OverheadMS' "$acceptance")
+large_ttft_add=$(jq -r '.performance.maxLargeFirstTokenOverheadMS' "$acceptance")
 min_throughput_ratio=$(jq -r '.performance.minThroughputRatio' "$acceptance")
 max_feature_add=$(jq -r '.performance.maxFeatureOverheadMS' "$acceptance")
 max_memory_growth=$(jq -r '.performance.maxMemoryGrowthMB' "$acceptance")
@@ -48,7 +51,13 @@ models=()
 providers=()
 routes=()
 sampler=""
+idle_temp=""
 cleanup() {
+  if [ -n "$idle_temp" ] && [ -f "$idle_temp" ]; then
+    SAFEAGENT_LAB_CONFIG="$LAB_RUNTIME/config.toml" SKIP_WEB=1 "$LAB_ROOT/testenv/scripts/restart-gateway.sh" >/dev/null 2>&1 || true
+    rm -f "$idle_temp"
+    idle_temp=""
+  fi
   if [ -n "$sampler" ]; then
     kill "$sampler" 2>/dev/null || true
   fi
@@ -121,18 +130,18 @@ declare -A channel_format=([chat]=openai_chat [responses]=openai_responses [mess
 declare -A provider_name=([chat]=openai [responses]=openai [messages]=anthropic)
 
 make_channel() {
-  local format=$1
+  local format=$1 path=${2:-${direct_path[$format]}} tag=${3:-$format}
   local endpoints provider channel model_id
   endpoints=$(api_get "/providers/${provider_name[$format]}" | jq -c '.endpoints')
-  provider=$(api_post /providers "$(jq -nc --arg label "Performance $format $run" \
-    --arg base "http://127.0.0.1:18085" --arg path "${direct_path[$format]}" \
+  provider=$(api_post /providers "$(jq -nc --arg label "Performance $format $tag $run" \
+    --arg base "http://127.0.0.1:18085" --arg path "$path" \
     --arg format "${channel_format[$format]}" --argjson endpoints "$endpoints" \
     '{label:$label,endpoints:{($format): ($endpoints[$format] | .BaseURL=$base | .Path=$path)},enabled:true}')" | jq -r .id)
   providers+=("$provider")
-  model_id=$(api_post /models "$(jq -nc --arg provider "$provider" --arg model "performance-$format-$run" \
+  model_id=$(api_post /models "$(jq -nc --arg provider "$provider" --arg model "performance-$format-$tag-$run" \
     '{provider_id:$provider,upstream_name:$model,kind:"generation",currency:"USD",enabled:true}')" | jq -r .id)
   models+=("$model_id")
-  channel=$(api_post /channels "$(jq -nc --arg name "Performance $format $run" --arg provider "$provider" \
+  channel=$(api_post /channels "$(jq -nc --arg name "Performance $format $tag $run" --arg provider "$provider" \
     '{name:$name,provider_id:$provider,base_url:"http://127.0.0.1:18085",enabled:true,allow_private_network:true}')" | jq -r .id)
   channels+=("$channel")
   api_post "/channels/$channel/keys" '{"label":"performance","secret":"performance-key"}' >/dev/null
@@ -145,6 +154,16 @@ for format in chat responses messages; do
   channel_id[$format]=$created_channel
   model_id[$format]=$created_model
 done
+while read -r tag path; do
+  read -r created_channel created_model <<<"$(make_channel chat "$path" "$tag")"
+  channel_id[$tag]=$created_channel
+  model_id[$tag]=$created_model
+done <<'EOF'
+chat-large /chat/large
+chat-tool-large /chat/tool-large
+chat-stream-large /chat/stream-large
+chat-idle /chat/idle
+EOF
 
 project=$(api_post /projects "$(jq -nc --arg name "Performance Lab $run" \
   '{name:$name,retention_days:1,requests_per_minute:0,concurrency:0,daily_token_quota:0,stream_review_bytes:0}')" | jq -r .id)
@@ -152,17 +171,17 @@ SAFEAGENT_PROJECT=$project
 key=$(api_post "/projects/$project/keys" '{"label":"performance","requests_per_minute":0,"concurrency":0,"trust_level":1,"role":"agent","enabled":true}' | jq -r .secret)
 
 make_route() {
-  local name=$1 format=$2
+  local name=$1 format=$2 key=${3:-$2}
   local id
   id=$(api_post "/projects/$project/routes" "$(jq -nc --arg name "$name" \
-    --arg channel "${channel_id[$format]}" --arg model "${model_id[$format]}" \
+    --arg channel "${channel_id[$key]}" --arg model "${model_id[$key]}" \
     '{name:$name,targets:[{channel_id:$channel,model_id:$model,priority:0,weight:1}]}')" | jq -r .id)
   routes+=("$id")
   printf '%s' "$name"
 }
 
 call_boundary() {
-  api_get "/projects/$project/calls?model=$1&limit=1" | jq -r '.items[0].created_at // empty'
+  api_get "/projects/$project/calls?model=$1&limit=100" | jq -r '([.items[].created_at] | max) // empty'
 }
 
 audit_route() {
@@ -191,10 +210,12 @@ scenarios="$out/scenarios.jsonl"
 
 run_native() {
   local label=$1 format=$2 stream=$3 concurrency=$4
+  local direct_override=${5:-} workload=${6:-text} prompt=${7:-"Reply with exactly: OK"}
+  local channel_key=${8:-$format}
   local route report peer_report gateway_endpoint direct_endpoint audit since status=0
-  route=$(make_route "performance-$label-$run" "$format")
+  route=$(make_route "performance-$label-$run" "$format" "$channel_key")
   gateway_endpoint=${format_endpoint[$format]}
-  direct_endpoint="http://127.0.0.1:18085${direct_path[$format]}"
+  direct_endpoint="http://127.0.0.1:18085${direct_override:-${direct_path[$format]}}"
   report="$out/gateway-$label.json"
   peer_report="$out/direct-$label.json"
   printf '\n=== %s\n' "$label"
@@ -202,7 +223,7 @@ run_native() {
   SAFEAGENT_LOAD_KEY="$key" SAFEAGENT_LOAD_PEER_KEY=direct "$out/loadgen" \
     -label "gateway-$label" -protocol "$format" -endpoint "$gateway_endpoint" -model "$route" \
     -stream="$stream" -requests "$requests" -concurrency "$concurrency" -warmup 1 -max-tokens "$max_tokens" \
-    -pair-block "$pair_block" \
+    -pair-block "$pair_block" -workload "$workload" -prompt "$prompt" \
     -peer-endpoint "$direct_endpoint" -peer-model "direct-model" -peer-protocol "$format" \
     -peer-report "$peer_report" -report "$report" > "$out/gateway-$label.log" 2>&1 || status=$?
   if [ "$status" != "0" ]; then
@@ -258,11 +279,19 @@ run_native() {
     scenario_fail=$((scenario_fail + 1))
   fi
   local strict_status=0
+  local budget_p95=$max_p95_add budget_p99=$max_p99_add budget_ttft=$max_ttft_add
+  case "$label" in
+    chat-large | tool-large)
+      budget_p95=$large_p95_add
+      budget_p99=$large_p99_add
+      budget_ttft=$large_ttft_add
+      ;;
+  esac
   if [ "$strict" = "1" ]; then
     "$out/loadgen" compare --hard-performance --require-ci --require-paired --require-usage \
-      --max-p95-ratio 1.0 --max-p95-add-ms "$max_p95_add" \
-      --max-p99-ratio 1.0 --max-p99-add-ms "$max_p99_add" \
-      --max-first-token-add-ms "$max_ttft_add" --min-throughput-ratio "$min_throughput_ratio" \
+      --max-p95-ratio 1.0 --max-p95-add-ms "$budget_p95" \
+      --max-p99-ratio 1.0 --max-p99-add-ms "$budget_p99" \
+      --max-first-token-add-ms "$budget_ttft" --min-throughput-ratio "$min_throughput_ratio" \
       --max-error-delta-pp "$(jq -r '.performance.maxErrorRate * 100' "$acceptance")" \
       --max-token-delta-ratio 0.2 --min-requests 20 --ci-slack-ms 50 \
       "$peer_report" "$report" >> "$out/compare-$label.log" 2>&1 || strict_status=$?
@@ -278,9 +307,9 @@ run_native() {
       "$peer_report" "$report" > "$out/compare-$label.log" 2>&1 || true
   fi
   jq -nc --slurpfile gateway "$report" --slurpfile direct "$peer_report" --argjson audit "$audit" \
-    --arg label "$label" --arg format "$format" --argjson stream "$stream" --argjson concurrency "$concurrency" '
+    --arg label "$label" --arg format "$format" --arg workload "$workload" --argjson stream "$stream" --argjson concurrency "$concurrency" '
     ($gateway[0]) as $g | ($direct[0]) as $d
-    | {label:$label,format:$format,stream:$stream,concurrency:$concurrency,requests:$g.requests,
+    | {label:$label,format:$format,workload:$workload,stream:$stream,concurrency:$concurrency,requests:$g.requests,
        gateway:{latency:$g.latency_ms,p99_ms:$g.latency_ms.p99_ms,p95_ci:$g.latency_ci90_ms.p95,
          first_token_p95_ms:$g.first_token_ms.p95_ms,throughput_rps:$g.throughput_rps,
          succeeded:$g.succeeded,failed:$g.failed,error_counts:$g.error_counts,
@@ -299,6 +328,9 @@ run_native chat-json-c8 chat false 8
 run_native chat-stream-c8 chat true 8
 run_native responses-json-c8 responses false 8
 run_native messages-stream-c8 messages true 8
+run_native chat-large chat false 8 /chat/large text "Reply with exactly: OK" chat-large
+run_native tool-large chat true 8 /chat/tool-large tool-large "Call get_weather for Paris." chat-tool-large
+run_native stream-large chat true 8 /chat/stream-large text "Reply with exactly: OK" chat-stream-large
 
 # Feature cost: a redaction match and a request-phase policy rule each add work to the request
 # path. The bare scenario is the same workload without either feature.
@@ -432,6 +464,51 @@ kill "$sampler" 2>/dev/null || true
 wait "$sampler" 2>/dev/null || true
 sampler=""
 sleep 0.3
+
+# The idle upstream sends one frame and then stalls for three seconds. With a one-second idle
+# deadline the gateway must surface a stream error instead of hanging, and must still record the
+# call. The configuration is restored and the gateway restarted before the suite publishes.
+idle_route=$(make_route "performance-idle-$run" chat chat-idle)
+idle_temp="$LAB_RUNTIME/config-performance-idle.toml"
+sed 's/^stream_idle_seconds = .*/stream_idle_seconds = 1/' "$LAB_RUNTIME/config.toml" > "$idle_temp"
+SAFEAGENT_LAB_CONFIG="$idle_temp" SKIP_WEB=1 "$LAB_ROOT/testenv/scripts/restart-gateway.sh" >/dev/null 2>&1 || true
+for _ in $(seq 1 60); do
+  curl -fsS "$base/health" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+idle_since=$(call_boundary "$idle_route")
+idle_start=$(date +%s%3N)
+idle_body="$out/idle-stream.txt"
+curl -sS -N --max-time 12 -H "Authorization: Bearer $key" -H "Content-Type: application/json" \
+  -d "$(jq -nc --arg model "$idle_route" '{model:$model,stream:true,max_tokens:8,messages:[{role:"user",content:"idle"}]}')" \
+  "$base/v1/chat/completions" > "$idle_body" 2> "$out/idle-stream.err" || true
+idle_elapsed=$(( $(date +%s%3N) - idle_start ))
+SAFEAGENT_LAB_CONFIG="$LAB_RUNTIME/config.toml" SKIP_WEB=1 "$LAB_ROOT/testenv/scripts/restart-gateway.sh" >/dev/null 2>&1 || true
+rm -f "$idle_temp"
+idle_temp=""
+for _ in $(seq 1 60); do
+  curl -fsS "$base/health" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+idle_audit=$(audit_route "$idle_route" "$idle_since" 1)
+if grep -q 'IDLE_' "$idle_body" && grep -Eiq 'stall|idle|timeout|truncat|error' "$idle_body" && [ "$idle_elapsed" -lt 6000 ]; then
+  pass "idle upstream stream surfaces an error in ${idle_elapsed} ms"
+  scenario_pass=$((scenario_pass + 1))
+else
+  fail "idle upstream stream did not surface an error in ${idle_elapsed} ms; see $out/idle-stream.txt"
+  scenario_fail=$((scenario_fail + 1))
+fi
+if [ "$(jq -r '.calls' <<<"$idle_audit")" -ge 1 ]; then
+  pass "idle upstream call is recorded"
+  scenario_pass=$((scenario_pass + 1))
+else
+  fail "idle upstream call was not recorded"
+  scenario_fail=$((scenario_fail + 1))
+fi
+jq -nc --argjson audit "$idle_audit" --argjson elapsed "$idle_elapsed" \
+  '{label:"chat-idle",format:"chat",workload:"idle",stream:true,concurrency:1,requests:1,
+    gateway:{latency:{p95_ms:$elapsed},succeeded:0,failed:0,error_counts:{}},direct:null,overhead:null,
+    paired:null,idle_elapsed_ms:$elapsed,audit:$audit}' >> "$scenarios"
 resources=$(jq -s '.' "$resources")
 initial_rss=$(jq -r 'map(.rss_kb) | first // 0' <<<"$resources")
 peak_rss=$(jq -r 'map(.rss_kb) | max // 0' <<<"$resources")

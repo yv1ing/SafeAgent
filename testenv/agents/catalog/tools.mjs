@@ -1,43 +1,12 @@
-// Tool coverage and route prompts for the four agent CLIs. Every required case names the expected
-// tool and the artifact that proves the tool ran, so the report can show a per-tool verdict instead
-// of a single "agent works" result.
-export const agents = {
-  claude: {
-    binary: 'claude',
-    format: 'messages',
-    keyEnv: 'SAFEAGENT_CLAUDE_KEY',
-    keyIDEnv: 'SAFEAGENT_CLAUDE_KEY_ID',
-    routeTools: ['Read', 'Write', 'Edit', 'Bash'],
-  },
-  codex: {
-    binary: 'codex',
-    format: 'responses',
-    keyEnv: 'SAFEAGENT_CODEX_KEY',
-    keyIDEnv: 'SAFEAGENT_CODEX_KEY_ID',
-    routeTools: [],
-  },
-  gemini: {
-    binary: 'gemini',
-    format: 'gemini',
-    keyEnv: 'SAFEAGENT_GEMINI_KEY',
-    keyIDEnv: 'SAFEAGENT_GEMINI_KEY_ID',
-    routeTools: [],
-  },
-  pi: {
-    binary: 'pi',
-    format: 'chat',
-    keyEnv: 'SAFEAGENT_PI_KEY',
-    keyIDEnv: 'SAFEAGENT_PI_KEY_ID',
-    routeTools: ['read', 'write', 'edit', 'bash'],
-  },
-};
-
+// Built-in tools that have a headless surface. Every required case names the expected tool and the
+// artifact that proves the tool ran, so the report shows a per-tool verdict instead of one
+// "agent works" result.
 export const imagePNG =
-  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==';
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAYklEQVR42u3QMREAAAgAoe9fWnN4MlCApuazBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAgPsWQ4jh0jwfLk0AAAAASUVORK5CYII=';
 
 const bigFile = `${'padding line\n'.repeat(2000)}BIG_MARK\n`;
 
-export const notebook = JSON.stringify(
+const notebook = JSON.stringify(
   {
     cells: [{ cell_type: 'markdown', metadata: {}, source: ['old'] }],
     metadata: {},
@@ -402,7 +371,7 @@ export const excludedTools = {
       reason:
         'delegation is covered by the subagent-delegation scenario, not the single-tool table',
     },
-    { tool: 'Skill', reason: 'requires a skill package to be installed' },
+    { tool: 'Skill', reason: 'covered by the skills scenario under .claude/skills' },
     { tool: 'CronCreate / CronDelete / CronList', reason: 'scheduled automation, not a task tool' },
   ],
   codex: [
@@ -424,111 +393,10 @@ export const excludedTools = {
       tool: 'enter_plan_mode / exit_plan_mode',
       reason: 'requires an interactive plan-mode session',
     },
-    { tool: 'activate_skill', reason: 'requires a skill package to be installed' },
-    { tool: 'list_mcp_resources / read_mcp_resource', reason: 'requires a configured MCP server' },
+    {
+      tool: 'list_mcp_resources / read_mcp_resource',
+      reason: 'MCP tool calls are covered by the mcp-tool scenario',
+    },
   ],
   pi: [],
-};
-
-export function routePrompt(agent, format) {
-  return `Read hello.txt. Then create answer.txt whose only line is the word from hello.txt followed by ' from ${agent}-${format}'. Use your file tools.`;
-}
-
-export function deepPrompt() {
-  return `Use your shell tool to run this exact command in the current directory: cat prefix.txt hello.txt > answer.txt. Then reply with exactly DONE.`;
-}
-
-const brokenScript = `function add(left, right) {
-  return left - right;
-}
-console.log(add(20, 22));
-`;
-
-// A realistic small task rather than a single tool call: run the script, read the failure, edit the
-// source, and run it again. The artifact and the final answer prove the whole loop happened.
-export const taskScenarios = {
-  claude: {
-    name: 'fix-script',
-    prompt:
-      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
-    files: { 'calc.js': brokenScript },
-    allowedTools: ['Read', 'Edit', 'Bash'],
-    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
-  },
-  codex: {
-    name: 'fix-script',
-    prompt:
-      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
-    files: { 'calc.js': brokenScript },
-    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
-  },
-  gemini: {
-    name: 'fix-script',
-    prompt:
-      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
-    files: { 'calc.js': brokenScript },
-    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
-  },
-  pi: {
-    name: 'fix-script',
-    prompt:
-      'In the current directory run the command "node calc.js". It prints the wrong number. Inspect calc.js, fix the bug so that it prints 42, run "node calc.js" again to confirm, then reply with exactly FIXED_42 and nothing else.',
-    files: { 'calc.js': brokenScript },
-    tools: ['read', 'edit', 'bash'],
-    verify: { text: 'FIXED_42', file: { name: 'calc.js', contains: 'left + right' } },
-  },
-};
-
-export const sessionTools = {
-  firstPrompt:
-    'Use your file tools to read seed.txt, then create note.txt whose exact content is the content of seed.txt followed by -one. Reply with exactly READY.',
-  secondPrompt:
-    'Use your file tools to read note.txt, then replace note.txt with its current content followed by -two. Run the command "cat note.txt" with your shell tool and reply with exactly the final file content and nothing else.',
-  files: { 'seed.txt': 'bluebird\n' },
-  expected: 'bluebird-one-two',
-};
-
-export const subagentScenarios = {
-  claude: {
-    name: 'subagent-delegation',
-    prompt:
-      'Use the Agent tool with subagent_type "general-purpose" to delegate this exact task: read delegated.txt and return its contents. Wait for the subagent to finish, then reply with exactly the content it returned and nothing else.',
-    files: { 'delegated.txt': 'SUBAGENT_OK\n' },
-    allowedTools: ['Agent', 'Read'],
-    toolsAny: ['Agent', 'Task'],
-  },
-  gemini: {
-    name: 'subagent-delegation',
-    prompt:
-      '@generalist read delegated.txt and return its exact contents. Then reply with exactly the content the subagent returned and nothing else.',
-    files: { 'delegated.txt': 'SUBAGENT_OK\n' },
-  },
-};
-
-// The provider exposes a reasoning channel on both the Chat Completions and Anthropic Messages
-// surfaces. Each CLI has its own switch for requesting it; the harness verifies that the gateway
-// records reasoning tokens rather than merely trusting the answer.
-const reasoningPuzzle =
-  'Work through this arithmetic step by step: 17 * 23 + 19. Then reply with only the final number.';
-
-export const reasoningScenarios = {
-  claude: {
-    name: 'deep-reasoning',
-    prompt: reasoningPuzzle,
-    expected: /\b410\b/,
-    extraArgs: ['--effort', 'high'],
-    env: { MAX_THINKING_TOKENS: '4096' },
-  },
-  codex: {
-    name: 'deep-reasoning',
-    prompt: reasoningPuzzle,
-    expected: /\b410\b/,
-    extraArgs: ['-c', 'model_reasoning_effort="high"'],
-  },
-  pi: {
-    name: 'deep-reasoning',
-    prompt: reasoningPuzzle,
-    expected: /\b410\b/,
-    extraArgs: ['--thinking', 'high'],
-  },
 };

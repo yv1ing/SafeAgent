@@ -40,24 +40,26 @@ const (
 )
 
 type runConfig struct {
-	label       string
-	endpoint    string
-	model       string
-	protocol    string
-	auth        string
-	apiVersion  string
-	prompt      string
-	stream      bool
-	noThinking  bool
-	requests    int
-	concurrency int
-	warmup      int
-	maxTokens   int
-	timeout     time.Duration
-	reportPath  string
-	peerReport  string
-	peer        targetConfig
-	pairBlock   int
+	label          string
+	endpoint       string
+	model          string
+	protocol       string
+	auth           string
+	apiVersion     string
+	prompt         string
+	workload       string
+	stream         bool
+	noThinking     bool
+	requests       int
+	concurrency    int
+	warmup         int
+	maxTokens      int
+	timeout        time.Duration
+	reportPath     string
+	peerReport     string
+	peer           targetConfig
+	pairBlock      int
+	fallbackReason string
 }
 
 type targetConfig struct {
@@ -134,40 +136,43 @@ type pairedReport struct {
 }
 
 type loadReport struct {
-	Label           string              `json:"label"`
-	Protocol        string              `json:"protocol"`
-	Auth            string              `json:"auth"`
-	Endpoint        string              `json:"endpoint"`
-	Model           string              `json:"model"`
-	Prompt          string              `json:"prompt"`
-	MaxTokens       int                 `json:"max_tokens"`
-	Stream          bool                `json:"stream"`
-	NoThinking      bool                `json:"no_thinking"`
-	Requests        int                 `json:"requests"`
-	Concurrency     int                 `json:"concurrency"`
-	Warmup          int                 `json:"warmup"`
-	StartedAt       time.Time           `json:"started_at"`
-	DurationSeconds float64             `json:"duration_seconds"`
-	Succeeded       int                 `json:"succeeded"`
-	EmptyText       int                 `json:"empty_text,omitempty"`
-	Failed          int                 `json:"failed"`
-	SuccessRate     float64             `json:"success_rate"`
-	ErrorCounts     map[string]int      `json:"error_counts"`
-	StatusCounts    map[string]int      `json:"status_counts"`
-	ErrorSamples    map[string][]string `json:"error_samples"`
-	LatencyMS       latency             `json:"latency_ms"`
-	LatencyCI       latencyInterval     `json:"latency_ci90_ms"`
-	LatencyCV       float64             `json:"latency_cv"`
-	FirstTokenMS    latency             `json:"first_token_ms"`
-	FirstTokenCI    latencyInterval     `json:"first_token_ci90_ms"`
-	ThroughputRPS   float64             `json:"throughput_rps"`
-	TokensPerSecond float64             `json:"tokens_per_second"`
-	FirstHalfP95MS  float64             `json:"first_half_p95_ms"`
-	SecondHalfP95MS float64             `json:"second_half_p95_ms"`
-	Usage           usage               `json:"usage"`
-	UsageSamples    int                 `json:"usage_samples"`
-	UsageMissing    int                 `json:"usage_missing"`
-	Host            hostInfo            `json:"host"`
+	Label                string              `json:"label"`
+	Workload             string              `json:"workload"`
+	Protocol             string              `json:"protocol"`
+	Auth                 string              `json:"auth"`
+	Endpoint             string              `json:"endpoint"`
+	Model                string              `json:"model"`
+	Prompt               string              `json:"prompt"`
+	MaxTokens            int                 `json:"max_tokens"`
+	Stream               bool                `json:"stream"`
+	NoThinking           bool                `json:"no_thinking"`
+	Requests             int                 `json:"requests"`
+	Concurrency          int                 `json:"concurrency"`
+	EffectiveConcurrency int                 `json:"effective_concurrency"`
+	FallbackReason       string              `json:"fallback_reason,omitempty"`
+	Warmup               int                 `json:"warmup"`
+	StartedAt            time.Time           `json:"started_at"`
+	DurationSeconds      float64             `json:"duration_seconds"`
+	Succeeded            int                 `json:"succeeded"`
+	EmptyText            int                 `json:"empty_text,omitempty"`
+	Failed               int                 `json:"failed"`
+	SuccessRate          float64             `json:"success_rate"`
+	ErrorCounts          map[string]int      `json:"error_counts"`
+	StatusCounts         map[string]int      `json:"status_counts"`
+	ErrorSamples         map[string][]string `json:"error_samples"`
+	LatencyMS            latency             `json:"latency_ms"`
+	LatencyCI            latencyInterval     `json:"latency_ci90_ms"`
+	LatencyCV            float64             `json:"latency_cv"`
+	FirstTokenMS         latency             `json:"first_token_ms"`
+	FirstTokenCI         latencyInterval     `json:"first_token_ci90_ms"`
+	ThroughputRPS        float64             `json:"throughput_rps"`
+	TokensPerSecond      float64             `json:"tokens_per_second"`
+	FirstHalfP95MS       float64             `json:"first_half_p95_ms"`
+	SecondHalfP95MS      float64             `json:"second_half_p95_ms"`
+	Usage                usage               `json:"usage"`
+	UsageSamples         int                 `json:"usage_samples"`
+	UsageMissing         int                 `json:"usage_missing"`
+	Host                 hostInfo            `json:"host"`
 	// LatencySamplesMS and FirstTokenSamplesMS are raw per-request values, kept so the comparator
 	// can build confidence intervals instead of trusting a single sample.
 	LatencySamplesMS    []float64     `json:"latency_samples_ms,omitempty"`
@@ -199,6 +204,9 @@ func run(args []string) int {
 	maxTokens := fs.Int("max-tokens", defaultMaxTokens, "completion token cap")
 	timeout := fs.Duration("timeout", 90*time.Second, "per-request timeout")
 	prompt := fs.String("prompt", defaultPrompt, "user prompt")
+	promptFile := fs.String("prompt-file", "", "read the prompt from a file")
+	workload := fs.String("workload", "text", "text, long-context, tool-call or tool-large")
+	fallbackReason := fs.String("fallback-reason", "", "why the run used a different concurrency")
 	reportPath := fs.String("report", "", "write the JSON report to this path")
 	peerEndpoint := fs.String("peer-endpoint", "", "second endpoint measured interleaved with the first")
 	peerModel := fs.String("peer-model", "", "model name for the second endpoint")
@@ -229,12 +237,27 @@ func run(args []string) int {
 	if *auth == "" {
 		*auth = defaultAuth(*protocol)
 	}
+	if *promptFile != "" {
+		raw, err := os.ReadFile(*promptFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		*prompt = string(raw)
+	}
+	switch *workload {
+	case "text", "long-context", "tool-call", "tool-large":
+	default:
+		fmt.Fprintln(os.Stderr, "workload must be text, long-context or tool-call")
+		return 2
+	}
 	config := runConfig{
 		label: *label, endpoint: *endpoint, model: *model, protocol: *protocol, auth: *auth,
-		apiVersion: *apiVersion, prompt: *prompt, stream: *stream, noThinking: *noThinking, requests: *requests,
+		apiVersion: *apiVersion, prompt: *prompt, workload: *workload, stream: *stream, noThinking: *noThinking, requests: *requests,
 		concurrency: *concurrency, warmup: *warmup, maxTokens: *maxTokens,
 		timeout: *timeout, reportPath: *reportPath, peerReport: *peerReport, pairBlock: *pairBlock,
 	}
+	config.fallbackReason = *fallbackReason
 	if *peerEndpoint != "" {
 		if *peerModel == "" || *peerReport == "" {
 			fmt.Fprintln(os.Stderr, "peer-model and peer-report are required with peer-endpoint")
@@ -485,6 +508,48 @@ func endpointFor(config runConfig, target targetConfig) string {
 	return endpoint
 }
 
+func toolParameters() map[string]any {
+	return map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"city": map[string]any{"type": "string"}},
+		"required":   []string{"city"},
+	}
+}
+
+func addToolRequest(config runConfig, body map[string]any, protocol string) {
+	if config.workload != "tool-call" && config.workload != "tool-large" {
+		return
+	}
+	switch protocol {
+	case "responses":
+		body["tools"] = []map[string]any{{
+			"type": "function", "name": "get_weather",
+			"description": "Get the current weather for a city", "parameters": toolParameters(),
+		}}
+		body["tool_choice"] = map[string]any{"type": "function", "name": "get_weather"}
+	case "messages":
+		body["tools"] = []map[string]any{{
+			"name": "get_weather", "description": "Get the current weather for a city",
+			"input_schema": toolParameters(),
+		}}
+		body["tool_choice"] = map[string]any{"type": "tool", "name": "get_weather"}
+	case "gemini":
+		body["tools"] = []map[string]any{{"functionDeclarations": []map[string]any{{
+			"name": "get_weather", "description": "Get the current weather for a city",
+			"parameters": toolParameters(),
+		}}}}
+		body["toolConfig"] = map[string]any{"functionCallingConfig": map[string]any{
+			"mode": "ANY", "allowedFunctionNames": []string{"get_weather"},
+		}}
+	default:
+		body["tools"] = []map[string]any{{"type": "function", "function": map[string]any{
+			"name": "get_weather", "description": "Get the current weather for a city",
+			"parameters": toolParameters(),
+		}}}
+		body["tool_choice"] = map[string]any{"type": "function", "function": map[string]any{"name": "get_weather"}}
+	}
+}
+
 func requestBody(config runConfig, target targetConfig) map[string]any {
 	switch target.protocol {
 	case "responses":
@@ -495,6 +560,7 @@ func requestBody(config runConfig, target targetConfig) map[string]any {
 		if config.noThinking {
 			body["reasoning"] = map[string]any{"effort": "none"}
 		}
+		addToolRequest(config, body, "responses")
 		return body
 	case "messages":
 		body := map[string]any{
@@ -504,16 +570,19 @@ func requestBody(config runConfig, target targetConfig) map[string]any {
 		if config.noThinking {
 			body["thinking"] = map[string]any{"type": "disabled"}
 		}
+		addToolRequest(config, body, "messages")
 		return body
 	case "gemini":
 		generationConfig := map[string]any{"maxOutputTokens": config.maxTokens, "temperature": 0}
 		if config.noThinking {
 			generationConfig["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
 		}
-		return map[string]any{
+		body := map[string]any{
 			"contents":         []map[string]any{{"role": "user", "parts": []map[string]string{{"text": config.prompt}}}},
 			"generationConfig": generationConfig,
 		}
+		addToolRequest(config, body, "gemini")
+		return body
 	default:
 		body := map[string]any{
 			"model": target.model, "messages": []map[string]string{{"role": "user", "content": config.prompt}},
@@ -525,8 +594,58 @@ func requestBody(config runConfig, target targetConfig) map[string]any {
 		if config.stream {
 			body["stream_options"] = map[string]bool{"include_usage": true}
 		}
+		addToolRequest(config, body, "chat")
 		return body
 	}
+}
+
+func hasToolCall(protocol string, payload map[string]any) bool {
+	hasParis := func(value any) bool {
+		raw, _ := json.Marshal(value)
+		return strings.Contains(stringOf(value), "Paris") || strings.Contains(string(raw), "Paris")
+	}
+	switch protocol {
+	case "responses":
+		for _, value := range arrayOf(payload["output"]) {
+			item := objectOf(value)
+			if stringOf(item["type"]) == "function_call" && stringOf(item["name"]) == "get_weather" && hasParis(item["arguments"]) {
+				return true
+			}
+		}
+	case "messages":
+		for _, value := range arrayOf(payload["content"]) {
+			block := objectOf(value)
+			if stringOf(block["type"]) == "tool_use" && stringOf(block["name"]) == "get_weather" && hasParis(block["input"]) {
+				return true
+			}
+		}
+	case "gemini":
+		candidates := arrayOf(payload["candidates"])
+		if len(candidates) == 0 {
+			return false
+		}
+		for _, value := range arrayOf(objectOf(objectOf(candidates[0])["content"])["parts"]) {
+			part := objectOf(value)
+			call := objectOf(part["functionCall"])
+			if stringOf(call["name"]) == "get_weather" && hasParis(call["args"]) {
+				return true
+			}
+		}
+	default:
+		choices := arrayOf(payload["choices"])
+		if len(choices) == 0 {
+			return false
+		}
+		message := objectOf(objectOf(choices[0])["message"])
+		for _, value := range arrayOf(message["tool_calls"]) {
+			call := objectOf(value)
+			function := objectOf(call["function"])
+			if stringOf(function["name"]) == "get_weather" && hasParis(function["arguments"]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func call(client *http.Client, config runConfig, target targetConfig, body []byte) result {
@@ -571,9 +690,9 @@ func call(client *http.Client, config runConfig, target targetConfig, body []byt
 	}
 	validatorStarted := time.Now()
 	if config.stream {
-		parsed = validateStream(target.protocol, response.Body)
+		parsed = validateStream(target.protocol, response.Body, config.workload)
 	} else {
-		parsed = validateJSON(target.protocol, response.Body)
+		parsed = validateJSON(target.protocol, response.Body, config.workload)
 	}
 	parsed.status = response.StatusCode
 	latency := time.Since(started)
@@ -633,7 +752,7 @@ func compact(value string) string {
 	return value
 }
 
-func validateJSON(protocol string, body io.Reader) outcome {
+func validateJSON(protocol string, body io.Reader, workload ...string) outcome {
 	raw, err := io.ReadAll(io.LimitReader(body, maxBodyBytes))
 	if err != nil {
 		return outcome{kind: "network", detail: err.Error()}
@@ -644,6 +763,9 @@ func validateJSON(protocol string, body io.Reader) outcome {
 	}
 	if failure, found := payload["error"]; found && failure != nil {
 		return outcome{kind: "protocol", detail: compact("provider error: " + compact(fmt.Sprint(failure)))}
+	}
+	if len(workload) > 0 && workload[0] == "tool-call" && !hasToolCall(protocol, payload) {
+		return outcome{kind: "protocol", detail: "response carried no get_weather tool call for Paris"}
 	}
 	switch protocol {
 	// A well-formed completion with no visible text is a provider-side truncation (a reasoning
@@ -681,12 +803,14 @@ func validateJSON(protocol string, body io.Reader) outcome {
 	}
 }
 
-func validateStream(protocol string, body io.Reader) outcome {
+func validateStream(protocol string, body io.Reader, workload ...string) outcome {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64<<10), 4<<20)
 	started := time.Now()
 	sawText := false
 	sawTerminal := false
+	toolName := ""
+	toolArguments := ""
 	firstToken := time.Duration(0)
 	promptTokens := 0
 	completionTokens := 0
@@ -774,6 +898,12 @@ func validateStream(protocol string, body io.Reader) outcome {
 				choice := objectOf(value)
 				delta := objectOf(choice["delta"])
 				text += stringOf(delta["content"])
+				for _, callValue := range arrayOf(delta["tool_calls"]) {
+					call := objectOf(callValue)
+					function := objectOf(call["function"])
+					toolName += stringOf(function["name"])
+					toolArguments += stringOf(function["arguments"])
+				}
 				if stringOf(choice["finish_reason"]) != "" {
 					sawTerminal = true
 				}
@@ -792,15 +922,21 @@ func validateStream(protocol string, body io.Reader) outcome {
 	if !sawTerminal {
 		return outcome{kind: "protocol", detail: "stream has no terminal event"}
 	}
+	if len(workload) > 0 && workload[0] == "tool-large" {
+		if toolName != "big" || len(toolArguments) < 150_000 {
+			return outcome{kind: "protocol", detail: fmt.Sprintf("tool call incomplete: name=%q bytes=%d", toolName, len(toolArguments))}
+		}
+	}
 	return outcome{ok: true, empty: !sawText, promptTokens: promptTokens, completionTokens: completionTokens, firstToken: firstToken}
 }
 
 func summarize(config runConfig, target targetConfig, expected int, startedAt time.Time, span, busy time.Duration, all []result, paired *pairedReport) loadReport {
 	report := loadReport{
-		Label: config.label, Protocol: target.protocol, Auth: target.auth,
+		Label: config.label, Workload: config.workload, Protocol: target.protocol, Auth: target.auth,
 		Endpoint: sanitizeEndpoint(endpointFor(config, target)),
 		Model:    target.model, Prompt: config.prompt, MaxTokens: config.maxTokens, Stream: config.stream,
-		NoThinking: config.noThinking, Requests: expected, Concurrency: config.concurrency, Warmup: config.warmup,
+		NoThinking: config.noThinking, Requests: expected, Concurrency: config.concurrency,
+		EffectiveConcurrency: config.concurrency, FallbackReason: config.fallbackReason, Warmup: config.warmup,
 		StartedAt: startedAt, DurationSeconds: round(span.Seconds(), 3),
 		ErrorCounts: map[string]int{}, StatusCounts: map[string]int{}, ErrorSamples: map[string][]string{},
 		Host:   hostInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, NumCPU: runtime.NumCPU(), Go: runtime.Version()},
@@ -1209,6 +1345,7 @@ func compare(args []string) int {
 
 func evaluate(baseline, candidate loadReport, limit thresholds) []check {
 	sameScenario := baseline.Protocol == candidate.Protocol &&
+		baseline.Workload == candidate.Workload &&
 		baseline.Stream == candidate.Stream &&
 		baseline.Requests == candidate.Requests &&
 		baseline.Concurrency == candidate.Concurrency &&

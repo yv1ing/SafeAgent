@@ -71,6 +71,8 @@ run() {
 }
 
 run verify make verify || exit 1
+run fixtures node "$LAB/agents/fixtures/selfcheck.mjs" || exit 1
+run preflight node "$LAB/agents/preflight.mjs" || exit 1
 run integration make lab-integration || exit 1
 run control-plane make lab-control-plane || exit 1
 run observability make lab-observability || exit 1

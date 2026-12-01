@@ -8,10 +8,12 @@ CONFIG ?= config.toml
 GENERATED := web/src/api/generated
 DOCS_EN := README.md testenv/README.md $(shell find docs -name '*.md' ! -name '*_zh.md' ! -path '*/reference/*' | sort)
 DOCS_ZH := README_zh.md $(shell find docs -name '*_zh.md' | sort)
-LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
+LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/agents/*/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
 
 .PHONY: help deps generate format check contract staticcheck test integration verify build run web dev security clean \
-	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-observability 	lab-policy lab-redaction lab-approval lab-decision lab-threat lab-security lab-faults lab-browser lab-performance 	lab-integration lab-benchmark lab-audit lab-report lab-acceptance lab-down
+	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-observability \
+	lab-policy lab-redaction lab-approval lab-decision lab-threat lab-security lab-faults lab-browser lab-performance \
+	lab-integration lab-benchmark lab-audit lab-report lab-acceptance lab-down lab-preflight lab-fixtures lab-showcase
 
 help:
 	@printf '%s\n' \
@@ -22,13 +24,16 @@ help:
 		'  check        Check formatting, staticcheck, vet, types, and that the contract and reference tables are up to date' \
 		'  contract     Verify the committed OpenAPI document, generated client and reference tables match the code' \
 		'  staticcheck  Run staticcheck' \
-		'  test         Run Go race tests, frontend unit tests and agent parser tests' \
+		'  test         Run Go race tests, frontend unit tests, agent parser tests and report formula tests' \
 		'  integration  Run repository tests against SAFEAGENT_TEST_DATABASE' \
 		'  lab-setup    Build and start the acceptance lab: make lab-setup [FRESH=1]' \
+		'  lab-preflight Probe the agent image and record the CLI capability matrix' \
+		'  lab-fixtures Validate the MCP server, skills, commands, hooks and long-session fixtures' \
+		'  lab-showcase Capture the console example screenshots' \
 		'  lab-restart  Rebuild the console and binary, then restart the lab gateway' \
 		'  lab-control-plane Check connect, soft delete/restore, impact, aliases and degraded configuration health' \
 		'  lab-observability Check the metrics listener, request ids, security headers and JSON 404 handling' \
-		'  lab-agents   Run Claude Code, Codex, Gemini CLI and Pi through every lab route' \
+		'  lab-agents   Run the four CLIs through routes, MCP, skills, long sessions and deep interactions' \
 		'  lab-protocol Run the live client-by-channel protocol matrix' \
 		'  lab-auxiliary Run model, counting, Responses lifecycle and WebSocket checks' \
 		'  lab-trajectory Drive a tool loop and check trajectory identity, edges, coverage and chain' \
@@ -100,7 +105,7 @@ contract:
 test:
 	go test -race ./...
 	npm --prefix web run test
-	node --test testenv/agents/parse.test.mjs
+	node --test testenv/agents/parser/parse.test.mjs testenv/report/formulas.test.mjs
 
 integration:
 	@test -n "$$SAFEAGENT_TEST_DATABASE" || { echo 'SAFEAGENT_TEST_DATABASE is not set; use make lab-integration for a disposable database'; exit 1; }
@@ -114,6 +119,12 @@ lab-restart:
 
 lab-agents:
 	testenv/scripts/run-agents.sh
+
+lab-preflight:
+	node testenv/agents/preflight.mjs
+
+lab-fixtures:
+	node testenv/agents/fixtures/selfcheck.mjs
 
 lab-protocol:
 	testenv/scripts/run-suite.sh protocol
@@ -153,6 +164,9 @@ lab-faults:
 
 lab-browser:
 	testenv/scripts/run-suite.sh browser
+
+lab-showcase:
+	node testenv/browser/showcase.mjs
 
 lab-performance:
 	testenv/suites/performance.sh

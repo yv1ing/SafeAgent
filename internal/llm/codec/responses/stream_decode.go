@@ -150,6 +150,7 @@ func (decoder *streamDecoder) itemAdded(root map[string]any) ([]model.Event, err
 				return events, err
 			}
 			state.toolPart = partIndex
+			state.parts["tool"] = partIndex
 			events = append(events, started...)
 			events = append(events, partEvents...)
 		} else {
@@ -273,13 +274,14 @@ func (decoder *streamDecoder) delta(root map[string]any, eventType string) ([]mo
 
 func deltaPart(eventType string, root map[string]any) (string, model.PartKind) {
 	switch eventType {
-	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+	case "response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done":
 		return "tool", model.PartToolArguments
-	case "response.reasoning_summary_text.delta":
+	case "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done":
 		return "s:" + strconv.FormatInt(model.IntegerOrZero(root["summary_index"]), 10), model.PartReasoningSummary
-	case "response.reasoning_text.delta":
+	case "response.reasoning_text.delta", "response.reasoning_text.done":
 		return "c:" + strconv.FormatInt(model.IntegerOrZero(root["content_index"]), 10), model.PartReasoningText
-	case "response.refusal.delta":
+	case "response.refusal.delta", "response.refusal.done":
 		return "c:" + strconv.FormatInt(model.IntegerOrZero(root["content_index"]), 10), model.PartRefusal
 	}
 	return "c:" + strconv.FormatInt(model.IntegerOrZero(root["content_index"]), 10), model.PartText

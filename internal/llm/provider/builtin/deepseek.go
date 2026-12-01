@@ -6,11 +6,11 @@ import (
 )
 
 func DeepSeek() provider.ProviderSpec {
-	textOnly := model.MediaCapability{}
+	media := model.MediaCapability{ImageURL: true, ImageData: true}
 	reasoning := model.ReasoningCapability{Full: true}
 	tools := model.ToolCapability{Parallel: true}
 	common := model.Capability{
-		Media:         textOnly,
+		Media:         media,
 		Tools:         tools,
 		Reasoning:     reasoning,
 		CacheControl:  false,
@@ -29,6 +29,7 @@ func DeepSeek() provider.ProviderSpec {
 
 	messages := common
 	messages.Format = model.Messages
+	messages.CacheControl = true
 	messages.NativeCount = true
 	messages.Tools.ServerCapabilities = []string{"deepseek_web_search", "deepseek_read_url"}
 
@@ -42,6 +43,7 @@ func DeepSeek() provider.ProviderSpec {
 				Path:       "/chat/completions",
 				Auth:       provider.AuthBearer,
 				Capability: chat,
+				Compat:     model.Compat{LegacyMaxTokens: true},
 				Discovery:  provider.DiscoverySpec{Path: "/models", Shape: provider.DiscoveryOpenAI},
 				Transport:  provider.TransportAuto,
 			},

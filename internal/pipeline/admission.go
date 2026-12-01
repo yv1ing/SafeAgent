@@ -323,6 +323,7 @@ func (state *call) open() *model.Error {
 // here is recorded as a rejected call so the audit trail shows what was turned away and why.
 func (state *call) screen(unsealLosses []model.Loss) *model.Error {
 	pipeline, identity, request := state.pipeline, state.identity, state.request
+	state.failureLedger.Losses = append(state.failureLedger.Losses, unsealLosses...)
 	original := model.CloneRequest(request)
 	state.client = original
 	if state.sessionConflict != nil {

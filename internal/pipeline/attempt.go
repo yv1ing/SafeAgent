@@ -151,7 +151,7 @@ func (state *call) attempt(channel *entity.Channel, candidate routing.Candidate,
 	record.Currency = upstream.endpoint.model.Currency
 	record.UpstreamFormat = string(upstream.endpoint.format)
 	if state.stream {
-		state.applyLossHeaders(prepared.losses)
+		state.applyLossHeaders(mergeLosses(state.failureLedger.Losses, prepared.losses))
 		return state.streamResponse(ctx, upstream, candidate)
 	}
 	return state.collectResponse(ctx, upstream, candidate)

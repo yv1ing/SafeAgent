@@ -85,148 +85,60 @@ The complete procedure is described in [Getting started](docs/human/getting-star
 
 ## Test evaluation
 
-The acceptance test runs all suites in turn through the same gateway process and keeps evidence for each suite; the procedure and environment contract are in [testenv](testenv/README.md).
+The full suite ran on a single 8-vCPU Linux host against testenv. The upstream is DeepSeek with three channels (Chat Completions, Responses and Anthropic Messages, all using `deepseek-flash`); no Gemini upstream was configured. The four Agent CLIs (Claude Code, Codex, Gemini CLI and Pi) cover the four protocol formats.
 
-The following is the result summary of the latest complete `make lab-acceptance` run, on one 8-vCPU Linux host with a DeepSeek upstream configured on three channels (Chat Completions, Responses and Anthropic Messages; the Gemini upstream was not configured and appears only as a client format).
-
-| Scale | Count |
+| Result | Value |
 | --- | --- |
 | Required suites | 19/19 passed |
-| Recorded suite checks | 310 |
-| Protocol matrix cases | 409 (361 passed, 48 optional skips, 0 failed) |
-| Agent CLI runs | 81 (20 routes, 44 tool runs of which 38 passed and 6 were optional skips, 17 deep-interaction scenarios) |
-| Benchmark requests | 732 native through the gateway, 732 direct, 720 cross-format |
-| Local performance requests | 1,449 through the gateway (nine scenarios) |
-| Agent tokens | 2,455,942 input / 19,115 output, including 2,149 reasoning tokens |
-| Trajectories audited | 7,050 (7,040 verified, 10 in progress, 0 failed) |
-| Browser pages | 19 pages at desktop and mobile width, 100 traffic calls, 0 failures |
-| Suite time | 1,229 seconds |
+| Protocol matrix | 697 checks in 24 units: 576 passed, 121 optional skips, 0 failed; p50 908 ms, p95 2,177 ms |
+| Agent CLIs | 113 runs (20 routes, 44 tools, 49 scenarios); 74/74 required checks; 492 calls; 14,676,928 / 58,767 tokens |
+| Performance benchmark | 12 scenarios × 300 requests at concurrency 8; 5,112 gateway calls; 1 rate-limit fallback, 1 retry |
+| Local performance | 13 scenarios, 961 requests; 71–213 ms p95 overhead; 3.83× scaling from c1 to c8 |
+| Evidence | 17,319 trajectories audited, 0 failed; 19 browser pages, 100 traffic calls, 0 failures |
 
 ### Protocol conversion matrix
 
 ![Protocol matrix: pass counts and p95 latency per client format, channel and streaming mode](docs/human/assets/protocol-matrix.svg)
 
-The protocol matrix combines 4 client formats, 3 configured channels and 2 streaming modes one by one, producing 24 combination units; each unit runs the same 17 case kinds: text, route alias, system prompt, multi-turn history, non-ASCII text, long prompt, one tool call, forced tool choice, parallel calls, continuation after a tool result, redaction restore, unknown model, reasoning, media, structured output, server tool and rejection.
+The matrix combines 4 client formats, 3 channels and 2 streaming modes into 24 units. Each unit runs the same 29 checks covering text, history, tools, redaction, usage, caching, reasoning, long context, streaming boundaries, media, structured output and errors.
 
 | Client format | lab-chat (JSON) | lab-responses (JSON) | lab-messages (JSON) | lab-chat (stream) | lab-responses (stream) | lab-messages (stream) |
 | --- | --- | --- | --- | --- | --- | --- |
-| openai_chat | 15/17 · 1.13 s | 15/17 · 1.14 s | 15/17 · 1.12 s | 15/17 · 0.94 s | 15/17 · 2.81 s | 15/17 · 1.14 s |
-| openai_responses | 17/17 · 0.81 s | 17/17 · 0.92 s | 17/17 · 2.70 s | 17/17 · 1.20 s | 17/17 · 1.12 s | 17/17 · 1.70 s |
-| anthropic_messages | 14/17 · 1.09 s | 14/17 · 1.15 s | 14/17 · 1.91 s | 14/17 · 1.04 s | 14/17 · 0.88 s | 14/17 · 1.20 s |
-| google_gemini | 14/17 · 0.79 s | 14/17 · 1.02 s | 14/17 · 1.11 s | 14/17 · 1.02 s | 14/17 · 1.18 s | 14/17 · 1.32 s |
+| openai_chat | 24/29 · 2.46 s | 25/29 · 1.50 s | 24/29 · 1.66 s | 24/29 · 1.58 s | 25/29 · 2.05 s | 25/29 · 1.84 s |
+| openai_responses | 24/29 · 2.61 s | 25/29 · 1.45 s | 24/29 · 2.51 s | 26/29 · 1.48 s | 25/29 · 2.63 s | 26/29 · 1.69 s |
+| anthropic_messages | 25/29 · 2.31 s | 25/29 · 1.52 s | 23/29 · 2.38 s | 24/29 · 1.75 s | 25/29 · 2.10 s | 26/29 · 2.03 s |
+| google_gemini | 22/29 · 1.37 s | 22/29 · 1.75 s | 20/29 · 1.53 s | 21/29 · 2.02 s | 22/29 · 2.49 s | 23/29 · 1.38 s |
 
-Results: 361 passes, 0 failures and 48 optional skips, all from capabilities the client or channel itself does not have; case latency had a median of 515 ms and a p95 of 1,120 ms, consuming 53,002 input / 4,824 output tokens. Skip distribution: 6 route aliases, 6 unknown models, 12 reasoning cases, 6 structured-output cases, 12 server-tool cases and 6 rejection cases.
+All skips come from capabilities the client or channel does not expose, mainly cache markers, server tools and reasoning replay. The measured cases recorded 429 conversion losses, including 126 dropped extras, 115 dropped fields, 95 synthesized item ids and 57 stripped or unverified signatures.
 
 ### Agent CLIs
 
-The four CLIs exercised all three configured routes through their own native inbound protocols, then worked through a deterministic tool chain, a route alias, a two-turn memory session, a two-turn file-tool session, a run–inspect–fix–rerun task, a reasoning task and subagent delegation. The suite recorded 20/20 route runs, 36/36 required tool and behavior checks, 38 tool checks passed (36 required plus 2 optional network tools), 17/17 deep-interaction scenarios and 6 optional skips; overall it made 270 gateway calls, consumed 2,455,942 input / 19,115 output / 2,149 reasoning tokens, and took 445 seconds.
+The four CLIs exercised every configured route through their native protocols and completed deep scenarios covering MCP, skills, commands, hooks, structured output, images, parallel tools, reasoning continuity, subagents and a 16-turn long session. The suite recorded 20 routes, 74 required tool and scenario checks, 44 passing scenario runs, 5 optional scenario skips and 6 optional tool skips. One scenario passed after a retry.
 
 | Client | Version | Native format | Routes | Required tools | Optional tools | Scenarios | Calls | Tokens in/out | Reasoning |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.332 | Anthropic Messages | 5/5 | 11/11 | 2/2 | 5/5 | 75 | 911,979 / 6,234 | 1,911 |
-| Codex | 0.172.0 | Responses | 5/5 | 5/5 | 0/3 | 4/4 | 77 | 726,495 / 6,787 | 145 |
-| Gemini CLI | 0.71.1 | Gemini | 5/5 | 10/10 | 0/3 | 4/4 | 65 | 735,557 / 3,900 | 0 |
-| Pi | 0.73.1 | Chat Completions | 5/5 | 10/10 | 0/0 | 4/4 | 53 | 81,911 / 2,194 | 93 |
+| Claude Code | 2.1.333 | Anthropic Messages | 5/5 | 11/11 | 2/2 | 14/14 | 133 | 3,889,252 / 12,221 | 3,064 |
+| Codex | 0.172.0 | Responses | 5/5 | 5/5 | 0/3 | 9/11 | 126 | 3,258,723 / 30,468 | 9,214 |
+| Gemini CLI | 0.71.1 | Gemini | 5/5 | 10/10 | 0/3 | 10/13 | 113 | 3,724,427 / 9,581 | 1,313 |
+| Pi | 1.7.0 | Chat Completions | 5/5 | 10/10 | 0/0 | 11/11 | 120 | 3,804,526 / 6,497 | 561 |
 
 ![Agent deep-interaction matrix](docs/human/assets/agent-matrix.svg)
 
-| Scenario | Claude Code | Codex | Gemini CLI | Pi | What it verifies |
-| --- | --- | --- | --- | --- | --- |
-| session-resume | pass · 2 calls | pass · 2 calls | pass · 2 calls | pass · 2 calls | the resumed turn replays the first turn's history |
-| session-tools | pass · 10 calls | pass · 6 calls | pass · 7 calls | pass · 7 calls | file tools and their results survive the session boundary |
-| fix-script | pass · 4 calls | pass · 3 calls | pass · 4 calls | pass · 4 calls | run a broken program, edit it, rerun it and report the fixed value |
-| deep-reasoning | pass · 1 call | pass · 1 call | not exposed | pass · 1 call | a CLI thinking switch reaches the provider and reasoning tokens are recorded |
-| subagent-delegation | pass · 4 calls | unavailable | pass · 4 calls | extension only | the nested agent reaches the same gateway and returns its result |
-
-| Client      | Session | First turn input | Resumed turn input | Growth |
-| ----------- | ------- | ---------------- | ------------------ | ------ |
-| Claude Code | memory  | 11,697           | 11,780             | +83    |
-| Claude Code | tools   | 11,714           | 11,784             | +70    |
-| Codex       | memory  | 8,756            | 8,776              | +20    |
-| Codex       | tools   | 8,773            | 8,889              | +116   |
-| Gemini CLI  | memory  | 10,895           | 10,934             | +39    |
-| Gemini CLI  | tools   | 10,918           | 10,988             | +70    |
-| Pi          | memory  | 919              | 940                | +21    |
-| Pi          | tools   | 1,093            | 1,120              | +27    |
-
-In the reasoning scenario, Claude, Codex and Pi recorded 20, 26 and 26 reasoning tokens respectively; Gemini CLI 0.71.1 has no headless thinking switch, so its reasoning coverage comes from the protocol matrix. Claude Code's `Agent` and Gemini CLI's `@generalist` each produced 4 gateway calls, and both retrieved the content of the delegated file; Codex, even with the multi-agent feature enabled, still does not expose `spawn_agent` in this exec build, and Pi provides subagents only as an installable extension, so neither currently has a delegation result.
-
-In addition, 6 optional cases were skipped in this test, all for recorded capability limits or model choices rather than protocol conversion failures:
-
-| Client | Case | Reason |
-| --- | --- | --- |
-| Codex | `update_plan` | the model chose a shell command instead of the plan tool |
-| Codex | `view_image` | the text upstream does not support images inside a tool result; the gateway returns 422 explicitly |
-| Codex | `web_search` | hosted search needs the OpenAI backend |
-| Gemini CLI | `read_many_files` | the model used two `read_file` calls instead |
-| Gemini CLI | `write_todos` | the model used `update_topic` and directory tools instead |
-| Gemini CLI | `web_fetch` | the tool failed when running on the container network |
+The 16-turn sessions peaked at 269,744, 110,096, 132,789 and 146,634 input tokens for Claude, Codex, Gemini and Pi; all four compacted, and Claude, Codex and Pi forked the first eight markers. Codex exposes no headless skills or commands and keeps MCP and subagents feature-gated; Gemini has no headless fork or verified thinking switch; Pi has no commands, hooks or bundled subagents. The 11 optional skips are recorded with reasons in the agent evidence.
 
 ### Performance benchmark
 
-The benchmark uses a paired design: the same workload alternates between direct and gateway within one round, and the comparison builds a confidence interval from paired samples. Each native scenario ran 120 measured requests at concurrency 4, with 2 warmups and a 256-token output cap; the six scenarios produced a total of 732 gateway and 732 direct requests. Cross-format sampling sent each client format to each channel format 30 times, covering both streaming modes, for 720 requests in total. Each native scenario produced 122 calls in total (120 measured plus 2 warmups).
+The benchmark alternates direct and gateway calls within each round. Every native scenario ran 300 measured requests at concurrency 8, with 2 warmups, a 512-token output cap and blocks of 8; the 12 scenarios cover text JSON, text streaming, long context and tool calls across the three channels. Cross-format sampling ran each client format against each channel format 60 times in both modes.
 
-| Scenario | Requests | p50 | p95 | p95 90% CI | p99 | TTFT p95 | req/s | Direct p95 | p95 delta | Paired mean delta (90% CI) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| chat-json | 120 | 431 ms | 838 ms | 781–1013 | 1551 ms | 838 ms | 6.04 | 818 ms | +20 ms | +59 ms (7–115) |
-| chat-stream | 120 | 472 ms | 922 ms | 820–1024 | 1127 ms | 905 ms | 6.10 | 834 ms | +88 ms | +42 ms (9–76) |
-| responses-json | 120 | 515 ms | 1149 ms | 1043–1271 | 2024 ms | 1149 ms | 5.18 | 904 ms | +245 ms | +132 ms (71–197) |
-| responses-stream | 120 | 442 ms | 953 ms | 791–1060 | 1245 ms | 936 ms | 6.64 | 998 ms | −44 ms | +34 ms (−20–87) |
-| messages-json | 120 | 422 ms | 965 ms | 822–1113 | 1127 ms | 965 ms | 6.53 | 1023 ms | −58 ms | +45 ms (0–92) |
-| messages-stream | 120 | 409 ms | 953 ms | 824–1065 | 1305 ms | 937 ms | 6.89 | 920 ms | +32 ms | +54 ms (11–104) |
+| Format | Text JSON p95 | Text stream p95 | Long-context p95 | Tool-call p95 | p95 delta | Direct p95 | Concurrency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| chat | 849 ms | 828 ms | 953 ms | 958 ms | +30 to +71 ms | 757–921 ms | 8 (1 retry) |
+| responses | 806 ms | 829 ms | 917 ms | 1036 ms | −39 to +170 ms | 680–1075 ms | 8 |
+| messages | 946 ms | 933 ms | 920 ms | 1064 ms | +38 to +178 ms | 819–908 ms | 4/8 (one 429 fallback) |
 
 ![Direct versus gateway p95 per benchmark scenario](docs/human/assets/benchmark-latency.svg)
 
-Each client format is combined with each channel format under both streaming modes, forming 24 units, and every unit passed 30/30 requests with no failures and no empty answers. The table shows the p95 latency of these units, arranged as JSON / streaming.
-
-| Client format      | lab-chat       | lab-responses | lab-messages  |
-| ------------------ | -------------- | ------------- | ------------- |
-| openai_chat        | 1128 / 820 ms  | 718 / 873 ms  | 1068 / 615 ms |
-| openai_responses   | 802 / 656 ms   | 1090 / 916 ms | 530 / 1246 ms |
-| anthropic_messages | 1230 / 1036 ms | 819 / 674 ms  | 615 / 769 ms  |
-| google_gemini      | 851 / 719 ms   | 1144 / 977 ms | 661 / 716 ms  |
-
-The gateway peaked at 50.6 MB RSS, grew 0.004 MB over the run, consumed 20.3 seconds of CPU and reached 4 concurrent calls at peak.
-
-### Local performance test
-
-The suite uses a deterministic local upstream so that provider variance is ruled out and gateway overhead is measured. Each scenario ran 160 measured requests plus 1 warmup, interleaved in blocks of eight; the nine scenarios made 1,449 gateway calls in total.
-
-| Scenario | Concurrency | p95 | p95 90% CI | p99 | Direct p95 | p95 overhead | req/s |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| chat-json | 1 | 62 ms | 60–67 | 103 ms | 0.57 ms | 62 ms | 17.86 |
-| chat-json-c8 | 8 | 83 ms | 81–91 | 104 ms | 1.54 ms | 82 ms | 102.22 |
-| chat-stream-c8 | 8 | 79 ms | 78–82 | 85 ms | 2.27 ms | 77 ms | 105.39 |
-| responses-json-c8 | 8 | 82 ms | 79–83 | 83 ms | 1.16 ms | 81 ms | 107.82 |
-| messages-stream-c8 | 8 | 79 ms | 74–79 | 79 ms | 1.51 ms | 77 ms | 106.98 |
-| plain | 8 | 77 ms | 75–80 | 80 ms | 1.11 ms | 76 ms | 109.32 |
-| redaction | 8 | 76 ms | 75–80 | 80 ms | 0.87 ms | 75 ms | 109.64 |
-| policy | 8 | 77 ms | 76–78 | 79 ms | 0.94 ms | 76 ms | 109.70 |
-| chat-to-messages | 8 | 78 ms | 77–81 | 86 ms | — | — | 109.93 |
-
-Resources: 50.6 MB peak RSS, 4.7 MB growth over the run, 14.7 seconds of CPU (10.2 ms per call), 8 concurrent calls at peak, and goroutines growing from a baseline of 12 to 51. Going from concurrency 1 to 8 moved p95 from 62 ms to 76–83 ms and throughput from 17.9 to 102.2 req/s (5.72×); the redaction and policy scenarios showed no measurable p95 increase over the plain scenario.
-
-### Behavior, security and evidence suites
-
-| Suite | Checks | Result | Time | What it verifies |
-| --- | --- | --- | --- | --- |
-| verify | exit status | pass | 17.3 s | gofmt, staticcheck, vet, contract, console typecheck and formatting, Go race tests, 40 console tests, 5 agent parser tests |
-| integration | exit status | pass | 4.9 s | repository tests against the disposable database |
-| control-plane | 22 | 22 pass | 3.5 s | connect, soft delete and restore, impact, aliases and degraded configuration health |
-| observability | 33 | 33 pass | 2.1 s | metrics listener, request IDs, security headers and JSON 404 handling |
-| auxiliary | 14 | 13 pass, 1 skip | 8.9 s | model listing, token counting, Responses lifecycle and WebSocket, embeddings and moderation, console accounting |
-| policy | 26 | 26 pass | 8.3 s | request, tool-result and tool-call stage policy across every client and route |
-| redaction | 41 | 41 pass | 2.4 s | default and custom detectors, blocking, alerting, secret marking and immutable-field refusal |
-| approval | 8 | 8 pass | 2.5 s | approval request, grant, consumption, replay and denial |
-| decision | 30 | 30 pass | 5.2 s | veto, authorization, unavailability, budget and timeout paths |
-| threat | 17 | 17 pass | 14.3 s | detector findings, coverage, redaction index, session/lane classification and chain status |
-| security | 22 | 22 pass | 2.8 s | authentication, quotas, isolation, console permissions and request limits |
-| faults | 25 | 25 pass | 5.6 s | failover, truncation, tool holds, stream review, header forwarding and split tool calls |
-| trajectory | 22 | 22 pass | 3.5 s | event identity and edges, coverage, checkpoints, evidence export and offline verification, tampering detection |
-| browser | 19 pages | 0 failures | 78.2 s | every console page at desktop and mobile width; 100 traffic calls exercised the data-dependent checks |
-| performance | 49 | 49 pass | 26.9 s | absolute gateway overhead, concurrency scaling and feature cost on a deterministic upstream |
-| benchmark | 36 | 36 pass | 359.3 s | paired direct/gateway comparison, cross-format samples, audit accounting and resource usage |
-| audit | 7,050 trajectories | 0 failed | 21.3 s | the signature chain, coverage and integrity status of every stored trajectory |
+Every cross-format unit passed 60/60 requests with no failures or empty answers; p95 ranged from 709 to 1,030 ms. All 12 native scenarios matched their measured plus warm-up call counts exactly. The gateway peaked at 51.1 MB RSS, grew 6.2 MB, used 100.1 seconds of CPU and reached 8 concurrent calls; the run took 1,106 seconds.
 
 ## Screenshot examples
 

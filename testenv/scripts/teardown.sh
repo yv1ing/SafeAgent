@@ -16,8 +16,12 @@ stop_gateway() {
 }
 
 stop_gateway
-stop_lab_process "$LAB_RUNTIME/faults/fault-server.pid"
-stop_lab_process "$LAB_RUNTIME/approval/fault-server.pid"
+for pidfile in "$LAB_RUNTIME"/*/fault-server.pid; do
+  [ -f "$pidfile" ] && stop_lab_process "$pidfile"
+done
+for port in 18080 18081 18082 18083 18084 18085 19090; do
+  free_lab_port "$port"
+done
 
 down=(down --volumes --remove-orphans)
 if [ "${PURGE:-0}" = "1" ]; then
