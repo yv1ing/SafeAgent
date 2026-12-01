@@ -255,6 +255,10 @@ Resources: 50.6 MB peak RSS, 4.7 MB growth over the run, 14.7 seconds of CPU (10
 | [Related research](docs/human/landscape.md)       | AxonHub, magpie, Sub2API, related papers, and standards                                 |
 | [Development guide](docs/agent/README.md)         | Code map, core constraints, and engineering workflow                                    |
 
+## Acknowledgments
+
+Thanks to the [Linux.do](https://linux.do/) website and its community for their support in project development and communication.
+
 ## License
 
 [Apache License 2.0](LICENSE)

@@ -254,6 +254,10 @@ build/bin/safeagent -config config.toml serve
 | [同类研究](docs/human/landscape_zh.md)       | AxonHub、magpie、Sub2API、相关论文与标准     |
 | [开发指南](docs/agent/README.md)             | 代码地图、核心约束与工程流程                 |
 
+## 致谢
+
+感谢 [Linux.do](https://linux.do/) 站点及其社区为项目开发和交流提供支持。
+
 ## 许可证
 
 [Apache License 2.0](LICENSE)
