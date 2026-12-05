@@ -39,7 +39,7 @@ host
 ## Prerequisites
 
 - Linux or WSL2. The scripts use GNU `seq`, `date +%3N`, `setsid`, `pgrep` and optionally `fuser`; they are not portable to a plain macOS host.
-- Docker Engine with the Compose v2 plugin (`docker compose`), usable by the current user.
+- Docker Engine, usable by the current user.
 - Go and Node.js with npm, both at the versions the repository pins; the lab builds the gateway, the Go utilities and the console.
 - `jq`, `curl`, `openssl`, `make` and `git`. `jq` parses every API response, `openssl` mints the instance key and the default administrator password, and `git` stamps the report with the commit.
 - One or more provider formats: an upstream base URL, an API key and an upstream model name. The benchmark and a full acceptance run additionally need the complete direct URL of each configured format.

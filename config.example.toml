@@ -1,5 +1,6 @@
 # Copy to config.toml and adjust. database_url and instance_key are required; every other key has a default.
 # In a container, set listen = "0.0.0.0:8080" and mount this file at /app/config.toml.
+# For docker-compose.prod.yml, use postgres as the database host.
 
 listen = "127.0.0.1:8080"
 

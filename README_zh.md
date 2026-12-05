@@ -6,6 +6,8 @@
 
 SafeAgent 是一个面向 Agent 行为管控、可自主托管的安全网关，位于 Agent 客户端与模型服务商之间。网关基于统一的中间数据模型实现 Chat Completions、Responses、Anthropic Messages 和 Gemini 四种常见格式的双向流式转换，并在数据流转过程中无感完成数据脱敏，将敏感信息限制在网关边界内、避免外传至模型服务商。针对消息请求、工具调用、任务委派等场景，网关支持基于规则策略的在线审查，及时干预危险动作，并以一条任务轨迹为建模单元，还原模型请求、工具调用、任务委派等事件，构建出一份可追溯、可回放的行为轨迹账本，通过规则引擎和可选的决策模型进行研判，确定长周期、长链路的 Agent 行为是否存在安全风险。
 
+<p align="center"><img src="docs/human/assets/console-trajectory.png" alt="轨迹详情：事件时间线、发现与采集覆盖度" width="860"></p>
+
 ---
 
 ## 设计背景
@@ -65,6 +67,25 @@ Agent 客户端发起的模型请求均经由网关转发。请求到达网关�
 
 ## 快速开始
 
+### 使用 Docker 运行
+
+- Docker Engine
+
+复制示例配置。在 `config.toml` 中将 `listen` 设为 `0.0.0.0:8080`、`database_url` 指向 `postgres`，用 `openssl rand -base64 32` 生成 `instance_key`；使用明文 HTTP 访问时再将 `secure_cookies` 设为 `false`：
+
+```sh
+cp config.example.toml config.toml
+docker compose -f docker-compose.prod.yml up -d
+```
+
+查看网关日志：
+
+```sh
+docker compose -f docker-compose.prod.yml logs safeagent
+```
+
+### 从源码构建
+
 - Go ≥ 1.27.4
 - Node.js ≥ 22
 - GNU Make
@@ -79,7 +100,7 @@ make build
 build/bin/safeagent -config config.toml serve
 ```
 
-首次启动时，系统将初始化数据库并在日志输出随机的初始管理员密码。访问 <http://127.0.0.1:8080/console/>，设置好管理员信息，然后在控制台中连接供应商、创建路由并签发 Agent 密钥后，Agent 即可通过网关地址访问模型。
+首次启动时，系统将初始化数据库并在日志输出随机的初始管理员密码。访问 <http://127.0.0.1:8080/console/> 完成管理员设置；在控制台中连接供应商、创建路由并签发 Agent 密钥后，Agent 即可通过网关地址访问模型。
 
 完整步骤见[快速上手](docs/human/getting-started_zh.md)。
 

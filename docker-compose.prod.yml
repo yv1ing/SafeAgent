@@ -1,0 +1,30 @@
+name: safeagent
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: safeagent
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: safeagent
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U safeagent -d safeagent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  safeagent:
+    build:
+      context: .
+    image: safeagent:latest
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - 8080:8080
+    volumes:
+      - ./config.toml:/app/config.toml:ro

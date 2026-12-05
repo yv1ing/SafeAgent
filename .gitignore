@@ -17,6 +17,9 @@ coverage/
 coverage.out
 *.coverprofile
 
+# Local compose state
+/postgres_data/
+
 # Acceptance lab state
 /testenv/runtime/
 

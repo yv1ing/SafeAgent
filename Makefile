@@ -10,7 +10,7 @@ DOCS_EN := README.md testenv/README.md $(shell find docs -name '*.md' ! -name '*
 DOCS_ZH := README_zh.md $(shell find docs -name '*_zh.md' | sort)
 LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/agents/*/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
 
-.PHONY: help deps generate format check contract staticcheck test integration verify build run web dev security clean \
+.PHONY: help deps generate format check contract staticcheck test integration verify build release run web dev security clean \
 	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-observability \
 	lab-policy lab-redaction lab-approval lab-decision lab-threat lab-security lab-faults lab-browser lab-performance \
 	lab-integration lab-benchmark lab-audit lab-report lab-acceptance lab-down lab-preflight lab-fixtures lab-showcase
@@ -54,6 +54,7 @@ help:
 		'  lab-down     Stop the lab and remove its containers, volume and runtime files' \
 		'  verify       Run check and test' \
 		'  build        Build build/bin/safeagent with the console embedded' \
+		'  release      Build static release archives for Linux, macOS and Windows' \
 		'  run          Run the backend with CONFIG; serves the console from web/dist' \
 		'  web          Run the console dev server on :5173, proxying the API to :8080' \
 		'  dev          Run the backend and the console dev server together' \
@@ -194,6 +195,25 @@ verify: check test
 build:
 	npm --prefix web run build
 	CGO_ENABLED=0 go build -trimpath -tags embedded -o build/bin/safeagent ./cmd/safeagent
+
+VERSION ?= dev
+RELEASE_TARGETS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
+
+release:
+	npm --prefix web run build
+	@rm -rf build/release && mkdir -p build/release
+	@for target in $(RELEASE_TARGETS); do \
+		os=$${target%/*}; arch=$${target#*/}; \
+		name="safeagent_$(VERSION)_$${os}_$${arch}"; \
+		binary=safeagent; \
+		if [ "$$os" = "windows" ]; then binary=safeagent.exe; fi; \
+		mkdir -p "build/release/$$name"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -tags embedded -ldflags "-s -w" -o "build/release/$$name/$$binary" ./cmd/safeagent; \
+		cp LICENSE NOTICE "build/release/$$name/"; \
+		tar -C build/release -czf "build/release/$$name.tar.gz" "$$name"; \
+		rm -rf "build/release/$$name"; \
+	done
+	@cd build/release && if command -v sha256sum >/dev/null 2>&1; then sha256sum *.tar.gz > checksums.txt; else shasum -a 256 *.tar.gz > checksums.txt; fi
 
 run:
 	go run ./cmd/safeagent -config "$(CONFIG)" serve

@@ -6,10 +6,45 @@ This guide takes a checkout through gateway startup, console initialization, and
 
 ## Prerequisites
 
-- Go 1.27.4 or newer
-- Node.js 22 or newer
-- GNU Make
-- PostgreSQL 17 (create the database in advance)
+Running with Docker needs only Docker Engine. Building from source additionally needs Go 1.27.4 or newer, Node.js 22 or newer, GNU Make, and a PostgreSQL 17 instance with the database created in advance.
+
+## Configuration
+
+Copy the example configuration:
+
+```sh
+cp config.example.toml config.toml
+```
+
+Generate the instance key with `openssl rand -base64 32` and set it here, then follow either the Docker or the source section below for the remaining values.
+
+> `instance_key` must be a standard base64 encoding of 32 bytes. It signs trajectory event chains and encrypts channel credentials. If it is lost, saved credentials and existing trajectory chains cannot be recovered, so keep a separate backup.
+
+Set `secure_cookies` to `false` only when the console is accessed over plain HTTP; other environments should use HTTPS and keep the default `true`.
+
+## Run with Docker
+
+Running with Docker starts PostgreSQL and the gateway together.
+
+Set these values in `config.toml`:
+
+```toml
+listen = "0.0.0.0:8080"
+database_url = "postgres://safeagent:change-me@postgres:5432/safeagent?sslmode=disable"
+secure_cookies = false
+```
+
+The compose file publishes port 8080 on all interfaces; change the database password in `docker-compose.prod.yml` and `database_url` before starting the stack.
+
+Start the stack:
+
+```sh
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Stop the stack with `docker compose -f docker-compose.prod.yml down`.
+
+## Build from source
 
 Install dependencies:
 
@@ -17,41 +52,18 @@ Install dependencies:
 make deps
 ```
 
-## Configuration
+When running locally, keep the example's loopback `listen` and `database_url`, and set `secure_cookies = false` for plain HTTP.
 
-Copy the example configuration and fill in the database URL and instance key:
-
-```sh
-cp config.example.toml config.toml
-```
-
-```toml
-listen = "127.0.0.1:8080"
-database_url = "postgres://safeagent:change-me@localhost:5432/safeagent?sslmode=disable"
-instance_key = "<output of: openssl rand -base64 32>"
-secure_cookies = false
-```
-
-> `instance_key` must be a standard base64 encoding of 32 bytes. It signs trajectory event chains and encrypts channel credentials. If it is lost, saved credentials and existing trajectory chains cannot be recovered, so keep a separate backup.
-
-Set `secure_cookies` to `false` only when the console is accessed over plain HTTP on the local machine; other environments should use HTTPS and keep the default `true`.
-
-## Start the gateway
+Build and start the gateway:
 
 ```sh
 make build
 build/bin/safeagent -config config.toml serve
 ```
 
-On the first start against an empty database, the service initializes the database and prints the administrator account and password once:
-
-```text
-Initial administrator: admin / <password>
-```
-
-The console is at <http://127.0.0.1:8080/console/>.
-
 ## Initialize the console
+
+On the first start against an empty database, the service initializes the schema and prints the administrator account and password once. With Docker, run `docker compose -f docker-compose.prod.yml logs safeagent` to see it. The console is at <http://127.0.0.1:8080/console/>.
 
 Sign in, change the password as prompted, and create a project. A new project enables the common redaction detectors and starts with an empty policy.
 

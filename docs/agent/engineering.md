@@ -8,7 +8,7 @@ This page describes how to build, test, and extend the repository. It assumes th
 - Node.js 22 or newer and npm
 - GNU Make
 - PostgreSQL 17 for integration tests and the acceptance lab
-- Docker Compose v2 and `jq` for the acceptance lab
+- Docker and `jq` for the acceptance lab
 - `curl` and `openssl` for the lab setup
 
 Additional pinned tools are fetched on demand: staticcheck v0.8.2, cyclonedx-gomod v1.9.0, and govulncheck v1.9.0. The agent CLIs used by the lab are pinned in `testenv/agents/Dockerfile`, and Playwright is pinned in the browser image.
@@ -52,10 +52,11 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | `make check`             | contract freshness, the `request<` hand-written client guard, staticcheck, gofmt, `go vet`, frontend types, and formatting; fails when the contract, the client, or a reference table is stale |
 | `make contract`          | render the OpenAPI document into `build/`, regenerate the client, and check the `docs/agent/reference` tables, then fail when any differs from the committed copy                              |
 | `make staticcheck`       | run staticcheck v0.8.2                                                                                                                                                                         |
-| `make test`              | race tests, console unit tests, and the agent parser tests                                                                                                                                     |
+| `make test`              | race tests, console unit tests, agent parser tests, and report formula tests                                                                                                                   |
 | `make integration`       | repository integration tests against `SAFEAGENT_TEST_DATABASE`                                                                                                                                 |
 | `make verify`            | `make check` followed by `make test`                                                                                                                                                           |
 | `make build`             | build `build/bin/safeagent` with the console embedded                                                                                                                                          |
+| `make release`           | build static `build/release/safeagent_<version>_<os>_<arch>.tar.gz` archives and `checksums.txt`                                                                                               |
 | `make run`               | run the backend with `CONFIG`; serve the console from `web/dist`                                                                                                                               |
 | `make web`               | run the console dev server on `:5173`, proxying the API to `:8080`                                                                                                                             |
 | `make dev`               | run the backend and the console dev server together                                                                                                                                            |
@@ -104,7 +105,11 @@ build/bin/safeagent -config config.toml serve
 
 The console is embedded only with the `embedded` build tag. `web/dist` is not committed; `make build` produces it and then builds with `-tags embedded`. The root `Dockerfile` performs the same two stages and ships a distroless image that runs as a non-root user.
 
-`docker-compose.dev.yml` starts PostgreSQL and pgAdmin for local development and is unrelated to the acceptance lab.
+`docker-compose.dev.yml` runs PostgreSQL and pgAdmin for local development; `docker-compose.prod.yml` bind-mounts `./postgres_data` for PostgreSQL and runs the gateway with port 8080 published on all interfaces, without pgAdmin. Both files keep the database credentials inline; change the defaults before starting either stack. [Getting started](../human/getting-started.md) covers the configuration values. Starting only `postgres` from the development file still works for the unit and integration loops below.
+
+## Release
+
+`make release VERSION=<version>` builds `build/release/safeagent_<version>_<os>_<arch>.tar.gz` for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64, embeds the console, and includes LICENSE and NOTICE; it also writes `checksums.txt`. On every `v*` tag, the [release workflow](../../.github/workflows/release.yml) runs `make verify` and this target, then attaches the archives to the GitHub release. The binary is static (`CGO_ENABLED=0`), so a release archive needs only PostgreSQL and a `config.toml`.
 
 ## Contract
 
@@ -123,7 +128,7 @@ The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output w
 | browser     | `testenv/browser`             | rendered console pages and flows with Playwright                                                                                                                      |
 | acceptance  | `testenv`                     | real clients, real upstreams, agent CLIs, faults, and benchmarks                                                                                                      |
 
-`make test` runs Go tests with the race detector, the console unit tests, and the agent output parser tests. It needs no database or network. `make integration` requires `SAFEAGENT_TEST_DATABASE` and uses the `integration` build tag; it recreates the public schema, so never point it at data that matters. `make check` runs only static checks and does not execute tests. `make verify` runs both.
+`make test` runs Go tests with the race detector, the console unit tests, the agent output parser tests, and the report formula tests. It needs no database or network. `make integration` requires `SAFEAGENT_TEST_DATABASE` and uses the `integration` build tag; it recreates the public schema, so never point it at data that matters. `make check` runs only static checks and does not execute tests. `make verify` runs both.
 
 Unit tests sit beside the package that owns the behavior; run one package with `go test ./internal/pipeline`. Integration tests use the build tag and a real database. Console behavior that must render belongs in the Playwright suite, and end-to-end gateway behavior belongs in the acceptance lab; do not duplicate those layers in unit tests. Cross-package fixtures live in `internal/testkit` and may be imported only from `_test.go` files, which the architecture test enforces.
 
@@ -139,7 +144,7 @@ SAFEAGENT_TEST_DATABASE='postgres://safeagent:change-me@127.0.0.1:5432/safeagent
 
 ## Continuous integration
 
-The repository does not currently include a CI workflow. Run the same gates locally before pushing: `make check` (which includes `make contract`), `make test`, `make integration` against a disposable PostgreSQL 17 database, and `make security`. The Playwright console suite and the rest of the acceptance lab are not part of those gates because they need provider credentials and real spend, so run `make lab-acceptance` locally instead.
+There is no CI for branch pushes; the [release workflow](../../.github/workflows/release.yml) runs `make verify` for a `v*` tag. Run the same gates locally before pushing: `make check` (which includes `make contract`), `make test`, `make integration` against a disposable PostgreSQL 17 database, and `make security`. The Playwright console suite and the rest of the acceptance lab are not part of those gates because they need provider credentials and real spend, so run `make lab-acceptance` locally instead.
 
 ## Package rules
 

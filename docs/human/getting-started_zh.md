@@ -6,10 +6,45 @@
 
 ## 准备
 
-- Go 1.27.4 或更新版本
-- Node.js 22 或更新版本
-- GNU Make
-- PostgreSQL 17（需提前创建数据库）
+使用 Docker 运行只需要 Docker Engine；从源码构建还需要 Go 1.27.4 或更新版本、Node.js 22 或更新版本、GNU Make，以及 PostgreSQL 17（需提前创建数据库）。
+
+## 配置
+
+复制示例配置：
+
+```sh
+cp config.example.toml config.toml
+```
+
+用 `openssl rand -base64 32` 生成并填写 32 字节的实例密钥，然后按下面的 Docker 或源码方式设置其余取值。
+
+> `instance_key` 必须是 32 字节的标准 base64，用于签名轨迹事件链并加密渠道凭据。密钥丢失后，已保存的凭据与轨迹链无法恢复，需要单独备份。
+
+仅在通过明文 HTTP 访问控制台时将 `secure_cookies` 设为 `false`；其他环境应使用 HTTPS，并保持默认的 `true`。
+
+## 使用 Docker 运行
+
+使用 Docker 运行会同时启动 PostgreSQL 与网关。
+
+在 `config.toml` 中设置以下值：
+
+```toml
+listen = "0.0.0.0:8080"
+database_url = "postgres://safeagent:change-me@postgres:5432/safeagent?sslmode=disable"
+secure_cookies = false
+```
+
+compose 文件会将 8080 端口发布到所有网络接口；启动前请修改 `docker-compose.prod.yml` 与 `database_url` 中的数据库密码。
+
+启动整套服务：
+
+```sh
+docker compose -f docker-compose.prod.yml up -d
+```
+
+停止服务使用 `docker compose -f docker-compose.prod.yml down`。
+
+## 从源码构建
 
 安装依赖：
 
@@ -17,41 +52,18 @@
 make deps
 ```
 
-## 配置
+在本机运行时，保持示例的环回 `listen` 与 `database_url`，并在明文 HTTP 下将 `secure_cookies` 设为 `false`。
 
-复制示例配置，填写数据库地址与实例密钥：
-
-```sh
-cp config.example.toml config.toml
-```
-
-```toml
-listen = "127.0.0.1:8080"
-database_url = "postgres://safeagent:change-me@localhost:5432/safeagent?sslmode=disable"
-instance_key = "<openssl rand -base64 32 的输出>"
-secure_cookies = false
-```
-
-> `instance_key` 必须是 32 字节的标准 base64，用于签名轨迹事件链并加密渠道凭据。密钥丢失后，已保存的凭据与轨迹链无法恢复，需要单独备份。
-
-本地通过明文 HTTP 访问控制台时，将 `secure_cookies` 设为 `false`；其他环境应使用 HTTPS，并保持默认的 `true`。
-
-## 启动网关
+构建并启动网关：
 
 ```sh
 make build
 build/bin/safeagent -config config.toml serve
 ```
 
-首次针对空数据库启动时，服务会初始化数据库，并在日志中输出一次管理员账号与密码：
-
-```text
-Initial administrator: admin / <password>
-```
-
-控制台地址为 <http://127.0.0.1:8080/console/>。
-
 ## 初始化控制台
+
+首次针对空数据库启动时，服务会初始化数据库，并在日志中输出一次管理员账号与密码；使用 Docker 时，可运行 `docker compose -f docker-compose.prod.yml logs safeagent` 查看。控制台地址为 <http://127.0.0.1:8080/console/>。
 
 登录后按提示修改密码并创建项目。新项目默认启用常用脱敏检测器，策略为空。
 

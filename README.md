@@ -6,6 +6,8 @@
 
 SafeAgent is a self-hosted security gateway for controlling agent behavior, positioned between agent clients and model providers. Built on a unified intermediate data model, it provides bidirectional streaming conversion among the four common formats — Chat Completions, Responses, Anthropic Messages and Gemini — and seamlessly redacts sensitive data as it passes through, keeping that data inside the gateway boundary instead of exposing it to the provider. For message requests, tool calls, task delegation and similar scenarios, the gateway reviews traffic online against rule-based policy and intervenes promptly in risky actions. It takes a task trajectory as the unit of modeling, reconstructs model requests, tool calls, task delegation and other events into a traceable, replayable trajectory ledger, and uses a rule engine and an optional decision model to determine whether long-running, long-chain agent behavior carries a security risk.
 
+<p align="center"><img src="docs/human/assets/console-trajectory.png" alt="Trajectory detail with the event timeline, findings and capture coverage" width="860"></p>
+
 ---
 
 ## Design background
@@ -64,6 +66,25 @@ Model requests initiated by agent clients are forwarded through the gateway. Aft
 After the model provider returns a response, the gateway performs the release check on the response's text content, tool calls and other parts, and decides whether to allow or block the response based on detection results and project policy. If the check passes, the gateway restores the original content from the redaction mapping table for that call and then sends the content to the client. A complete tool call is held in the gateway until the action check decides whether to release, block, or refer it for approval. A tool call approved for release is dispatched and executed on the agent side, and its result re-enters the ingress check as new input. Only after the result passes the ingress check does it enter the next round of model calls.
 
 ## Quick start
+
+### Run with Docker
+
+- Docker Engine
+
+Copy the example configuration. In `config.toml`, set `listen` to `0.0.0.0:8080`, point `database_url` at `postgres`, generate `instance_key` with `openssl rand -base64 32`, and set `secure_cookies = false` for the plain-HTTP console:
+
+```sh
+cp config.example.toml config.toml
+docker compose -f docker-compose.prod.yml up -d
+```
+
+To view the gateway log:
+
+```sh
+docker compose -f docker-compose.prod.yml logs safeagent
+```
+
+### Build from source
 
 - Go ≥ 1.27.4
 - Node.js ≥ 22
