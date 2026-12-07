@@ -59,8 +59,8 @@ func TestVerdictDistinguishesMediumAndIncomplete(t *testing.T) {
 }
 
 func TestEveryCodeHasAnAxisMapping(t *testing.T) {
-	if len(threat.CodeCatalogue) != 28 {
-		t.Fatalf("expected 28 codes, got %d", len(threat.CodeCatalogue))
+	if len(threat.CodeCatalogue) != 26 {
+		t.Fatalf("expected 26 codes, got %d", len(threat.CodeCatalogue))
 	}
 	origins := []observation.Origin{
 		observation.OriginSystem, observation.OriginDeveloper, observation.OriginUser,

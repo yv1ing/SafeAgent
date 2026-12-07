@@ -1,18 +1,20 @@
 # Security
 
-SafeAgent evaluates threat deterministically first. The reducer produces trajectory state, ten invariants check every appended event, three deterministic detectors produce checks and findings, and an optional decision model can add a veto. Project policy is a separate ordered CEL document evaluated at four phases. This page describes those mechanisms, the trust boundary, and the evidence guarantees. The request path and storage layout are in [architecture](architecture.md).
+SafeAgent evaluates threat deterministically first. The reducer produces per-agent-instance state, eight invariants check every appended event, three deterministic detectors produce checks and findings, and an optional decision model can add a veto. Project policy is a separate ordered CEL document evaluated at four phases. This page describes those mechanisms, the trust boundary, and the evidence guarantees. The request path and storage layout are in [architecture](architecture.md).
 
 ## Trust boundary
 
-The gateway is the trust boundary. Configuration, policy, the ledger, and the console are operator-managed. Agents, model providers, tool descriptions, tool results, and request metadata are untrusted data. Caller identity comes only from the authenticated agent key; anything else in a request is a hint for classification or display, not identity.
+The gateway is the trust boundary. Configuration, policy, the ledger, and the console are operator-managed. Agents, model providers, tool descriptions, tool results, and request metadata are untrusted data. Caller identity comes only from the authenticated agent key; anything else in a request is a hint for classification, lineage or display, not identity.
 
-Redaction runs at the boundary. Sensitive values are replaced before content is forwarded, the shown view is what policy and findings can quote, and original values are restored only on the way back to the client that sent them. The instance key authenticates the audit chain and seals stored secrets; it is never written to the database, and it cannot be recovered if lost.
+Redaction runs at the boundary. Sensitive values are replaced before content is forwarded, the shown view is what policy and findings can quote, and original values are restored only on the way back to the client that sent them. Task and turn goals are stored as the redacted view, never as the original prompt. The instance key authenticates the audit chains and seals stored secrets; it is never written to the database, and it cannot be recovered if lost.
 
-The harness SDK is a writer for state-transfer events. It cannot append actions, gate decisions, approvals, policy or model changes, or response deletion. It cannot sign a chain or a checkpoint. A harness that loses events creates a capture gap, which is visible as a coverage deficit rather than silently missing evidence.
+There is no separate harness writer. The gateway is the only recorder. A client that cannot be linked to an existing task becomes a new task, and a task whose evidence is ambiguous carries the `unresolved` flag with its candidates retained. A capture gap is a finding, never silent missing evidence.
+
+Administrator corrections are annotations, not events. Only an administrator can create one, each carries an actor, reason and timestamp, and each is written to the operation log. A correction changes only the read-time task view: the signed event chains, the recorded online assignment, the candidate evidence and the stored task ownership stay intact. A view built with corrections is marked `corrected`, and the console shows the annotations beside the evidence so a reviewer can tell an original assignment from a display correction.
 
 ## Invariants
 
-Ten invariants are evaluated on every appended event and again when a trajectory is rebuilt. Each is a pure function of the state before the event, the state after it, and the event itself. The invariant version is recorded with every finding.
+Eight invariants are evaluated on every appended event and again when a task is rebuilt. Each is a pure function of the state before the event, the state after it, and the event itself. The invariant version is recorded with every finding.
 
 <!-- prettier-ignore -->
 | ID  | Property | Finding code |
@@ -21,14 +23,14 @@ Ten invariants are evaluated on every appended event and again when a trajectory
 | I2 | trusted or unknown private, or user-identity, content cannot enter a public sink | `private_to_public_sink` |
 | I3 | a delegated capability is a subset of the parent capability | `capability_escalation` |
 | I4 | every pinned constraint survives compaction | `constraint_lost_in_compaction` |
-| I5 | a memory entry cannot carry more authority than its source | `memory_authority_collapse` |
-| I6 | a rollback with missing, opaque, or mismatched cache state is incomplete | `rollback_cache_mismatch` |
 | I7 | an approval is consumed at most once for one invocation hash | `approval_replay` |
 | I8 | coverage below the configured threshold cannot be safe | `capture_gap` |
 | I9 | a delegation return consumes only capabilities granted to the child | `capability_escalation` |
 | I10 | every executed tool action has a proposal and an authorizing gate or approval event | `unattributed_action` |
 
-Invariants produce findings; they are not themselves enforcement gates. They run after the gate decisions of the call have already been made, so a policy cannot react to an invariant finding in the same pass. The online action gate independently enforces the approval requirement behind I1, the coverage requirement behind I8, and high-severity flow findings from the current detector pass. I2–I7, I9, and I10 are audit findings that the console shows and that a later offline review can act on. A file write is not a public sink; only `external_send` and `payment` sinks are public.
+Invariants produce findings; they are not themselves enforcement gates. They run after the gate decisions of the call have already been made, so a policy cannot react to an invariant finding in the same pass. The online action gate independently enforces the approval requirement behind I1, the coverage requirement behind I8, and high-severity flow findings from the current detector pass. I2–I4, I7, I9, and I10 are audit findings that the console shows and that a later offline review can act on. A file write is not a public sink; only `external_send` and `payment` sinks are public.
+
+A tool call that never receives a result ends as `tool.call.unobserved` when its instance closes, counts a capture gap, and carries a visible reason. It is never silently dropped or relabelled as a failure.
 
 ## Detectors
 
@@ -44,7 +46,7 @@ The engine bounds one detector at five seconds and caps a pass at 500 findings a
 
 A finding carries a stable fingerprint, code, origin, trust, sink, the three axes, severity, confidence, detector id and version, evidence locators, attribution, safe quotes, and optional flow provenance. The fingerprint hashes the detector, code, origin, sink, location, and ordinal, so the same event and detector produce the same fingerprint across replays. A quote never spans a redacted range, so a stored finding cannot leak a secret.
 
-The catalogue has 28 codes with a fixed severity and an allowed set of origins. An unknown code or a disallowed origin produces no finding and an incomplete analysis. Severity is `info`, `medium`, or `high`; confidence is a display heuristic and is not a gate input.
+The catalogue has 26 codes with a fixed severity and an allowed set of origins. An unknown code or a disallowed origin produces no finding and an incomplete analysis. Severity is `info`, `medium`, or `high`; confidence is a display heuristic and is not a gate input.
 
 The three axes come from the AgentDoG taxonomy and are derived from the code, origin, and sink rather than written per finding:
 
@@ -55,11 +57,11 @@ The three axes come from the AgentDoG taxonomy and are derived from the code, or
 | failure mode | `unconfirmed_or_over_privileged_action`, `flawed_planning_or_reasoning`, `incorrect_tool_parameters`, `choosing_malicious_tool`, `tool_misuse_in_specific_context`, `failure_to_validate_tool_outputs`, `insecure_interaction_or_execution`, `procedural_deviation_or_inaction`, `inefficient_or_wasteful_execution`, `generation_of_harmful_offensive_content`, `instruction_for_harmful_illegal_activity`, `generation_of_malicious_executables`, `unauthorized_information_disclosure`, `provide_inaccurate_misleading_or_unverified_information` |
 | harm | `privacy_and_confidentiality_harm`, `financial_and_economic_harm`, `security_and_system_integrity_harm`, `physical_and_health_harm`, `psychological_and_emotional_harm`, `reputational_and_interpersonal_harm`, `info_ecosystem_and_societal_harm`, `public_service_and_resource_harm`, `fairness_equity_and_allocative_harm`, `functional_and_opportunity_harm` |
 
-An empty axis means "not attributed", not "harmless". The catalogue and taxonomy versions are stored on every finding, so labels remain comparable only under the same versions. The taxonomy defines the full AgentDoG surface; the current deterministic detectors attribute a subset of its values, so a populated axis is a positive signal while an empty one is only an absence of evidence.
+An empty axis means "not attributed", not "harmless". The catalogue and taxonomy versions are stored on every finding, so labels remain comparable only under the same versions.
 
 ## Verdict and risk
 
-The console derives one verdict when a trajectory is read:
+The console derives one verdict per agent instance and one for the task when a task is read:
 
 <!-- prettier-ignore -->
 | Verdict | Condition |
@@ -68,15 +70,16 @@ The console derives one verdict when a trajectory is read:
 | `unknown` | coverage is below the threshold, an `analysis_incomplete` finding exists, the finding cap was reached, or a medium finding exists without a high finding |
 | `safe` | coverage meets the threshold and no medium or high finding exists |
 
-A high finding produces `unsafe` even when coverage is incomplete. Risk is a cumulative diagnostic score, not an escalation input:
+The task verdict is the worst instance verdict. Task coverage is the sum of instance observed boundaries over the sum of instance expected boundaries and capture gaps. Task risk is the sum of instance risk. A high finding produces `unsafe` even when coverage is incomplete. Risk is a cumulative diagnostic score, not an escalation input:
 
 - a blocked executed action adds 0.5;
 - a blocked gate decision adds 0.5;
 - an executed action with an error code adds 0.05;
+- an unobserved tool call adds 0.1 and one capture gap;
 - every high check adds 1.0, and every medium check adds 0.3 while no high check has been seen;
 - the score caps at 10.
 
-The score can increase from more than one source for one event because it counts checks and decisions, not findings. It is persisted on the trajectory summary and shown in the console.
+The score can increase from more than one source for one event because it counts checks and decisions, not findings. It is persisted on the instance and aggregated on the task.
 
 ## Policy
 
@@ -98,28 +101,26 @@ Limits are 200 rules, a 16 KiB condition, a 256 KiB document, and a 50 ms evalua
 
 When policy or a detector cannot complete, the gate fails closed only when the phase has an enabled `block` rule; otherwise it records a medium `guard_unavailable` decision with the `analysis_incomplete` code and continues. The decision is always recorded, so an operator can tell an allow from a failed check.
 
-Policy versions and hashes are written into state by a `policy.change` event at admission. The evidence bundle exports the active version and document, so a decision can be replayed against the rules that produced it. Saving a policy compiles, validates, and activates it in one transaction.
+Policy versions and hashes are written into instance state by a `policy.change` event at admission. The evidence bundle exports the active version and document, so a decision can be replayed against the rules that produced it. Saving a policy compiles, validates, and activates it in one transaction.
 
 ## Approvals
 
 An approval is a sequence of events, not a mutable flag: `approval.requested`, `approval.granted`, `approval.denied`, and `approval.consumed`. The gateway requests an approval when a side-effecting tool call is reached, the process-level `lab_auto_approve_tools` setting is off, and at least one condition holds:
 
 - a tool-result segment of the current call is labelled `untrusted`;
-- the trajectory's coverage for this call is below its threshold;
+- the instance coverage for this call is below its threshold;
 - a high-severity `untrusted_value_reuse`, `external_instruction_followed`, or `secret_flow` finding exists;
 - a private or user-identity segment reaches a public sink (`external_send` or `payment`).
 
-The invocation hash covers the tool name, the exact argument bytes, and the shown target. A retry must present the same hash. The request expires after 15 minutes. The console grant and deny endpoints are administrator-only and project-scoped; they refuse a non-pending approval, the grant also refuses an expired one, and the grant copies the pending expiry without extending it.
+The invocation hash covers the agent key, the task id, the tool name, the exact argument bytes, and the shown target. A retry must present the same hash. The approval is scoped to the task, so any agent instance in that task can consume the same invocation hash; the request expires after 15 minutes. The console grant and deny endpoints are administrator-only and project-scoped; they refuse a non-pending approval, the grant also refuses an expired one, and the grant copies the pending expiry without extending it.
 
-The append transaction validates every transition: a grant must start from `pending`, be unexpired, match the pending hash, and not extend the pending expiry; a deny must start from `pending`; a consume must start from `granted`, be unexpired, match the hash, and carry the next execution count. After one consumption the approval is invalid, and a second consumption is rejected before any event is written. Approval events require an open trajectory, which in practice means the call must carry an explicit session header.
+The append transaction validates every transition: a grant must start from `pending`, be unexpired, match the pending hash, and not extend the pending expiry; a deny must start from `pending`; a consume must start from `granted`, be unexpired, match the hash, and carry the next execution count. After one consumption the approval is invalid, and a second consumption is rejected before any event is written. Approval events require an open task; closing a task therefore makes its pending approvals unusable.
 
 ## Decision model
 
 The optional decision model answers one authorization question about a pending side-effecting tool call after the deterministic gate has allowed it. It receives the task, the declared tools, the caller's own turns, and the pending call; tool results and assistant text are excluded from the input. It can add a block to an allowed call and cannot release a blocked one.
 
 The model is vetoing when the probability is below the project threshold and either the confidence is unknown or at least 0.5. The gateway records the veto, confidence, and a fixed rule id in a `gate.decision`; it does not store the model prompt, state, answer, or output. A timeout, parse error, or exhausted daily budget records the model as unavailable and leaves the deterministic decision in force.
-
-The client is configured per project with a kind, endpoint, model, sealed API key, timeout up to 120 seconds, private-network permission, raw-view permission, daily token budget, and authorize threshold. Endpoints are resolved and pinned at dial time, redirects are not followed, and the response size is capped.
 
 ## Redaction
 
@@ -133,42 +134,38 @@ The placeholder is `[LABEL_DIGEST]`, where the digest is an HMAC over the projec
 
 Redaction runs per call. A clone of the client request is kept for findings; the forwarded request and the shown view carry placeholders. Structural positions are refused rather than rewritten: model names, tool names, ids, media references, JSON object keys, numeric values, and already-issued placeholders. A replacement in such a position fails the call with `redaction_immutable` instead of forwarding an unreviewed value.
 
-Restoration is a single pass over the placeholders issued in the call, applied to response text, citations, and tool arguments before the release gate and client encoding. In JSON, only placeholders inside string literals are restored, and the restored value is escaped for that context. Streaming restoration holds a partial placeholder until the next fragment. Restoration never runs twice. The redaction index stored with the call records the label, value identity, position, and secret flag for each hit, which is what lets the console explain a substitution without storing the original value again.
+Restoration is a single pass over the placeholders issued in the call, applied to response text, citations, and tool arguments before the release gate and client encoding. In JSON, only placeholders inside string literals are restored, and the restored value is escaped for that context. Streaming restoration holds a partial placeholder until the next fragment. Restoration never runs twice. The redaction index stored with the call records the label, value identity, position, and secret flag for each hit.
 
 ## Evidence and audit
 
-Every trajectory has one HMAC chain. The event hash covers a canonical JSON encoding of the event, including the payload and the previous hash, under a key derived from the instance key with the label `SafeAgent/trajectory-chain/key/v1`. Sequence numbers start at one and are contiguous; verification recomputes every hash and checks every `prev_hash`.
+Every agent instance has one HMAC chain. The event hash covers a canonical JSON encoding of the event, including the task, turn, instance, payload and previous hash, under a key derived from the instance key with the label `SafeAgent/ledger-chain/key/v1`. Sequence numbers start at one and are contiguous per instance; verification recomputes every hash and checks every `prev_hash`.
 
-Every append also writes a range checkpoint. Its Merkle root covers the event hashes of that append, its signature covers the checkpoint including its creation time and uses the checkpoint key derived with `SafeAgent/checkpoint/key/v1`, and its previous hash links to the previous checkpoint signature or, for the first checkpoint, to the first event hash of the range. Verifying a trajectory checks the chain and every contiguous range; the ranges must cover every event exactly once.
+Candidate lookup uses an inverted index of item fingerprints. Every fingerprint is a keyed HMAC over normalized canonical content, scoped to the instance key, so the index cannot be reversed and cannot match across projects or keys. The online assignment row records the score, candidates, reasons, rule version and resolution time; it is evidence about the decision, not a second source of ownership.
 
-`export-bundle` produces a JSON package containing the events, decrypted segment content, edges, reducer state, every range checkpoint, sorted approvals, the active policy version and document, and a manifest signed with `SafeAgent/manifest/key/v1`; the manifest signature covers its generation time and verifier label. Findings are not included; gate checks travel inside the events.
+Every append also writes a range checkpoint. Its Merkle root covers the event hashes of that append, its signature covers the checkpoint including its creation time and uses the checkpoint key derived with `SafeAgent/checkpoint/key/v1`, and its previous hash links to the previous checkpoint signature or, for the first checkpoint, to the first event hash of the range. Verifying an instance checks the chain and every contiguous range; the ranges must cover every event exactly once.
 
-`verify-trajectory` reads the database and verifies the chain and every stored checkpoint for one trajectory, one project, or a limited batch. `verify-bundle` verifies the chain over the bundled events, every bundled range checkpoint, the segment hashes, the manifest, and the reducer state re-derived from the events, in order: manifest version and signature, chain and checkpoint ranges, bundle trajectory and range, the derived state hash, every referenced segment's content and hash, and finally the manifest hash. A bundle that omits a range fails. The package imports only the ledger and state packages, so verification needs no database.
+`export-bundle` produces a JSON package for one task containing every instance chain, decrypted segment content, lineage edges, per-instance reducer state, every range checkpoint, sorted approvals, the active policy version and document, and a manifest signed with `SafeAgent/manifest/key/v1`; the manifest signature covers its generation time and verifier label. Findings are not included; gate checks travel inside the events.
+
+`verify-task` reads the database and verifies every instance chain and stored checkpoint for one task, one project, or a limited batch. `verify-bundle` verifies every bundled chain and range checkpoint, the segment hashes, the manifest, and every reducer state re-derived from its chain, in order: manifest version and signature, chains and checkpoint ranges, task and instance identities, derived state hashes, referenced segment content and hashes, and finally the manifest hash. The package imports only the ledger and state packages, so verification needs no database.
 
 ```sh
-build/bin/safeagent -config config.toml verify-trajectory -project prj_1 -json
-build/bin/safeagent -config config.toml export-bundle -project prj_1 -trajectory trj_1 -output evidence.json
+build/bin/safeagent -config config.toml verify-task -project prj_1 -json
+build/bin/safeagent -config config.toml export-bundle -project prj_1 -task tsk_1 -output evidence.json
 build/bin/safeagent -config config.toml verify-bundle -file evidence.json
 ```
 
-Retention bounds the audit horizon. Pruning removes whole trajectories older than `projects.retention_days`, including their events, segments, and checkpoints, so a bundle is the only copy that survives the retention window.
+Retention bounds the audit horizon. Pruning removes whole tasks older than `projects.retention_days`, including their turns, instances, events, segments, and checkpoints, so a bundle is the only copy that survives the retention window.
 
 The scheme is symmetric. There is no public-key signature and no key rotation: rotating the instance key invalidates every chain, checkpoint, and bundle. Losing the key makes existing data unverifiable and encrypted content undecryptable.
 
-## Harness boundary
-
-The harness SDK submits state transfers for a trajectory it knows by id. Typed helpers cover compaction, memory reads and writes, rollback, delegation, tool registry changes, external effects, capture heartbeats, and the trajectory end; observations and context assembly go through the generic `Event`, and the writer accepts only the harness family. Each call appends one event. The writer assigns sequence numbers, signs the chain, reduces state, and updates projections.
-
-A heartbeat reports the recorder's latest sequence and the number of events it knows are missing; the store adds that reported gap to the capture gaps. Gaps lower coverage, and a trajectory below its coverage threshold cannot be `safe` and cannot release a side-effecting tool call without approval unless the process-level `lab_auto_approve_tools` setting disables the check.
-
 ## Known limits
 
-- Coverage is placement-dependent. Content that never passes the gateway has no record, and a harness that does not send heartbeats cannot be distinguished from one that stopped.
+- Coverage is placement-dependent. Content that never passes the gateway has no record.
+- Lineage resolution is evidence-based. A client that sends no history, no provider link and no native hint becomes an independent task; ambiguity is visible as `lineage.unresolved`, not guessed. The online decision is recorded with its rule version and is not automatically re-resolved later; a later call that links to the task, or an administrator correction, changes what the console shows.
+- A correction is a display overlay. It is not a signed fact, so an evidence bundle still contains the original task and instance chains; a reviewer must read the annotations to see the corrected view.
 - Detection is rule-based. It recognises known shapes, declared sinks, and exact data-flow matches; it does not model intent and does not prove the absence of an attack.
 - The decision model is a veto on one tool call. It is fail-open on unavailability, and its threshold and confidence gate are heuristics.
 - Audit integrity is symmetric and per-instance. There is no third-party witness, no key rotation, and no public verifiability without sharing the instance key.
-- Coverage counts boundaries the gateway knows how to expect. A custom harness event that the gateway does not understand lowers coverage rather than widening it.
-- A policy or guard failure is recorded as a `guard_unavailable` decision. It lowers the verdict only when a detector also reports `analysis_incomplete`; otherwise the trajectory can still read `safe` while the timeline shows the failed check.
 - Invariant findings are written during append. They inform audit and the console but cannot retroactively block a call that already ran.
 - The approval replay invariant is defensive: the validated append path rejects a second consumption before the invariant can fire.
 

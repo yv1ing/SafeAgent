@@ -6,21 +6,28 @@
 
 | Kind |
 | --- |
-| `trajectory.start` |
-| `observation` |
-| `context.assemble` |
-| `context.compact` |
-| `memory.write` |
-| `memory.consolidate` |
-| `memory.read` |
-| `action.proposed` |
-| `action.authorized` |
-| `action.executed` |
-| `external.effect` |
-| `rollback` |
+| `task.started` |
+| `task.ended` |
+| `turn.started` |
+| `turn.ended` |
+| `agent.instance.started` |
+| `agent.instance.ended` |
+| `lineage.resolved` |
+| `lineage.unresolved` |
 | `delegation.spawn` |
 | `delegation.return` |
-| `tool.registry.change` |
+| `content.observed` |
+| `context.assembled` |
+| `context.compacted` |
+| `model.call.proposed` |
+| `model.call.executed` |
+| `model.attempt` |
+| `tool.call.proposed` |
+| `tool.call.authorized` |
+| `tool.call.executed` |
+| `tool.call.unobserved` |
+| `tool.result.observed` |
+| `gate.decision` |
 | `policy.change` |
 | `model.change` |
 | `approval.requested` |
@@ -29,8 +36,6 @@
 | `approval.consumed` |
 | `response.deleted` |
 | `capture.heartbeat` |
-| `trajectory.end` |
-| `gate.decision` |
 
 ## Boundaries
 
@@ -39,10 +44,11 @@
 | `root` |
 | `ingress` |
 | `context` |
-| `memory` |
 | `action` |
 | `recovery` |
 | `control` |
+| `lineage` |
+| `lifecycle` |
 
 ## Actors
 
@@ -52,7 +58,6 @@
 | `model` |
 | `tool` |
 | `human` |
-| `harness` |
 
 ## Related
 

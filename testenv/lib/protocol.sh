@@ -110,18 +110,18 @@ wait_call_settled() {
   return 1
 }
 
-trajectory_id_of() {
-  call_detail "$1" | jq -r '.call.trajectory_id // empty'
+task_id_of() {
+  call_detail "$1" | jq -r '.call.task_id // empty'
 }
 
-trajectory_detail() {
-  api_get "/projects/$SAFEAGENT_PROJECT/trajectories/$1"
+task_detail() {
+  api_get "/projects/$SAFEAGENT_PROJECT/tasks/$1"
 }
 
-wait_trajectory_settled() {
+wait_task_settled() {
   local id=$1 state=""
   for _ in $(seq 1 "${2:-60}"); do
-    state=$(trajectory_detail "$id" | jq -r '.summary.state')
+    state=$(task_detail "$id" | jq -r '.summary.state')
     case "$state" in
       ended|interrupted) printf '%s' "$state"; return 0 ;;
     esac

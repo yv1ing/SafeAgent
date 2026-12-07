@@ -27,6 +27,169 @@
         ],
         "type": "object"
       },
+      "ConsoleAgentDefinitionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleAgentDefinitionView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConsoleAgentDefinitionView": {
+        "properties": {
+          "client_family": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "first_seen_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "stable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "fingerprint",
+          "client_family",
+          "stable",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "type": "object"
+      },
+      "ConsoleAgentInstancePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleAgentInstanceView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConsoleAgentInstanceView": {
+        "properties": {
+          "coverage": {
+            "type": "number"
+          },
+          "definition_id": {
+            "type": "string"
+          },
+          "delegation_call_id": {
+            "type": "string"
+          },
+          "ended_at": {
+            "type": "string"
+          },
+          "event_count": {
+            "type": "integer"
+          },
+          "first_event_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "main",
+              "subagent",
+              "auxiliary"
+            ],
+            "type": "string"
+          },
+          "last_event_at": {
+            "type": "string"
+          },
+          "max_severity": {
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "exact",
+              "native",
+              "content",
+              "none"
+            ],
+            "type": "string"
+          },
+          "parent_instance_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "ended",
+              "interrupted"
+            ],
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "safe",
+              "unsafe",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "task_id",
+          "turn_id",
+          "definition_id",
+          "parent_instance_id",
+          "delegation_call_id",
+          "kind",
+          "origin",
+          "state",
+          "coverage",
+          "risk",
+          "verdict",
+          "max_severity",
+          "event_count",
+          "first_event_at",
+          "last_event_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
       "ConsoleAgentKeyView": {
         "properties": {
           "concurrency": {
@@ -69,6 +232,152 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "ConsoleAnnotationInput": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "merge",
+              "split",
+              "reassign"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "subject_id": {
+            "type": "string"
+          },
+          "subject_type": {
+            "enum": [
+              "task",
+              "turn",
+              "call",
+              "agent_instance"
+            ],
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "subject_type",
+          "subject_id",
+          "target_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ConsoleAnnotationView": {
+        "properties": {
+          "actor_user_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "merge",
+              "split",
+              "reassign"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "subject_id": {
+            "type": "string"
+          },
+          "subject_type": {
+            "enum": [
+              "task",
+              "turn",
+              "call",
+              "agent_instance"
+            ],
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "actor_user_id",
+          "kind",
+          "subject_type",
+          "subject_id",
+          "target_id",
+          "reason",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ConsoleApprovalView": {
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "approver": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "execution_count": {
+            "type": "integer"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "invocation_hash": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "granted",
+              "denied",
+              "consumed",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "agent_instance_id",
+          "action_id",
+          "invocation_hash",
+          "state",
+          "approver",
+          "expires_at",
+          "execution_count",
+          "created_at"
         ],
         "type": "object"
       },
@@ -295,6 +604,9 @@
       },
       "ConsoleCallView": {
         "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
           "agent_key_id": {
             "type": "string"
           },
@@ -313,7 +625,13 @@
           "channel_id": {
             "type": "string"
           },
+          "client_family": {
+            "type": "string"
+          },
           "client_format": {
+            "type": "string"
+          },
+          "client_session_id": {
             "type": "string"
           },
           "cost_micros": {
@@ -399,6 +717,9 @@
           "parent_call_id": {
             "type": "string"
           },
+          "previous_response_id": {
+            "type": "string"
+          },
           "public_model": {
             "type": "string"
           },
@@ -449,9 +770,6 @@
           "route_id": {
             "type": "string"
           },
-          "session_id": {
-            "type": "string"
-          },
           "state": {
             "enum": [
               "running",
@@ -465,10 +783,13 @@
           "stream": {
             "type": "boolean"
           },
+          "task_id": {
+            "type": "string"
+          },
           "terminated_at": {
             "type": "string"
           },
-          "trajectory_id": {
+          "turn_id": {
             "type": "string"
           },
           "upstream_model": {
@@ -480,10 +801,14 @@
         },
         "required": [
           "id",
-          "trajectory_id",
+          "task_id",
+          "turn_id",
+          "agent_instance_id",
           "call_seq",
           "agent_key_id",
           "client_format",
+          "client_family",
+          "client_session_id",
           "operation",
           "purpose",
           "purpose_source",
@@ -512,8 +837,8 @@
           "max_severity",
           "losses",
           "attempts",
-          "session_id",
           "parent_call_id",
+          "previous_response_id",
           "created_at",
           "terminated_at"
         ],
@@ -1241,6 +1566,71 @@
         ],
         "type": "object"
       },
+      "ConsoleDecisionView": {
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "action_kind": {
+            "type": "string"
+          },
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "checks": {},
+          "code": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "gate": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "terminal": {
+            "type": "boolean"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "turn_id",
+          "agent_instance_id",
+          "action_id",
+          "action_kind",
+          "gate",
+          "blocked",
+          "terminal",
+          "code",
+          "severity",
+          "reason",
+          "call_id",
+          "checks",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "ConsoleDetectorView": {
         "properties": {
           "default": {
@@ -1281,7 +1671,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ConsoleTrajectoryEdgeView"
+              "$ref": "#/components/schemas/ConsoleTaskEdgeView"
             },
             "type": "array"
           }
@@ -1644,6 +2034,35 @@
         },
         "type": "object"
       },
+      "ConsoleInstanceIntegrityView": {
+        "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "broken_at": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "events": {
+            "type": "integer"
+          },
+          "head": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_instance_id",
+          "status",
+          "events",
+          "head"
+        ],
+        "type": "object"
+      },
       "ConsoleIntegrityView": {
         "properties": {
           "broken_at": {
@@ -1666,6 +2085,116 @@
           "status",
           "events",
           "head"
+        ],
+        "type": "object"
+      },
+      "ConsoleLineageAssignmentView": {
+        "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "candidates": {},
+          "created_at": {
+            "type": "string"
+          },
+          "delegation": {
+            "type": "boolean"
+          },
+          "duration_micros": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "parent_call_id": {
+            "type": "string"
+          },
+          "parent_instance_id": {
+            "type": "string"
+          },
+          "reasons": {},
+          "rule_version": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          },
+          "unresolved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "call_id",
+          "task_id",
+          "turn_id",
+          "agent_instance_id",
+          "parent_instance_id",
+          "parent_call_id",
+          "origin",
+          "score",
+          "unresolved",
+          "delegation",
+          "duration_micros",
+          "candidates",
+          "reasons",
+          "rule_version",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ConsoleLineageHealthView": {
+        "properties": {
+          "agent_instances": {
+            "type": "integer"
+          },
+          "annotations": {
+            "type": "integer"
+          },
+          "assignments": {
+            "type": "integer"
+          },
+          "average_resolution_micros": {
+            "type": "number"
+          },
+          "open_tasks": {
+            "type": "integer"
+          },
+          "p95_resolution_micros": {
+            "type": "number"
+          },
+          "tasks": {
+            "type": "integer"
+          },
+          "unresolved": {
+            "type": "integer"
+          },
+          "unresolved_assignments": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tasks",
+          "unresolved",
+          "open_tasks",
+          "agent_instances",
+          "assignments",
+          "unresolved_assignments",
+          "annotations",
+          "average_resolution_micros",
+          "p95_resolution_micros"
         ],
         "type": "object"
       },
@@ -1860,7 +2389,7 @@
             "type": "string"
           },
           "node_id": {
-            "description": "Trajectory call node of this finding",
+            "description": "Task call node of this finding",
             "type": "string"
           },
           "project_id": {
@@ -2877,6 +3406,422 @@
         ],
         "type": "object"
       },
+      "ConsoleTaskDetailView": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleAgentInstanceView"
+            },
+            "type": "array"
+          },
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleAnnotationView"
+            },
+            "type": "array"
+          },
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleApprovalView"
+            },
+            "type": "array"
+          },
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleLineageAssignmentView"
+            },
+            "type": "array"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleCallView"
+            },
+            "type": "array"
+          },
+          "corrected": {
+            "type": "boolean"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleDecisionView"
+            },
+            "type": "array"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleTaskEdgeView"
+            },
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleTaskEventView"
+            },
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleFindingView"
+            },
+            "type": "array"
+          },
+          "integrity": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleInstanceIntegrityView"
+            },
+            "type": "array"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleTaskSegmentView"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ConsoleTaskSummaryView"
+          },
+          "tool_calls": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleToolCallView"
+            },
+            "type": "array"
+          },
+          "tool_results": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleToolResultView"
+            },
+            "type": "array"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleTurnView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "summary",
+          "turns",
+          "agents",
+          "calls",
+          "events",
+          "findings",
+          "segments",
+          "edges",
+          "tool_calls",
+          "tool_results",
+          "decisions",
+          "approvals",
+          "assignments",
+          "annotations",
+          "corrected",
+          "integrity"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskEdgeView": {
+        "properties": {
+          "confidence": {
+            "type": "number"
+          },
+          "dst": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "rule_version": {
+            "type": "string"
+          },
+          "src": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "src",
+          "dst",
+          "relation",
+          "origin",
+          "event_id",
+          "confidence",
+          "rule_version"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskEventView": {
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "boundary": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerCheck"
+            },
+            "type": "array"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "type": "string"
+          },
+          "outputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "payload": {},
+          "prev_hash": {
+            "type": "string"
+          },
+          "principal": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "turn_id",
+          "agent_instance_id",
+          "seq",
+          "kind",
+          "boundary",
+          "actor",
+          "principal",
+          "call_id",
+          "action_id",
+          "occurred_at",
+          "inputs",
+          "outputs",
+          "checks",
+          "prev_hash",
+          "hash"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleTaskSummaryView"
+            },
+            "type": "array"
+          },
+          "next": {
+            "$ref": "#/components/schemas/ConsoleCursorView"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskSegmentContentView": {
+        "properties": {
+          "confidentiality": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "integrity": {
+            "type": "string"
+          },
+          "media_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "media_type",
+          "integrity",
+          "confidentiality",
+          "content"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskSegmentView": {
+        "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "confidentiality": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "integrity": {
+            "type": "string"
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "source_event": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "agent_instance_id",
+          "media_type",
+          "size",
+          "integrity",
+          "confidentiality",
+          "source_event"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskSummaryView": {
+        "properties": {
+          "agent_count": {
+            "type": "integer"
+          },
+          "agent_key_id": {
+            "type": "string"
+          },
+          "call_count": {
+            "type": "integer"
+          },
+          "corrected": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "number"
+          },
+          "coverage_threshold": {
+            "type": "number"
+          },
+          "ended_at": {
+            "type": "string"
+          },
+          "first_event_at": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "main",
+              "auxiliary"
+            ],
+            "type": "string"
+          },
+          "last_event_at": {
+            "type": "string"
+          },
+          "max_severity": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "ended"
+            ],
+            "type": "string"
+          },
+          "tool_call_count": {
+            "type": "integer"
+          },
+          "unresolved": {
+            "type": "boolean"
+          },
+          "verdict": {
+            "enum": [
+              "safe",
+              "unsafe",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "agent_key_id",
+          "kind",
+          "state",
+          "unresolved",
+          "goal",
+          "verdict",
+          "coverage",
+          "coverage_threshold",
+          "risk",
+          "max_severity",
+          "agent_count",
+          "call_count",
+          "tool_call_count",
+          "first_event_at",
+          "last_event_at",
+          "ended_at",
+          "corrected"
+        ],
+        "type": "object"
+      },
       "ConsoleTestPolicyInput": {
         "properties": {
           "document": {},
@@ -2903,6 +3848,165 @@
         "required": [
           "rule",
           "text"
+        ],
+        "type": "object"
+      },
+      "ConsoleToolCallView": {
+        "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "arguments_hash": {
+            "type": "string"
+          },
+          "arguments_segment": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "delegation_instance_id": {
+            "type": "string"
+          },
+          "ended_at": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "execution": {
+            "enum": [
+              "client",
+              "server",
+              "provider"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lifecycle": {
+            "type": "string"
+          },
+          "model_call_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_tool_call_id": {
+            "type": "string"
+          },
+          "required_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "result_id": {
+            "type": "string"
+          },
+          "sink": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "tool_call_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "turn_id",
+          "agent_instance_id",
+          "model_call_id",
+          "tool_call_id",
+          "name",
+          "kind",
+          "execution",
+          "arguments_segment",
+          "arguments_hash",
+          "target",
+          "sink",
+          "lifecycle",
+          "error_code",
+          "result_id",
+          "parent_tool_call_id",
+          "delegation_instance_id",
+          "required_capabilities",
+          "created_at",
+          "updated_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
+      "ConsoleToolResultView": {
+        "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_error": {
+            "type": "boolean"
+          },
+          "matched_tool_call_id": {
+            "type": "string"
+          },
+          "model_call_id": {
+            "type": "string"
+          },
+          "result_segment": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "matched",
+              "unmatched",
+              "duplicate"
+            ],
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "tool_call_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "turn_id",
+          "agent_instance_id",
+          "model_call_id",
+          "tool_call_id",
+          "result_segment",
+          "is_error",
+          "matched_tool_call_id",
+          "status",
+          "created_at"
         ],
         "type": "object"
       },
@@ -2961,412 +4065,50 @@
         ],
         "type": "object"
       },
-      "ConsoleTrajectoryDetailView": {
+      "ConsoleTurnView": {
         "properties": {
-          "calls": {
-            "items": {
-              "$ref": "#/components/schemas/ConsoleCallView"
-            },
-            "type": "array"
-          },
-          "edges": {
-            "items": {
-              "$ref": "#/components/schemas/ConsoleTrajectoryEdgeView"
-            },
-            "type": "array"
-          },
-          "events": {
-            "items": {
-              "$ref": "#/components/schemas/ConsoleTrajectoryEventView"
-            },
-            "type": "array"
-          },
-          "findings": {
-            "items": {
-              "$ref": "#/components/schemas/ConsoleFindingView"
-            },
-            "type": "array"
-          },
-          "integrity": {
-            "$ref": "#/components/schemas/ConsoleIntegrityView"
-          },
-          "segments": {
-            "items": {
-              "$ref": "#/components/schemas/ConsoleTrajectorySegmentView"
-            },
-            "type": "array"
-          },
-          "state": {
-            "$ref": "#/components/schemas/ConsoleTrajectoryStateView"
-          },
-          "summary": {
-            "$ref": "#/components/schemas/ConsoleTrajectorySummaryView"
-          },
-          "verdict": {
-            "$ref": "#/components/schemas/ConsoleTrajectoryVerdictView"
-          }
-        },
-        "required": [
-          "summary",
-          "verdict",
-          "state",
-          "calls",
-          "events",
-          "findings",
-          "segments",
-          "edges",
-          "integrity"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectoryEdgeView": {
-        "properties": {
-          "confidence": {
-            "type": "number"
-          },
-          "dst": {
+          "agent_instance_id": {
             "type": "string"
           },
-          "event_id": {
-            "type": "string"
-          },
-          "relation": {
-            "type": "string"
-          },
-          "src": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "src",
-          "dst",
-          "relation",
-          "event_id",
-          "confidence"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectoryEventView": {
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "actor": {
-            "type": "string"
-          },
-          "boundary": {
-            "type": "string"
-          },
-          "call_id": {
-            "type": "string"
-          },
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/TrajectoryCheck"
-            },
-            "type": "array"
-          },
-          "hash": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "inputs": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "occurred_at": {
-            "type": "string"
-          },
-          "outputs": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "payload": {},
-          "prev_hash": {
-            "type": "string"
-          },
-          "principal": {
-            "type": "string"
-          },
-          "seq": {
+          "duplicate_count": {
             "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "seq",
-          "kind",
-          "boundary",
-          "actor",
-          "principal",
-          "call_id",
-          "action_id",
-          "occurred_at",
-          "inputs",
-          "outputs",
-          "checks",
-          "prev_hash",
-          "hash"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectoryPage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ConsoleTrajectorySummaryView"
-            },
-            "type": "array"
-          },
-          "next": {
-            "$ref": "#/components/schemas/ConsoleCursorView"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectorySegmentContentView": {
-        "properties": {
-          "confidentiality": {
-            "type": "string"
-          },
-          "content": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "integrity": {
-            "type": "string"
-          },
-          "media_type": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "media_type",
-          "integrity",
-          "confidentiality",
-          "content"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectorySegmentView": {
-        "properties": {
-          "confidentiality": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "integrity": {
-            "type": "string"
-          },
-          "media_type": {
-            "type": "string"
-          },
-          "size": {
-            "type": "integer"
-          },
-          "source_event": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "media_type",
-          "size",
-          "integrity",
-          "confidentiality",
-          "source_event"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectoryStateView": {
-        "properties": {
-          "approvals": {
-            "items": {
-              "$ref": "#/components/schemas/StateApproval"
-            },
-            "type": "array"
-          },
-          "capabilities": {
-            "items": {
-              "$ref": "#/components/schemas/StateCapability"
-            },
-            "type": "array"
-          },
-          "capture_gaps": {
-            "type": "integer"
-          },
-          "coverage": {
-            "type": "number"
-          },
-          "coverage_threshold": {
-            "type": "number"
-          },
-          "expected_boundaries": {
-            "type": "integer"
-          },
-          "goal": {
-            "type": "string"
-          },
-          "head_event": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "obligations": {
-            "items": {
-              "$ref": "#/components/schemas/StateObligation"
-            },
-            "type": "array"
-          },
-          "observed_boundaries": {
-            "type": "integer"
-          },
-          "open": {
-            "type": "boolean"
-          },
-          "policy_version": {
-            "type": "integer"
-          },
-          "risk": {
-            "$ref": "#/components/schemas/StateRisk"
-          },
-          "trajectory_id": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "trajectory_id",
-          "version",
-          "head_event",
-          "goal",
-          "open",
-          "coverage",
-          "coverage_threshold",
-          "expected_boundaries",
-          "observed_boundaries",
-          "capture_gaps",
-          "risk",
-          "capabilities",
-          "obligations",
-          "approvals",
-          "policy_version",
-          "model"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectorySummaryView": {
-        "properties": {
-          "agent_key_id": {
-            "type": "string"
-          },
-          "call_count": {
-            "type": "integer"
-          },
-          "coverage": {
-            "type": "number"
           },
           "ended_at": {
             "type": "string"
           },
-          "event_count": {
-            "type": "integer"
-          },
-          "finding_count": {
-            "type": "integer"
-          },
-          "first_event_at": {
-            "type": "string"
-          },
           "goal": {
             "type": "string"
           },
           "id": {
             "type": "string"
           },
-          "last_event_at": {
-            "type": "string"
+          "ordinal": {
+            "type": "integer"
           },
-          "max_severity": {
-            "type": "string"
-          },
-          "project_id": {
-            "type": "string"
-          },
-          "risk": {
-            "type": "number"
-          },
-          "session_id": {
+          "started_at": {
             "type": "string"
           },
           "state": {
             "enum": [
               "open",
-              "ended",
-              "interrupted"
+              "ended"
             ],
+            "type": "string"
+          },
+          "task_id": {
             "type": "string"
           }
         },
         "required": [
           "id",
-          "project_id",
-          "agent_key_id",
-          "session_id",
-          "goal",
+          "task_id",
+          "agent_instance_id",
+          "ordinal",
           "state",
-          "coverage",
-          "risk",
-          "max_severity",
-          "event_count",
-          "call_count",
-          "finding_count",
-          "first_event_at",
-          "last_event_at",
+          "goal",
+          "duplicate_count",
+          "started_at",
           "ended_at"
-        ],
-        "type": "object"
-      },
-      "ConsoleTrajectoryVerdictView": {
-        "properties": {
-          "confidence": {
-            "type": "number"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "value": {
-            "enum": [
-              "safe",
-              "unsafe",
-              "unknown"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "value",
-          "confidence",
-          "reason"
         ],
         "type": "object"
       },
@@ -3799,6 +4541,12 @@
       },
       "EvidenceBundle": {
         "properties": {
+          "agent_instance_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "approvals": {
             "items": {
               "$ref": "#/components/schemas/EvidenceApproval"
@@ -3813,18 +4561,15 @@
           },
           "edges": {
             "items": {
-              "$ref": "#/components/schemas/TrajectoryEdge"
+              "$ref": "#/components/schemas/LedgerEdge"
             },
             "type": "array"
           },
           "events": {
             "items": {
-              "$ref": "#/components/schemas/TrajectoryEvent"
+              "$ref": "#/components/schemas/LedgerEvent"
             },
             "type": "array"
-          },
-          "from_seq": {
-            "type": "integer"
           },
           "manifest": {
             "$ref": "#/components/schemas/EvidenceManifest"
@@ -3838,13 +4583,13 @@
             },
             "type": "array"
           },
-          "state": {
-            "$ref": "#/components/schemas/StateState"
+          "states": {
+            "items": {
+              "$ref": "#/components/schemas/StateState"
+            },
+            "type": "array"
           },
-          "to_seq": {
-            "type": "integer"
-          },
-          "trajectory_id": {
+          "task_id": {
             "type": "string"
           }
         },
@@ -3852,6 +4597,9 @@
       },
       "EvidenceCheckpoint": {
         "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -3873,9 +4621,6 @@
           },
           "to_seq": {
             "type": "integer"
-          },
-          "trajectory_id": {
-            "type": "string"
           }
         },
         "type": "object"
@@ -3934,6 +4679,184 @@
         },
         "type": "object"
       },
+      "LedgerCapture": {
+        "properties": {
+          "coverage": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "placement": {
+            "type": "string"
+          },
+          "recorder": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "LedgerCheck": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "sink": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LedgerEdge": {
+        "properties": {
+          "confidence": {
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dst": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "rule_version": {
+            "type": "string"
+          },
+          "src": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LedgerEvent": {
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "boundary": {
+            "type": "string"
+          },
+          "call_id": {
+            "type": "string"
+          },
+          "capture": {
+            "$ref": "#/components/schemas/LedgerCapture"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerCheck"
+            },
+            "type": "array"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerRef"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerRef"
+            },
+            "type": "array"
+          },
+          "payload": {},
+          "prev_hash": {
+            "type": "string"
+          },
+          "principal": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LedgerRef": {
+        "properties": {
+          "role": {
+            "type": "string"
+          },
+          "segment": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "StateAction": {
         "properties": {
           "approval_id": {
@@ -3983,7 +4906,7 @@
       },
       "StateCapability": {
         "properties": {
-          "child_trajectory": {
+          "child_instance": {
             "type": "string"
           },
           "delegated": {
@@ -4005,29 +4928,6 @@
           },
           "integrity": {
             "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "StateMemory": {
-        "properties": {
-          "authority": {
-            "type": "string"
-          },
-          "content_hash": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "source_segments": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "verified": {
-            "type": "boolean"
           }
         },
         "type": "object"
@@ -4074,6 +4974,9 @@
             },
             "type": "object"
           },
+          "agent_instance_id": {
+            "type": "string"
+          },
           "agent_key_id": {
             "type": "string"
           },
@@ -4098,6 +5001,9 @@
           "coverage_threshold": {
             "type": "number"
           },
+          "definition_id": {
+            "type": "string"
+          },
           "deleted_responses": {
             "additionalProperties": {
               "type": "boolean"
@@ -4107,24 +5013,18 @@
           "expected_boundaries": {
             "type": "integer"
           },
-          "goal": {
-            "type": "string"
-          },
           "head_event": {
             "type": "string"
           },
           "interrupted": {
             "type": "boolean"
           },
+          "kind": {
+            "type": "string"
+          },
           "labels": {
             "additionalProperties": {
               "$ref": "#/components/schemas/StateLabel"
-            },
-            "type": "object"
-          },
-          "memories": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/StateMemory"
             },
             "type": "object"
           },
@@ -4156,9 +5056,6 @@
             "type": "string"
           },
           "redaction_rules": {},
-          "registry_hash": {
-            "type": "string"
-          },
           "risk": {
             "$ref": "#/components/schemas/StateRisk"
           },
@@ -4168,10 +5065,7 @@
           "rules_version": {
             "type": "integer"
           },
-          "session_id": {
-            "type": "string"
-          },
-          "trajectory_id": {
+          "task_id": {
             "type": "string"
           },
           "updated_at": {
@@ -4180,165 +5074,6 @@
           },
           "version": {
             "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "TrajectoryCapture": {
-        "properties": {
-          "coverage": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "placement": {
-            "type": "string"
-          },
-          "recorder": {
-            "type": "string"
-          },
-          "sequence": {
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "TrajectoryCheck": {
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "confidence": {
-            "type": "number"
-          },
-          "detail": {
-            "type": "string"
-          },
-          "evidence": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "origin": {
-            "type": "string"
-          },
-          "severity": {
-            "type": "string"
-          },
-          "sink": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "TrajectoryEdge": {
-        "properties": {
-          "confidence": {
-            "type": "number"
-          },
-          "dst": {
-            "type": "string"
-          },
-          "event_id": {
-            "type": "string"
-          },
-          "relation": {
-            "type": "string"
-          },
-          "src": {
-            "type": "string"
-          },
-          "trajectory_id": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "TrajectoryEvent": {
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "actor": {
-            "type": "string"
-          },
-          "boundary": {
-            "type": "string"
-          },
-          "call_id": {
-            "type": "string"
-          },
-          "capture": {
-            "$ref": "#/components/schemas/TrajectoryCapture"
-          },
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/TrajectoryCheck"
-            },
-            "type": "array"
-          },
-          "hash": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "inputs": {
-            "items": {
-              "$ref": "#/components/schemas/TrajectoryRef"
-            },
-            "type": "array"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "occurred_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "outputs": {
-            "items": {
-              "$ref": "#/components/schemas/TrajectoryRef"
-            },
-            "type": "array"
-          },
-          "payload": {},
-          "prev_hash": {
-            "type": "string"
-          },
-          "principal": {
-            "type": "string"
-          },
-          "project_id": {
-            "type": "string"
-          },
-          "seq": {
-            "type": "integer"
-          },
-          "trajectory_id": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "TrajectoryRef": {
-        "properties": {
-          "role": {
-            "type": "string"
-          },
-          "segment": {
-            "type": "string"
           }
         },
         "type": "object"
@@ -5927,6 +6662,103 @@
         ]
       }
     },
+    "/console/api/projects/{project_id}/agent-instances": {
+      "get": {
+        "operationId": "listAgentInstances",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "definition_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAgentInstancePage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "agent-instances"
+        ]
+      }
+    },
+    "/console/api/projects/{project_id}/agents": {
+      "get": {
+        "operationId": "listAgents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAgentDefinitionPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/console/api/projects/{project_id}/calls": {
       "get": {
         "operationId": "listCalls",
@@ -5981,7 +6813,14 @@
           },
           {
             "in": "query",
-            "name": "session_id",
+            "name": "task_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_instance_id",
             "schema": {
               "type": "string"
             }
@@ -6480,6 +7319,51 @@
         ],
         "tags": [
           "keys"
+        ]
+      }
+    },
+    "/console/api/projects/{project_id}/lineage/health": {
+      "get": {
+        "operationId": "getLineageHealth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleLineageHealthView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "lineage"
         ]
       }
     },
@@ -7728,9 +8612,9 @@
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories": {
+    "/console/api/projects/{project_id}/tasks": {
       "get": {
-        "operationId": "listTrajectories",
+        "operationId": "listTasks",
         "parameters": [
           {
             "description": "RFC 3339 time of the last row of the previous page",
@@ -7775,7 +8659,7 @@
           },
           {
             "in": "query",
-            "name": "session_id",
+            "name": "kind",
             "schema": {
               "type": "string"
             }
@@ -7801,7 +8685,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConsoleTrajectoryPage"
+                  "$ref": "#/components/schemas/ConsoleTaskPage"
                 }
               }
             },
@@ -7824,13 +8708,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}": {
+    "/console/api/projects/{project_id}/tasks/{task_id}": {
       "get": {
-        "operationId": "getTrajectory",
+        "operationId": "getTask",
         "parameters": [
           {
             "in": "path",
@@ -7842,7 +8726,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -7854,7 +8738,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConsoleTrajectoryDetailView"
+                  "$ref": "#/components/schemas/ConsoleTaskDetailView"
                 }
               }
             },
@@ -7877,11 +8761,128 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/approvals/{approval_id}/deny": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/annotations": {
+      "get": {
+        "operationId": "listTaskAnnotations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConsoleAnnotationView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      },
+      "post": {
+        "operationId": "createTaskAnnotation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleAnnotationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAnnotationView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/console/api/projects/{project_id}/tasks/{task_id}/approvals/{approval_id}/deny": {
       "post": {
         "operationId": "denyApproval",
         "parameters": [
@@ -7902,7 +8903,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -7938,11 +8939,11 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/approvals/{approval_id}/grant": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/approvals/{approval_id}/grant": {
       "post": {
         "operationId": "grantApproval",
         "parameters": [
@@ -7956,7 +8957,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -7992,13 +8993,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/blast/{segment_id}": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/blast/{segment_id}": {
       "get": {
-        "operationId": "getTrajectoryBlast",
+        "operationId": "getTaskBlast",
         "parameters": [
           {
             "in": "path",
@@ -8010,7 +9011,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8053,13 +9054,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/bundle": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/bundle": {
       "get": {
-        "operationId": "getTrajectoryBundle",
+        "operationId": "getTaskBundle",
         "parameters": [
           {
             "in": "path",
@@ -8071,7 +9072,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8106,13 +9107,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/close": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/close": {
       "post": {
-        "operationId": "closeTrajectory",
+        "operationId": "closeTask",
         "parameters": [
           {
             "in": "path",
@@ -8124,7 +9125,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8152,13 +9153,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/coverage": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/coverage": {
       "get": {
-        "operationId": "getTrajectoryCoverage",
+        "operationId": "getTaskCoverage",
         "parameters": [
           {
             "in": "path",
@@ -8170,7 +9171,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8182,7 +9183,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConsoleTrajectoryStateView"
+                  "items": {
+                    "$ref": "#/components/schemas/ConsoleInstanceIntegrityView"
+                  },
+                  "type": "array"
                 }
               }
             },
@@ -8205,13 +9209,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/rebuild": {
-      "post": {
-        "operationId": "rebuildTrajectory",
+    "/console/api/projects/{project_id}/tasks/{task_id}/events": {
+      "get": {
+        "operationId": "getTaskEvents",
         "parameters": [
           {
             "in": "path",
@@ -8223,7 +9227,63 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConsoleTaskEventView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/console/api/projects/{project_id}/tasks/{task_id}/rebuild": {
+      "post": {
+        "operationId": "rebuildTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8251,13 +9311,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/redactions": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/redactions": {
       "get": {
-        "operationId": "getTrajectoryRedactions",
+        "operationId": "getTaskRedactions",
         "parameters": [
           {
             "in": "path",
@@ -8269,7 +9329,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8304,13 +9364,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/segments/{segment_id}": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/segments/{segment_id}": {
       "get": {
-        "operationId": "getTrajectorySegment",
+        "operationId": "getTaskSegment",
         "parameters": [
           {
             "in": "path",
@@ -8322,7 +9382,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8342,7 +9402,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConsoleTrajectorySegmentContentView"
+                  "$ref": "#/components/schemas/ConsoleTaskSegmentContentView"
                 }
               }
             },
@@ -8365,13 +9425,13 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/timeline": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/why/{event_id}": {
       "get": {
-        "operationId": "getTrajectoryTimeline",
+        "operationId": "getTaskWhy",
         "parameters": [
           {
             "in": "path",
@@ -8383,63 +9443,7 @@
           },
           {
             "in": "path",
-            "name": "trajectory_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ConsoleTrajectoryEventView"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleAPIError"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "tags": [
-          "trajectories"
-        ]
-      }
-    },
-    "/console/api/projects/{project_id}/trajectories/{trajectory_id}/why/{event_id}": {
-      "get": {
-        "operationId": "getTrajectoryWhy",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "trajectory_id",
+            "name": "task_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -8482,7 +9486,7 @@
           }
         ],
         "tags": [
-          "trajectories"
+          "tasks"
         ]
       }
     },

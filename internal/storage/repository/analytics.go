@@ -11,8 +11,12 @@ import (
 )
 
 func (store *Store) ActivePolicy(ctx context.Context, projectID string) (*entity.PolicyVersion, error) {
+	return activePolicy(ctx, store.DB, projectID)
+}
+
+func activePolicy(ctx context.Context, db bun.IDB, projectID string) (*entity.PolicyVersion, error) {
 	policy := new(entity.PolicyVersion)
-	err := store.DB.NewSelect().Model(policy).Where("project_id = ?", projectID).Order("version DESC").Limit(1).Scan(ctx)
+	err := db.NewSelect().Model(policy).Where("project_id = ?", projectID).Order("version DESC").Limit(1).Scan(ctx)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -87,7 +91,7 @@ func (store *Store) TopAgents(ctx context.Context, projectIDs []string, since ti
 	err := store.DB.NewRaw(`SELECT c.project_id, c.agent_key_id, COALESCE(k.label, c.agent_key_id) AS label,
 			count(*) AS calls, count(*) FILTER (WHERE c.outcome = 'blocked') AS blocked,
 			count(*) FILTER (WHERE c.max_severity = 'high') AS high_findings, max(c.created_at) AS last_at
-		FROM calls c LEFT JOIN agent_keys k ON k.id = c.agent_key_id
+		FROM model_calls c LEFT JOIN agent_keys k ON k.id = c.agent_key_id
 		WHERE c.project_id IN (?) AND c.created_at >= ? AND c.lane = 'main'
 		GROUP BY c.project_id, c.agent_key_id, k.label
 		ORDER BY high_findings DESC, calls DESC LIMIT ?`, bun.In(projectIDs), since, limit).Scan(ctx, &rows)
@@ -115,7 +119,7 @@ func (store *Store) CallStats(ctx context.Context, projectIDs []string, since ti
 			COALESCE(sum(finding_count), 0)::bigint AS findings,
 			count(*) FILTER (WHERE max_severity = 'high') AS high_findings,
 			max(created_at) AS last_at
-		FROM calls WHERE project_id IN (?) AND created_at >= ? AND lane = 'main'
+		FROM model_calls WHERE project_id IN (?) AND created_at >= ? AND lane = 'main'
 		GROUP BY project_id`, bun.In(projectIDs), since).Scan(ctx, &rows)
 	return rows, err
 }

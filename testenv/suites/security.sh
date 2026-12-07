@@ -129,20 +129,20 @@ if [ -z "$redacted_call" ]; then
   fail "no call with a redaction hit was available for the raw-access check"
 else
   admin_detail=$(api_get "/projects/$SAFEAGENT_PROJECT/calls/$redacted_call")
-  trajectory_id=$(jq -r '.call.trajectory_id // empty' <<<"$admin_detail")
-  segment_id=$(jq -r '[.events[] | select(.kind == "action.proposed") | .inputs[]] | first // empty' <<<"$admin_detail")
-  if [ -z "$trajectory_id" ] || [ -z "$segment_id" ]; then
+  task_id=$(jq -r '.call.task_id // empty' <<<"$admin_detail")
+  segment_id=$(jq -r '[.events[] | select(.kind == "model.call.proposed") | .inputs[]] | first // empty' <<<"$admin_detail")
+  if [ -z "$task_id" ] || [ -z "$segment_id" ]; then
     fail "the redacted call has no request segment to inspect"
   else
-    admin_segment=$(api_get "/projects/$SAFEAGENT_PROJECT/trajectories/$trajectory_id/segments/$segment_id")
+    admin_segment=$(api_get "/projects/$SAFEAGENT_PROJECT/tasks/$task_id/segments/$segment_id")
     admin_text=$(jq -r '.content // empty' <<<"$admin_segment")
-    member_status=$(api_status "$user_jar" GET "/projects/$SAFEAGENT_PROJECT/trajectories/$trajectory_id/segments/$segment_id")
+    member_status=$(api_status "$user_jar" GET "/projects/$SAFEAGENT_PROJECT/tasks/$task_id/segments/$segment_id")
     if [[ "$admin_text" == *"alice@example.com"* && "$member_status" = "403" ]]; then
       pass "an administrator can read raw segment content and a member cannot"
     else
       fail "raw segment access is not administrator-only (member=$member_status)"
     fi
-    if api_get "/projects/$SAFEAGENT_PROJECT/operations?limit=50" | jq -e '[.items[].action] | index("readTrajectorySegment") != null' >/dev/null; then
+    if api_get "/projects/$SAFEAGENT_PROJECT/operations?limit=50" | jq -e '[.items[].action] | index("readTaskSegment") != null' >/dev/null; then
       pass "raw segment access is written to the operation log"
     else
       fail "raw segment access was not written to the operation log"
@@ -166,17 +166,6 @@ disabled_id=$(jq -r .id <<<"$disabled_json")
 http=$(send chat "$probe_model" "$disabled_key" "$LAB_RUNTIME/security/disabled.json" "$(body chat "$probe_model")")
 check "a disabled agent key is rejected" "$http" "401"
 api_delete "/projects/$SAFEAGENT_PROJECT/keys/$disabled_id"
-
-long_session=$(printf 'x%.0s' $(seq 1 129))
-http=$(curl -sS -o "$LAB_RUNTIME/security/session.json" -w '%{http_code}' -m 60 "$GATEWAY_BASE/v1/chat/completions" \
-  -H "Authorization: Bearer $SAFEAGENT_MATRIX_KEY" -H 'Content-Type: application/json' \
-  -H "X-SafeAgent-Session: $long_session" \
-  -d "$(body chat "$probe_model")")
-if [ "$http" = "400" ] && jq -e '.error.code == "invalid_session"' "$LAB_RUNTIME/security/session.json" >/dev/null; then
-  pass "an overlong session header is rejected"
-else
-  fail "overlong session header: HTTP $http $(head -c 200 "$LAB_RUNTIME/security/session.json")"
-fi
 
 {
   printf '{"model":"unused","messages":[{"role":"user","content":"'

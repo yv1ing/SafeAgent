@@ -31,6 +31,7 @@ type Config struct {
 	ShutdownSeconds   int      `toml:"shutdown_seconds"`
 	OperationLogDays  int      `toml:"operation_log_days"`
 	ToolHoldBytes     int      `toml:"tool_hold_bytes"`
+	TaskIdleSeconds   int      `toml:"task_idle_seconds"`
 	LabAutoApprove    bool     `toml:"lab_auto_approve_tools"`
 }
 
@@ -46,11 +47,12 @@ func defaults() Config {
 		ShutdownSeconds:   30,
 		OperationLogDays:  365,
 		ToolHoldBytes:     1 << 20,
+		TaskIdleSeconds:   300,
 	}
 }
 
 // Key decodes the 32-byte instance key. It is the only secret the process needs to start: it
-// signs trajectory event chains and seals channel and decision-model credentials.
+// signs ledger chains and seals channel and decision-model credentials.
 func (configuration Config) Key() ([]byte, error) {
 	encoded := strings.TrimSpace(configuration.InstanceKey)
 	if encoded == "" {
@@ -101,6 +103,8 @@ func Load(path string) (Config, error) {
 		return configuration, errors.New("operation_log_days must be between 1 and 3650")
 	case configuration.ToolHoldBytes < 4<<10 || configuration.ToolHoldBytes > 64<<20:
 		return configuration, errors.New("tool_hold_bytes must be between 4 KiB and 64 MiB")
+	case configuration.TaskIdleSeconds < 1 || configuration.TaskIdleSeconds > 86400:
+		return configuration, errors.New("task_idle_seconds must be between 1 and 86400")
 	}
 	if configuration.MetricsListen != "" {
 		if _, _, err := net.SplitHostPort(configuration.MetricsListen); err != nil {

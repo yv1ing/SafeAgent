@@ -6,19 +6,19 @@ This directory is the implementation guide for SafeAgent. It is written for engi
 
 SafeAgent is a self-hosted security gateway for agent behavior. It sits between agent clients and model providers and exposes one endpoint for four model APIs: Chat Completions, Responses, Anthropic Messages, and Gemini. A request is decoded into one canonical wire model, redacted, checked at the ingress, routed to a provider channel, and encoded in that channel's protocol. The response is checked again, the original values are restored, and only then does it reach the client. A complete tool call is held in the gateway until the action gate releases it, blocks it, or refers it for approval.
 
-One delegated task is one **trajectory**. The gateway appends events for model requests, tool calls, context assembly and compaction, memory reads and writes, delegation, approvals, rollbacks, and control changes. The event chain is signed and checkpointed, and any trajectory can be exported as an offline-verifiable evidence bundle. The console reads the same record; calls, findings, states, and summaries are derived views.
+The gateway also derives the **task** and **agent** structure from the traffic itself. It does not require a client header, an SDK, or a harness. A task is one user goal. A turn is one user input. An agent instance is one execution: the main agent of a task, one subagent per delegation, or an auxiliary call. Each agent instance owns one signed event chain; a task is the graph of its instances. The console reads the same record: calls, tool calls, findings, states, and verdicts are derived views.
 
 The gateway and console are written in Go. PostgreSQL 17 is the only durable store, and a single process owns a database at a time. The console is a React application that is compiled into the server binary with the `embedded` build tag.
 
-The project claims a visible, verifiable record of what crossed which boundary and which deterministic control produced a decision. It does not claim formal safety, complete capture, or the absence of prompt injection.
+The project claims a visible, verifiable record of what crossed which boundary, which agent performed it, and which deterministic control produced a decision. It does not claim formal safety, complete capture, or the absence of prompt injection.
 
-## Why the trajectory is the unit
+## Why the task is the unit
 
-A gateway observes individual requests and responses. That view cannot explain why an agent acted on turn 700, whether compaction removed a constraint, or whether a rollback left inference state alive. These questions concern **state transfers** across the working context, session history, memory, the environment, and the inference server.
+A gateway observes individual requests and responses. That view cannot explain why an agent acted on turn 700, whether compaction removed a constraint, or whether one subagent closed another agent's tool call. These questions concern **state transfers** across the working context, tool results, delegated agents, memory, the environment, and the inference server.
 
-SafeAgent therefore treats one delegated task as a trajectory. A call is an interval within the trajectory, and a state transfer is the atomic audit event. The event log is authoritative; calls, findings, states, edges, and summaries are projections rebuilt from it.
+SafeAgent therefore treats one delegated goal as a task and one agent execution as an instance. A call is an interval within an instance, and a state transfer is the atomic audit event. The event log is authoritative; tasks, turns, instances, calls, tools, decisions, findings, edges and verdicts are projections rebuilt from it.
 
-The same record serves three consumers. The online pipeline reads state to make gate decisions and appends the decisions it made. The console reads the record to explain what happened and to manage the configuration that shapes future decisions. The evidence commands read the record to prove, without the database, that a trajectory was not modified after it was written.
+The same record serves three consumers. The online pipeline reads state to make gate decisions and appends the decisions it made. The console reads the record to explain what happened and to manage the configuration that shapes future decisions. The evidence commands read the record to prove, without the database, that a task and its instance chains were not modified after they were written.
 
 ## System map
 
@@ -27,6 +27,7 @@ flowchart TB
     Client["agent client"] --> Transport["transport/gateway"]
     Browser["console browser"] --> ConsoleTransport["transport/console"]
     Transport --> Pipeline["pipeline"]
+    Pipeline --> Lineage["lineage"]
     Pipeline --> LLM["llm: model, codec, provider, stream"]
     Pipeline --> Redact["redact"]
     Pipeline --> Guard["policy, threat, state, decision"]
@@ -34,43 +35,44 @@ flowchart TB
     ConsoleTransport --> Service["service: access, console, control, guard"]
     Service --> Storage
     Storage --> PG[("PostgreSQL 17")]
-    Harness["harness SDK"] --> Storage
     Commands["cmd/safeagent evidence commands"] --> Storage
 ```
 
-A generation request is authenticated, decoded, classified, redacted, checked at ingress, routed, checked at action and release, and appended to the event log. `repository.Append` writes the events, reduces state, and updates the projections in one transaction. The console, the harness SDK, and the evidence commands read those records back.
+A generation request is authenticated, decoded, classified, assigned to a task/turn/agent instance by the lineage engine, redacted, checked at ingress, routed, checked at action and release, and appended to the instance chain. `repository.Append` writes the events, reduces instance state, and updates the projections in one transaction. The console and the evidence commands read those records back.
 
 ## Core constraints
 
 <!-- prettier-ignore -->
-| Constraint                  | Consequence                                                                                                                                         |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One write model             | `trajectory_events` is authoritative; `segments` and `blobs` are the content it references. Edges, state, calls, findings, and summaries are rebuilt from events. Checkpoints are derived at append time and are not rebuilt. |
-| One state per trajectory    | `trajectory_states` is a deterministic reduction of the event range. Rebuilding projections from events is safe.                                    |
-| A call is an interval       | `action.proposed` opens it; `action.executed` or a terminal `gate.decision` closes it.                                                              |
-| Explicit lineage            | `edges` connects content, tool actions, and authorization. Consumers do not infer causality from timestamps.                                         |
-| Visible completeness        | A trajectory below its coverage threshold cannot be `safe`, and a capture gap is a finding.                                                          |
-| Recorder has no signing key | The gateway assigns sequence numbers and signs chains and checkpoints. The harness can append state transfers, not authorization or approval events. |
-| One process per database    | A PostgreSQL advisory lock is held for the process lifetime. A second instance refuses to start.                                                    |
-| No migration path           | A different schema fingerprint is refused at startup. The database must be recreated.                                                               |
+| Constraint | Consequence |
+| ---------- | ----------- |
+| One write model | `agent_events` is authoritative; `segments` and `blobs` are the content it references. Tasks, turns, instances, edges, states, calls, tools, decisions and findings are rebuilt from events. Checkpoints are derived at append time and are not rebuilt. |
+| One chain per agent instance | `agent_instance_states` is a deterministic reduction of one instance chain. A task is an aggregate over its instances and is never stored in the reducer. |
+| A task is inferred | The lineage engine combines exact provider links, content fingerprints and optional native hints. Ambiguity is explicit: `lineage.unresolved` keeps candidates instead of guessing. The online decision is recorded in `lineage_assignments`, and the content index is bounded. |
+| Corrections do not rewrite evidence | Administrator annotations merge, split or reassign only the read-time task view. Signed events, online assignments and stored ownership stay unchanged. |
+| A call is an interval | `model.call.proposed` opens it; `model.call.executed` closes it. A tool call is closed by `tool.call.executed`, `tool.call.unobserved`, or a terminal gate decision. |
+| Explicit lineage | `lineage_edges` connects content, tool actions, delegation and authorization. Consumers do not infer causality from timestamps. |
+| Visible completeness | An instance or task below its coverage threshold cannot be `safe`, and a capture gap is a finding. |
+| Recorder has the signing key | Only the gateway assigns sequence numbers and signs chains and checkpoints. |
+| One process per database | A PostgreSQL advisory lock is held for the process lifetime. A second instance refuses to start. |
+| No migration path | A different schema fingerprint is refused at startup. The database must be recreated. |
 | The instance key is the root of trust | It authenticates chains and bundles and seals stored secrets. It is never written to the database; losing it makes existing data unverifiable. |
 
 ## Package layout
 
 ```text
-cmd/safeagent            serve, schema, openapi, verify-trajectory, export-bundle, verify-bundle
+cmd/safeagent            serve, schema, openapi, verify-task, export-bundle, verify-bundle
 cmd/securitycheck        fails a release when govulncheck reports a symbol-reachable vulnerability
 cmd/docsgen              renders the reference tables under docs/agent/reference and checks them for staleness
 internal/classify        call classification: operation, purpose, purpose source and lane
-internal/trajectory      event types, payloads, canonical hashing and the chain
-internal/state           reducer, labels, capabilities, obligations, approvals, coverage, risk
+internal/lineage         deterministic task, turn, agent-definition and agent-instance resolution
+internal/ledger      event types, payloads, canonical hashing and the per-instance chain
+internal/state           per-instance reducer, labels, capabilities, obligations, approvals, coverage, risk
 internal/threat          findings, detectors, invariants and the threat catalogue
 internal/threat/builtin  schema, content and flow detectors
 internal/policy          ordered CEL policy and phase compilation
 internal/decision        semantic decision-model boundary and client
-internal/evidence        Merkle checkpoints, bundle build and offline verification
-internal/harness         state-transfer SDK used by an agent harness
-internal/pipeline        admission, gates, routing, streaming, settlement and append
+internal/evidence        Merkle checkpoints, task bundle build and offline verification
+internal/pipeline        admission, lineage assignment, gates, routing, streaming, settlement and append
 internal/observation     protocol-neutral items, targets, trust and locators
 internal/llm             canonical wire model, four codecs, providers and stream engine
 internal/redact          reversible masking and value identities
@@ -86,7 +88,7 @@ web                      React console, OpenAPI document and generated client
 testenv                  acceptance lab: protocol matrix, agent CLIs, browser and benchmarks
 ```
 
-Dependencies point from transport to service to storage, with the pipeline below the transports and the domain libraries (`classify`, `trajectory`, `state`, `threat`, `policy`, `decision`, `evidence`, `harness`, `observation`, `redact`, and `llm/*`) below service and pipeline. [internal/app/architecture_test.go](../../internal/app/architecture_test.go) is the executable version of this rule.
+Dependencies point from transport to service to storage, with the pipeline below the transports and the domain libraries (`classify`, `lineage`, `ledger`, `state`, `threat`, `policy`, `decision`, `evidence`, `observation`, `redact`, and `llm/*`) below service and pipeline. [internal/app/architecture_test.go](../../internal/app/architecture_test.go) is the executable version of this rule.
 
 ## Working in the repository
 
@@ -119,6 +121,7 @@ Before changing documentation, keep these rules in mind: `docs/agent` is English
 | -------------------------- | ----------------------------------------------------------------------------------------- |
 | Onboarding                 | this page → [architecture](architecture.md) → [engineering](engineering.md)               |
 | Gateway behavior           | [architecture](architecture.md) → [security](security.md) → [engineering](engineering.md) |
+| Task or agent lineage      | [architecture](architecture.md) → `internal/lineage` → [engineering](engineering.md)       |
 | Control plane or console   | [architecture](architecture.md) → [engineering](engineering.md)                           |
 | Security work              | [architecture](architecture.md) → [security](security.md)                                 |
 | Build, test, or acceptance | [engineering](engineering.md)                                                             |
@@ -129,18 +132,18 @@ Before changing documentation, keep these rules in mind: `docs/agent` is English
 <!-- prettier-ignore -->
 | Page                             | Content                                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------------ |
-| [architecture](architecture.md)  | trajectory model, reducer, pipeline and gates, protocol conversion, supply, storage        |
-| [security](security.md)          | trust boundary, invariants, detectors, findings, policy, approvals, redaction and evidence |
-| [engineering](engineering.md)    | toolchain, configuration, commands, tests, package rules, acceptance lab, current status   |
-| [reference](reference/events.md) | generated tables for event kinds, finding codes, console errors, and the console API       |
+| [architecture](architecture.md)  | task/agent model, lineage, reducer, pipeline and gates, protocol conversion, supply, storage |
+| [security](security.md)          | trust boundary, invariants, detectors, findings, policy, approvals, redaction and evidence  |
+| [engineering](engineering.md)    | toolchain, configuration, commands, tests, package rules, acceptance lab, current status    |
+| [reference](reference/events.md) | generated tables for event kinds, finding codes, console errors, and the console API        |
 
 The acceptance lab manual lives in [testenv/README.md](../../testenv/README.md); the engineering page points at it rather than repeating its content. The pages under [reference](reference/events.md) are generated by `cmd/docsgen`, so they cannot drift from the code; `make contract` fails when one is stale.
 
 ## Provenance and limits
 
-The trajectory ledger, the state-transfer taxonomy, and the evidence bundle follow [Securing and Auditing Long-Horizon LLM Agents](https://arxiv.org/abs/2611.23346). The three finding axes come from AgentDoG; deterministic tool and destination checks are adapted from AgentGuard. The implementation lives in `internal/trajectory`, `internal/state`, `internal/threat`, and `internal/evidence`.
+The external-observation and causal-correlation idea follows AgentSight. The exact-plus-inferred lineage scoring and the explicit unresolved state follow ContextSpy. The delegation-scoped information model follows _Observability for Delegated Execution in Agentic AI Systems_. The distinction between a user goal, a turn and a resumed task follows goal-based segmentation research. The three finding axes come from AgentDoG; deterministic tool and destination checks are adapted from AgentGuard. The implementation lives in `internal/lineage`, `internal/ledger`, `internal/state`, `internal/threat`, and `internal/evidence`.
 
-Coverage depends on where the recorder sits. A deployment that does not route an agent through the gateway has no record of that agent. The deterministic controls are rule-based: they detect known shapes and enforce declared sinks, not arbitrary intent. The optional decision model can add a veto to an allowed tool call; it cannot make an insecure action safe.
+Coverage depends on where the recorder sits. A deployment that does not route an agent through the gateway has no record of that agent. The deterministic controls are rule-based: they detect known shapes and enforce declared sinks, not arbitrary intent. The optional decision model can add a veto to an allowed tool call; it cannot make an insecure action safe. Lineage resolution sees only the requests that reach the gateway; a client that sends no history, no provider link and no native hint becomes an independent task.
 
 ## Related
 

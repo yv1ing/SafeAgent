@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  approvalDecidable,
+  coverageTone,
+  laneSeconds,
+  spanPercent,
+  taskStateTone,
+  verdictTone,
+} from '../src/features/tasks/view.ts';
+
+test('task tones follow the verdict and coverage threshold', () => {
+  assert.equal(verdictTone('safe'), 'accent');
+  assert.equal(verdictTone('unsafe'), 'danger');
+  assert.equal(verdictTone('unknown'), 'warning');
+  assert.equal(coverageTone(0.95, 0.9), 'accent');
+  assert.equal(coverageTone(0.5, 0.9), 'danger');
+  assert.equal(taskStateTone('open'), 'accent');
+  assert.equal(taskStateTone('ended'), 'neutral');
+});
+
+test('approvals are decidable only for an administrator with a pending idle approval', () => {
+  assert.equal(approvalDecidable(true, 'pending', false), true);
+  assert.equal(approvalDecidable(false, 'pending', false), false);
+  assert.equal(approvalDecidable(true, 'granted', false), false);
+  assert.equal(approvalDecidable(true, 'pending', true), false);
+});
+
+test('lane positions clip to the visible window', () => {
+  assert.equal(laneSeconds('not a date'), 0);
+  assert.equal(laneSeconds('2026-01-01T00:00:00Z'), 1767225600000);
+  assert.equal(spanPercent(0, 10, 0, 10), 100);
+  assert.equal(spanPercent(20, 30, 0, 10), 0);
+  assert.equal(spanPercent(5, 15, 0, 10), 50);
+  assert.equal(spanPercent(0, 10, 10, 10), 0);
+});

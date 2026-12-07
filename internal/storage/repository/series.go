@@ -39,7 +39,7 @@ func (store *Store) Series(ctx context.Context, projectID string, window, bucket
 				coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_milliseconds) FILTER (WHERE duration_milliseconds > 0), 0)::bigint AS duration_p95,
 				coalesce(sum(redaction_values), 0) AS redaction_values,
 				count(*) FILTER (WHERE max_severity = 'high') AS findings_high
-			FROM calls WHERE project_id = ? AND lane = 'main' AND created_at >= ? GROUP BY 1
+			FROM model_calls WHERE project_id = ? AND lane = 'main' AND created_at >= ? GROUP BY 1
 		)
 		SELECT grid.start, coalesce(traffic.requests, 0) AS requests, coalesce(traffic.errors, 0) AS errors,
 			coalesce(traffic.blocked, 0) AS blocked, coalesce(traffic.input_tokens, 0) AS input_tokens,
@@ -49,7 +49,7 @@ func (store *Store) Series(ctx context.Context, projectID string, window, bucket
 		step, since, step, now, step, step, projectID, since).Scan(ctx, &result.Buckets); err != nil {
 		return result, err
 	}
-	if err := store.DB.NewRaw(`SELECT currency, sum(cost_micros) AS cost_micros FROM calls
+	if err := store.DB.NewRaw(`SELECT currency, sum(cost_micros) AS cost_micros FROM model_calls
 		WHERE project_id = ? AND created_at >= ? AND lane IN ('main','side') AND cost_micros IS NOT NULL AND currency <> ''
 		GROUP BY 1 ORDER BY 1`, projectID, since).Scan(ctx, &result.Costs); err != nil {
 		return result, err
@@ -57,9 +57,9 @@ func (store *Store) Series(ctx context.Context, projectID string, window, bucket
 	// Each request event stores the hits that call introduced. Grouping by label and counting the
 	// distinct ValueIDs makes the chart show redacted values, not repeated occurrences of one value.
 	if err := store.DB.NewRaw(`SELECT hit->>'label' AS label, count(DISTINCT hit->>'value_id') AS hits
-		FROM (SELECT e.id, e.payload FROM trajectory_events e
-				JOIN calls c ON c.trajectory_id = e.trajectory_id AND c.lane = 'main'
-				WHERE e.project_id = ? AND e.kind = 'observation' AND e.occurred_at >= ?
+		FROM (SELECT e.id, e.payload FROM agent_events e
+				JOIN model_calls c ON c.agent_instance_id = e.instance_id AND c.lane = 'main'
+				WHERE e.project_id = ? AND e.kind = 'content.observed' AND e.occurred_at >= ?
 				ORDER BY e.occurred_at DESC LIMIT ?) recent
 		CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(recent.payload->'redactions') = 'array' THEN recent.payload->'redactions' ELSE '[]'::jsonb END) hit
 		WHERE hit->>'value_id' <> '' GROUP BY 1 ORDER BY hits DESC, label`,
@@ -67,13 +67,13 @@ func (store *Store) Series(ctx context.Context, projectID string, window, bucket
 		return result, err
 	}
 	if err := store.DB.NewRaw(`SELECT f.severity, count(*) AS count
-		FROM findings f JOIN calls c ON c.id = f.call_id AND c.lane = 'main'
+		FROM findings f JOIN model_calls c ON c.id = f.call_id AND c.lane = 'main'
 		WHERE f.project_id = ? AND f.created_at >= ?
 		GROUP BY 1 ORDER BY 1`, projectID, since).Scan(ctx, &result.Findings); err != nil {
 		return result, err
 	}
 	if err := store.DB.NewRaw(`SELECT f.code, count(*) AS count
-		FROM findings f JOIN calls c ON c.id = f.call_id AND c.lane = 'main'
+		FROM findings f JOIN model_calls c ON c.id = f.call_id AND c.lane = 'main'
 		WHERE f.project_id = ? AND f.created_at >= ?
 		GROUP BY 1 ORDER BY count DESC, f.code LIMIT ?`, projectID, since, codeRowLimit).Scan(ctx, &result.FindingCodes); err != nil {
 		return result, err
@@ -81,7 +81,7 @@ func (store *Store) Series(ctx context.Context, projectID string, window, bucket
 	if err := store.DB.NewRaw(`SELECT c.channel_id, coalesce(ch.name, c.channel_id) AS channel_name,
 			count(*) AS requests, count(*) FILTER (WHERE c.state = 'failed') AS errors,
 			coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY c.duration_milliseconds) FILTER (WHERE c.duration_milliseconds > 0), 0)::bigint AS duration_p95
-		FROM calls c LEFT JOIN channels ch ON ch.id = c.channel_id
+		FROM model_calls c LEFT JOIN channels ch ON ch.id = c.channel_id
 		WHERE c.project_id = ? AND c.created_at >= ? AND c.channel_id <> '' AND c.lane = 'main'
 		GROUP BY 1, 2 ORDER BY requests DESC, channel_name LIMIT ?`, projectID, since, channelRowLimit).Scan(ctx, &result.Channels); err != nil {
 		return result, err

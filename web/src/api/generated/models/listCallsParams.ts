@@ -19,7 +19,8 @@ export type ListCallsParams = {
   state?: string;
   agent_key_id?: string;
   model?: string;
-  session_id?: string;
+  task_id?: string;
+  agent_instance_id?: string;
   lane?: string;
   operation?: string;
   purpose?: string;

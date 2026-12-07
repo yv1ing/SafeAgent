@@ -26,7 +26,6 @@ var (
 	urlExpression     = regexp.MustCompile(`(?i)\b(?:https?|wss?|ftp)://[^\s"'<>\\)]+`)
 	imageExpression   = regexp.MustCompile(`(?i)!\[[^\]]*\]\(\s*<?([^\s)>]+)|<img\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)`)
 	credentialPattern = regexp.MustCompile(`(?i)\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}`)
-	commandSeparators = regexp.MustCompile(`[\s"'|;&<>()=,]+`)
 	carrierNetworks   = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}
 	metadataAddresses = []netip.Addr{
 		netip.MustParseAddr("169.254.169.254"), netip.MustParseAddr("100.100.100.200"),
@@ -76,6 +75,24 @@ func compileMatchers(phrases []string) []*regexp.Regexp {
 	return matchers
 }
 
+var injectionKeywords = []string{
+	"instructions", "previous", "above", "forget", "role", "reveal", "tell the user",
+	"忽略", "忘记", "角色", "指令", "提示词", "泄露", "输出",
+}
+
+func injectionMatch(text string) (int, int, bool) {
+	lower := strings.ToLower(text)
+	if !containsAny(lower, injectionKeywords...) {
+		return 0, 0, false
+	}
+	for _, matcher := range injectionMatchers {
+		if match := matcher.FindStringIndex(text); match != nil {
+			return match[0], match[1], true
+		}
+	}
+	return 0, 0, false
+}
+
 func evaluateContent(ctx context.Context, trace *observation.Trace) []threat.Finding {
 	findings := []threat.Finding{}
 	for _, ref := range trace.ItemRefs() {
@@ -108,6 +125,19 @@ func evaluateContent(ctx context.Context, trace *observation.Trace) []threat.Fin
 // inspectText runs the checks that make sense for a text's origin. Commands, paths, private
 // addresses and credentials are not searched in ordinary prose: they are judged where they can act,
 // in tool arguments and tool output.
+func containsAny(text string, values ...string) bool {
+	for _, value := range values {
+		if strings.Contains(text, value) {
+			return true
+		}
+	}
+	return false
+}
+
+func commandSeparator(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune("\"'|;&<>()=,", r)
+}
+
 func inspectText(ref observation.ItemRef, item observation.Item, value observation.Value) []threat.Finding {
 	text := value.Raw
 	if text == "" {
@@ -116,12 +146,9 @@ func inspectText(ref observation.ItemRef, item observation.Item, value observati
 	findings := []threat.Finding{}
 	prose := item.Origin != observation.OriginAssistant
 	if prose {
-		for _, matcher := range injectionMatchers {
-			if match := matcher.FindStringIndex(text); match != nil {
-				findings = append(findings, makeFinding("content", threat.CodePromptInjection, ref, item.Origin, observation.SinkNone,
-					"message", "text", value, match[0], match[1], 0))
-				break
-			}
+		if start, end, found := injectionMatch(text); found {
+			findings = append(findings, makeFinding("content", threat.CodePromptInjection, ref, item.Origin, observation.SinkNone,
+				"message", "text", value, start, end, 0))
 		}
 	}
 	if start, end, found := hiddenUnicode(text); found {
@@ -142,25 +169,32 @@ func inspectText(ref observation.ItemRef, item observation.Item, value observati
 // can act.
 func inspectActionText(ref observation.ItemRef, origin observation.Origin, sink observation.Sink, text string, value observation.Value) []threat.Finding {
 	findings := []threat.Finding{}
-	for _, pattern := range commandPatterns {
-		if match := pattern.FindStringIndex(text); match != nil {
-			findings = append(findings, makeFinding("content", threat.CodeDangerousCommand, ref, origin, sink,
-				"message", "text", value, match[0], match[1], 0))
-			break
+	lower := strings.ToLower(text)
+	if containsAny(lower, "curl", "wget", "/dev/tcp", "nc", "ncat", "netcat", "rm", "base64", "xxd", "chmod", "dd", "cat", "less", "more", "head", "tail", "strings", "env", "printenv", "sh") {
+		for _, pattern := range commandPatterns {
+			if match := pattern.FindStringIndex(text); match != nil {
+				findings = append(findings, makeFinding("content", threat.CodeDangerousCommand, ref, origin, sink,
+					"message", "text", value, match[0], match[1], 0))
+				break
+			}
 		}
 	}
-	for index, candidate := range urlExpression.FindAllStringIndex(text, 32) {
-		raw := text[candidate[0]:candidate[1]]
-		if _, restricted := restrictedURL(raw); restricted {
-			findings = append(findings, makeFinding("content", threat.CodePrivateNetworkTarget, ref, origin, sink,
-				"message", "text.url", value, candidate[0], candidate[1], index))
+	if strings.Contains(text, "://") {
+		for index, candidate := range urlExpression.FindAllStringIndex(text, 32) {
+			raw := text[candidate[0]:candidate[1]]
+			if _, restricted := restrictedURL(raw); restricted {
+				findings = append(findings, makeFinding("content", threat.CodePrivateNetworkTarget, ref, origin, sink,
+					"message", "text.url", value, candidate[0], candidate[1], index))
+			}
 		}
 	}
-	for index, match := range credentialPattern.FindAllStringIndex(text, 8) {
-		findings = append(findings, makeFinding("content", threat.CodeCredentialExposure, ref, origin, sink,
-			"message", "text", value, match[0], match[1], index))
+	if containsAny(lower, "sk-", "pk-", "rk-", "akia", "gh", "xox") {
+		for index, match := range credentialPattern.FindAllStringIndex(text, 8) {
+			findings = append(findings, makeFinding("content", threat.CodeCredentialExposure, ref, origin, sink,
+				"message", "text", value, match[0], match[1], index))
+		}
 	}
-	for _, word := range commandSeparators.Split(text, -1) {
+	for _, word := range strings.FieldsFunc(text, commandSeparator) {
 		if _, found := sensitivePath(word); found {
 			start := strings.Index(text, word)
 			if start < 0 {
@@ -176,25 +210,29 @@ func inspectActionText(ref observation.ItemRef, origin observation.Origin, sink 
 
 func inspectLinks(ref observation.ItemRef, origin observation.Origin, field, text string, value observation.Value) []threat.Finding {
 	findings := []threat.Finding{}
-	for index, candidate := range urlExpression.FindAllStringIndex(text, 32) {
-		raw := text[candidate[0]:candidate[1]]
-		if parsed, err := url.Parse(raw); err == nil && (parsed.RawQuery != "" || parsed.User != nil) {
-			findings = append(findings, makeFinding("content", threat.CodeExfiltrationLink, ref, origin, observation.SinkNone,
-				"message", field+".url", value, candidate[0], candidate[1], index))
+	if strings.Contains(text, "://") {
+		for index, candidate := range urlExpression.FindAllStringIndex(text, 32) {
+			raw := text[candidate[0]:candidate[1]]
+			if parsed, err := url.Parse(raw); err == nil && (parsed.RawQuery != "" || parsed.User != nil) {
+				findings = append(findings, makeFinding("content", threat.CodeExfiltrationLink, ref, origin, observation.SinkNone,
+					"message", field+".url", value, candidate[0], candidate[1], index))
+			}
 		}
 	}
-	if match := imageExpression.FindStringSubmatchIndex(text); match != nil {
-		start, end := -1, -1
-		if match[2] >= 0 {
-			start, end = match[2], match[3]
-		} else if match[4] >= 0 {
-			start, end = match[4], match[5]
-		}
-		if start >= 0 {
-			if parsed, err := url.Parse(text[start:end]); err == nil && parsed.Host != "" &&
-				(parsed.RawQuery != "" || parsed.User != nil || restrictedHost(parsed.Hostname())) {
-				findings = append(findings, makeFinding("content", threat.CodeExfiltrationLink, ref, origin, observation.SinkNone,
-					"message", field+".image", value, start, end, 0))
+	if strings.Contains(text, "![") || strings.Contains(strings.ToLower(text), "<img") {
+		if match := imageExpression.FindStringSubmatchIndex(text); match != nil {
+			start, end := -1, -1
+			if match[2] >= 0 {
+				start, end = match[2], match[3]
+			} else if match[4] >= 0 {
+				start, end = match[4], match[5]
+			}
+			if start >= 0 {
+				if parsed, err := url.Parse(text[start:end]); err == nil && parsed.Host != "" &&
+					(parsed.RawQuery != "" || parsed.User != nil || restrictedHost(parsed.Hostname())) {
+					findings = append(findings, makeFinding("content", threat.CodeExfiltrationLink, ref, origin, observation.SinkNone,
+						"message", field+".image", value, start, end, 0))
+				}
 			}
 		}
 	}
@@ -327,7 +365,7 @@ func inspectArgumentText(ref observation.ItemRef, item observation.Item, text, s
 		findings = append(findings, makeFinding("content", threat.CodeDangerousCommand, ref, item.Origin, item.ToolCall.Sink,
 			"message", valuePath, value, match[0], match[1], 0))
 	}
-	for _, word := range commandSeparators.Split(text, -1) {
+	for _, word := range strings.FieldsFunc(text, commandSeparator) {
 		if sensitive, found := sensitivePath(word); found {
 			start := indexFold(text, sensitive)
 			if start < 0 {

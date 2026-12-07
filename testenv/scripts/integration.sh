@@ -22,3 +22,4 @@ if [ "$exists" != "1" ]; then
 fi
 
 SAFEAGENT_TEST_DATABASE="$database" go test -tags integration -count=1 ./internal/storage/repository/
+SAFEAGENT_TEST_DATABASE="$database" go test -tags integration -count=1 ./internal/pipeline/

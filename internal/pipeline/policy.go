@@ -4,13 +4,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 	"github.com/yv1ing/SafeAgent/internal/policy"
 	security "github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/threat"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 // evaluateRequest runs the ingress gate: the schema and content detectors, then request-phase rules.
@@ -96,7 +96,7 @@ func (state *call) vetoToolCall(trace *observation.Trace, tool observation.ToolC
 	}
 	threshold := state.pipeline.veto.Threshold(state.ctx, state.identity.Project.ID)
 	if (!answer.ConfidenceKnown || answer.Confidence >= 0.5) && answer.Probability < threshold {
-		checks := []trajectory.Check{{
+		checks := []ledger.Check{{
 			ID: "decision_model", Kind: "semantic", Status: "finding", Code: threat.CodeDecisionModelVeto,
 			Origin: string(observation.OriginEnvironment), Sink: string(tool.Sink),
 			Severity: threat.SeverityHigh, Confidence: answer.Confidence,
@@ -109,7 +109,7 @@ func (state *call) vetoToolCall(trace *observation.Trace, tool observation.ToolC
 	return nil
 }
 
-func (state *call) gateFailure(gate, phase, detail string, checks []trajectory.Check) *model.Error {
+func (state *call) gateFailure(gate, phase, detail string, checks []ledger.Check) *model.Error {
 	if state.compiled.HasBlockingRule(phase) {
 		state.recorder.GateDecision(gate, "block", true, phase == policy.PhaseRequest || phase == policy.PhaseToolResult, "guard_unavailable", threat.CodeAnalysisIncomplete, threat.SeverityHigh, "the safety check could not complete", checks)
 		return blocked("guard_unavailable", "The safety check could not complete, so the request was blocked.", http.StatusServiceUnavailable)
@@ -123,7 +123,7 @@ func (state *call) recordRedactionBlock(code, reason string) {
 	state.recorder.GateDecision("ingress", "block", true, true, code, code, threat.SeverityHigh, reason, nil)
 }
 
-func (state *call) recordGate(gate string, decision policy.DecisionResult, blockedCall, terminal bool, checks []trajectory.Check) {
+func (state *call) recordGate(gate string, decision policy.DecisionResult, blockedCall, terminal bool, checks []ledger.Check) {
 	metrics.GateDecisions.Inc()
 	severity := decision.Severity
 	if severity == "" {
@@ -132,14 +132,14 @@ func (state *call) recordGate(gate string, decision policy.DecisionResult, block
 	state.recorder.GateDecision(gate, decision.Action, blockedCall, terminal, decision.RuleID, decision.RuleID, severity, decision.Reason, checks)
 }
 
-func checksFromFindings(findings []threat.Finding) []trajectory.Check {
-	checks := make([]trajectory.Check, 0, len(findings))
+func checksFromFindings(findings []threat.Finding) []ledger.Check {
+	checks := make([]ledger.Check, 0, len(findings))
 	for _, finding := range findings {
 		detail := ""
 		if len(finding.Evidence) > 0 {
 			detail = finding.Evidence[0].Quote
 		}
-		checks = append(checks, trajectory.Check{
+		checks = append(checks, ledger.Check{
 			ID: finding.Fingerprint, Kind: "deterministic", Status: "finding", Code: finding.Code,
 			Origin: string(finding.Origin), Sink: string(finding.Sink),
 			Severity: finding.Severity, Confidence: finding.Confidence, Detail: detail,
@@ -156,7 +156,7 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 	if !tool.Sink.HasSideEffect() || state.pipeline.settings.AutoApproveTools {
 		return nil
 	}
-	current, err := state.pipeline.repository.TrajectoryState(state.ctx, state.identity.Project.ID, state.record.TrajectoryID)
+	current, err := state.pipeline.repository.InstanceState(state.ctx, state.identity.Project.ID, state.instanceID)
 	if err != nil {
 		state.pipeline.logger.Error("approval state could not be read", "call", state.record.ID, "error", err)
 		return internal("approval_unavailable", "The approval state is unavailable.")
@@ -190,7 +190,7 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 	case !untrusted && privatePublic:
 		code, reason = "private_to_public_sink", "private or identity content reached a public sink"
 	case !untrusted:
-		code, reason = "coverage_below_threshold", "trajectory coverage is below the configured threshold"
+		code, reason = "coverage_below_threshold", "task coverage is below the configured threshold"
 	}
 	return state.requireApproval(current, invocationHash, code, reason, checksFromFindings(state.findings))
 }
@@ -211,7 +211,7 @@ func (state *call) inputPrivateToPublic(current *security.State, tool observatio
 	}
 	for _, id := range state.recorder.InputSegments(tool.Arguments.Raw, target) {
 		label := current.Label(id)
-		if label.Integrity != trajectory.IntegrityUntrusted && security.ConfidentialityAtLeast(label.Confidentiality, trajectory.ConfidentialityPrivate) {
+		if label.Integrity != ledger.IntegrityUntrusted && security.ConfidentialityAtLeast(label.Confidentiality, ledger.ConfidentialityPrivate) {
 			return true
 		}
 	}
@@ -220,14 +220,14 @@ func (state *call) inputPrivateToPublic(current *security.State, tool observatio
 
 func (state *call) inputUntrusted(current *security.State) bool {
 	for _, id := range state.recorder.ToolResultSegments() {
-		if current.Label(id).Integrity == trajectory.IntegrityUntrusted {
+		if current.Label(id).Integrity == ledger.IntegrityUntrusted {
 			return true
 		}
 	}
 	return false
 }
 
-func (state *call) requireApproval(current *security.State, invocationHash, code, reason string, checks []trajectory.Check) *model.Error {
+func (state *call) requireApproval(current *security.State, invocationHash, code, reason string, checks []ledger.Check) *model.Error {
 	if _, found := pendingApproval(current, invocationHash, time.Now().UTC()); !found {
 		state.recorder.RequestApproval(state.recorder.CurrentAction(), invocationHash, reason)
 	}
@@ -246,10 +246,10 @@ func toolCapability(tool observation.ToolCall) string {
 	return tool.Name
 }
 
-// invocationHash binds an approval to the tenant and trajectory that requested it. Without the two
-// prefixes an approval issued in one trajectory could authorize the same tool call in another.
-func invocationHash(agentKeyID, trajectoryID, name, arguments, target string) string {
-	return trajectory.ContentHash([]byte(agentKeyID + "\x00" + trajectoryID + "\x00" + name + "\x00" + arguments + "\x00" + target))
+// invocationHash binds an approval to the tenant and task that requested it. Without the two
+// prefixes an approval issued in one task could authorize the same tool call in another.
+func invocationHash(agentKeyID, taskID, name, arguments, target string) string {
+	return ledger.ContentHash([]byte(agentKeyID + "\x00" + taskID + "\x00" + name + "\x00" + arguments + "\x00" + target))
 }
 
 func (state *call) toolInvocationHash(tool observation.ToolCall) string {
@@ -257,7 +257,7 @@ func (state *call) toolInvocationHash(tool observation.ToolCall) string {
 	if tool.TargetShown.Kind != "" {
 		target = tool.TargetShown.Value
 	}
-	return invocationHash(state.identity.AgentKey.ID, state.record.TrajectoryID, tool.Name, tool.Arguments.Raw, target)
+	return invocationHash(state.identity.AgentKey.ID, state.taskID, tool.Name, tool.Arguments.Raw, target)
 }
 
 func grantedApproval(current *security.State, invocationHash string, now time.Time) (security.Approval, bool) {

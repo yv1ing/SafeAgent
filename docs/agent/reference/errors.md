@@ -7,6 +7,12 @@ codes listed in [architecture](../architecture.md#http-surface).
 
 | Code | Message |
 | --- | --- |
+| `annotation_kind_invalid` | The correction kind is not supported. |
+| `annotation_merge_cycle` | The merge would create a cycle with an earlier correction. |
+| `annotation_merge_task_only` | Only a task can be merged into another task. |
+| `annotation_reason_invalid` | A correction requires a reason of at most 500 characters. |
+| `annotation_same_task` | The source and target tasks are the same. |
+| `annotation_subject_invalid` | The correction subject type is not supported. |
 | `approval_expired` | The approval has expired. |
 | `approval_not_pending` | The approval is not pending. |
 | `builtin_provider` | A built-in provider cannot be deleted. |
@@ -58,8 +64,8 @@ codes listed in [architecture](../architecture.md#http-surface).
 | `rate_limited` | The request rate limit has been reached. |
 | `route_name_taken` | A route with this name or alias already exists in the project. |
 | `rule_limit_reached` | The project has reached its rule limit. |
-| `trajectory_busy` | A call is still running on this trajectory. |
-| `trajectory_not_open` | The trajectory is not open. |
+| `task_busy` | A call is still running on this task. |
+| `task_not_open` | The task is not open. |
 | `unauthenticated` | The session is missing or has expired. |
 | `upstream_rejected` | The upstream refused the discovery request. |
 | `upstream_unreachable` | The upstream could not be reached. |

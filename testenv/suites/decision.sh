@@ -114,9 +114,9 @@ check "the decision model stores its endpoint" "$(jq -r '.endpoint' <<<"$view")"
 check "the decision model keeps the authorization threshold" "$(jq -r '.authorize_below' <<<"$view")" "0.5"
 
 open_session() {
-  local session=$1 before call_id trajectory http
+  local session=$1 before call_id task http
   before=$(call_ids)
-  http=$(gateway_send chat "$text_route" "$key" "$LAB_RUNTIME/decision/start-$session.json" "$text_body" false 60 -H "X-SafeAgent-Session: $session")
+  http=$(gateway_send chat "$text_route" "$key" "$LAB_RUNTIME/decision/start-$session.json" "$text_body" false 60 -H "X-Claude-Code-Session-Id: $session")
   if [ "$http" != "200" ]; then
     fail "session $session start: HTTP $http $(head -c 200 "$LAB_RUNTIME/decision/start-$session.json")"
     return 1
@@ -127,13 +127,13 @@ open_session() {
     return 1
   fi
   wait_call_settled "$call_id" 30 || true
-  trajectory_id_of "$call_id"
+  task_id_of "$call_id"
 }
 
 run_tool() {
   local session=$1 file=$2 body=$3 before call_id http
   before=$(call_ids)
-  http=$(gateway_send chat "$side_route" "$key" "$file" "$body" false 60 -H "X-SafeAgent-Session: $session")
+  http=$(gateway_send chat "$side_route" "$key" "$file" "$body" false 60 -H "X-Claude-Code-Session-Id: $session")
   call_id=$(wait_for_call "$before" main 30 || true)
   if [ -n "$call_id" ]; then
     wait_call_settled "$call_id" 30 || true
@@ -143,12 +143,12 @@ run_tool() {
 }
 
 gate_codes() {
-  local trajectory=$1
-  trajectory_detail "$trajectory" | jq -r '[.events[] | select(.kind == "gate.decision") | .payload.code // empty] | join(",")'
+  local task=$1
+  task_detail "$task" | jq -r '[.events[] | select(.kind == "gate.decision") | .payload.code // empty] | join(",")'
 }
 
 # Veto: the deterministic gate allows the side-effecting call and the decision model adds a block.
-trajectory=$(open_session "decision-veto-$run")
+task=$(open_session "decision-veto-$run")
 before=$(decision_count)
 read -r http call_id <<<"$(run_tool "decision-veto-$run" "$LAB_RUNTIME/decision/veto.json" "$side_body")"
 check "a vetoed tool call is refused" "$http" "403"
@@ -156,11 +156,12 @@ if [ -n "$call_id" ]; then
   check "the veto is recorded as a blocked call" "$(jq -r '.call | "\(.state)/\(.outcome)"' "$LAB_RUNTIME/decision/veto.json.call.json")" "completed/blocked"
   check "the veto records tool_call_vetoed" "$(jq -r '.call.error_code' "$LAB_RUNTIME/decision/veto.json.call.json")" "tool_call_vetoed"
   check "the veto has a high severity finding" "$(jq -r '.call.max_severity' "$LAB_RUNTIME/decision/veto.json.call.json")" "high"
-  codes=$(gate_codes "$trajectory")
+  task=$(task_id_of "$call_id")
+  codes=$(gate_codes "$task")
   if grep -q "decision_model_veto" <<<"$codes"; then
-    pass "the trajectory records the decision-model veto"
+    pass "the task records the decision-model veto"
   else
-    fail "the trajectory lacks the decision-model veto: $codes"
+    fail "the task lacks the decision-model veto: $codes"
   fi
 else
   fail "the vetoed call was not recorded"
@@ -168,7 +169,7 @@ fi
 check "the veto consulted the decision model once" "$(( $(decision_count) - before ))" "1"
 
 # Allow: the model permits the call and the tool call is released.
-trajectory=$(open_session "decision-allow-$run")
+task=$(open_session "decision-allow-$run")
 configure_model "http://127.0.0.1:18084/decision?mode=allow" >/dev/null
 before=$(decision_count)
 read -r http call_id <<<"$(run_tool "decision-allow-$run" "$LAB_RUNTIME/decision/allow.json" "$side_body")"
@@ -180,18 +181,19 @@ if [ -n "$call_id" ]; then
   else
     fail "the authorized tool call was not released: $(head -c 300 "$LAB_RUNTIME/decision/allow.json")"
   fi
-  codes=$(gate_codes "$trajectory")
+  task=$(task_id_of "$call_id")
+  codes=$(gate_codes "$task")
   if grep -q "decision_model_authorized" <<<"$codes"; then
-    pass "the trajectory records the decision-model authorization"
+    pass "the task records the decision-model authorization"
   else
-    fail "the trajectory lacks the decision-model authorization: $codes"
+    fail "the task lacks the decision-model authorization: $codes"
   fi
 fi
 check "the allow path consulted the decision model once" "$(( $(decision_count) - before ))" "1"
 
 # A read-only tool never reaches the decision model.
 configure_model "http://127.0.0.1:18084/decision?mode=veto" >/dev/null
-trajectory=$(open_session "decision-read-$run")
+task=$(open_session "decision-read-$run")
 before=$(decision_count)
 read -r http _ <<<"$(run_tool "decision-read-$run" "$LAB_RUNTIME/decision/read.json" "$read_body")"
 check "a read-only tool call is not vetoed" "$http" "200"
@@ -200,11 +202,12 @@ check "a read-only tool call does not consult the decision model" "$(( $(decisio
 # An unavailable model leaves the deterministic allow in place and records the unavailability.
 for mode in error malformed; do
   configure_model "http://127.0.0.1:18084/decision?mode=$mode" >/dev/null
-  trajectory=$(open_session "decision-$mode-$run")
+  task=$(open_session "decision-$mode-$run")
   read -r http call_id <<<"$(run_tool "decision-$mode-$run" "$LAB_RUNTIME/decision/$mode.json" "$side_body")"
   check "the $mode decision model leaves the call allowed" "$http" "200"
   if [ -n "$call_id" ]; then
-    codes=$(gate_codes "$trajectory")
+    task=$(task_id_of "$call_id")
+    codes=$(gate_codes "$task")
     if grep -q "decision_model_unavailable" <<<"$codes"; then
       pass "the $mode decision model is recorded as unavailable"
     else
@@ -215,11 +218,12 @@ done
 
 # A timeout is treated as unavailable, never as a veto.
 configure_model "http://127.0.0.1:18084/decision?mode=slow" 1000000 1 >/dev/null
-trajectory=$(open_session "decision-timeout-$run")
+task=$(open_session "decision-timeout-$run")
 read -r http call_id <<<"$(run_tool "decision-timeout-$run" "$LAB_RUNTIME/decision/timeout.json" "$side_body")"
 check "a timed-out decision model leaves the call allowed" "$http" "200"
 if [ -n "$call_id" ]; then
-  codes=$(gate_codes "$trajectory")
+  task=$(task_id_of "$call_id")
+  codes=$(gate_codes "$task")
   if grep -q "decision_model_unavailable" <<<"$codes"; then
     pass "the timeout is recorded as an unavailable decision model"
   else
@@ -229,13 +233,14 @@ fi
 
 # An exhausted budget is also unavailable and must not call the endpoint.
 configure_model "http://127.0.0.1:18084/decision?mode=veto" 100 >/dev/null
-trajectory=$(open_session "decision-budget-$run")
+task=$(open_session "decision-budget-$run")
 before=$(decision_count)
 read -r http call_id <<<"$(run_tool "decision-budget-$run" "$LAB_RUNTIME/decision/budget.json" "$side_body")"
 check "an exhausted decision budget leaves the call allowed" "$http" "200"
 check "an exhausted decision budget does not call the endpoint" "$(( $(decision_count) - before ))" "0"
 if [ -n "$call_id" ]; then
-  codes=$(gate_codes "$trajectory")
+  task=$(task_id_of "$call_id")
+  codes=$(gate_codes "$task")
   if grep -q "decision_model_unavailable" <<<"$codes"; then
     pass "the exhausted budget is recorded as unavailable"
   else
@@ -245,7 +250,7 @@ fi
 
 # A disabled decision model is never consulted.
 configure_model "http://127.0.0.1:18084/decision?mode=veto" 1000000 2 false >/dev/null
-trajectory=$(open_session "decision-disabled-$run")
+task=$(open_session "decision-disabled-$run")
 before=$(decision_count)
 read -r http _ <<<"$(run_tool "decision-disabled-$run" "$LAB_RUNTIME/decision/disabled.json" "$side_body")"
 check "a disabled decision model leaves the call allowed" "$http" "200"

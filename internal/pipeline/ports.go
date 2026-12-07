@@ -5,20 +5,25 @@ import (
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/decision"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
-// Repository is the persistence the pipeline needs. The only write model is the trajectory log;
-// calls are projections created by the repository.
+// Repository is the persistence the pipeline needs. The only write model is the ledger;
+// calls and tasks are projections created by the repository.
 type Repository interface {
-	EnsureTrajectory(ctx context.Context, projectID, agentKeyID, sessionID, goal string) (*entity.TrajectorySummary, error)
-	Append(ctx context.Context, batch trajectory.Batch) (repository.AppendResult, error)
-	SegmentContent(ctx context.Context, trajectoryID, segmentID string) ([]byte, string, error)
-	TrajectoryState(ctx context.Context, projectID, trajectoryID string) (*state.State, error)
+	EnsureAssignment(ctx context.Context, projectID, agentKeyID string, resolution lineage.Resolution, definition entity.AgentDefinition, goal string) (*repository.Assignment, error)
+	Append(ctx context.Context, batch ledger.Batch) (repository.AppendResult, error)
+	SegmentContent(ctx context.Context, projectID, segmentID string) ([]byte, string, error)
+	SegmentContents(ctx context.Context, projectID string, segmentIDs []string) (map[string][]byte, error)
+	InstanceState(ctx context.Context, projectID, instanceID string) (*state.State, error)
+	CandidateCalls(ctx context.Context, projectID, agentKeyID string, fingerprints []string, before time.Time, limit int) ([]entity.Call, error)
+	Task(ctx context.Context, projectID, taskID string) (*entity.Task, error)
+	ToolCallByToolCall(ctx context.Context, projectID, taskID, toolCallID string) (*entity.ToolCall, error)
 
 	AgentKeyByHash(ctx context.Context, hash string) (*entity.AgentKey, error)
 	TouchAgentKey(ctx context.Context, id string)
@@ -38,7 +43,7 @@ type Repository interface {
 	CallByToolCall(ctx context.Context, projectID, agentKeyID, toolCallID string) (*entity.Call, error)
 	CallByConversationHash(ctx context.Context, agentKeyID, hash string) (*entity.Call, error)
 	CallChain(ctx context.Context, callID string) ([]entity.Call, error)
-	EventsOfCalls(ctx context.Context, projectID string, callIDs []string) ([]trajectory.Event, error)
+	EventsOfCalls(ctx context.Context, projectID string, callIDs []string) ([]ledger.Event, error)
 }
 
 type Identity struct {

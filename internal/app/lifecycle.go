@@ -71,7 +71,10 @@ func Run(ctx context.Context, configuration config.Config, database *repository.
 	var background sync.WaitGroup
 	background.Add(2)
 	go func() { defer background.Done(); monitorLease(workers, lease, stop) }()
-	go func() { defer background.Done(); maintain(workers, database, configuration.OperationLogDays) }()
+	go func() {
+		defer background.Done()
+		maintain(workers, database, configuration.OperationLogDays, configuration.TaskIdleSeconds)
+	}()
 
 	drained := make(chan struct{})
 	go func() {
@@ -122,12 +125,14 @@ func monitorLease(ctx context.Context, owner leaseOwner, stop context.CancelFunc
 	}
 }
 
-func maintain(ctx context.Context, database *repository.Store, operationLogDays int) {
+func maintain(ctx context.Context, database *repository.Store, operationLogDays, taskIdleSeconds int) {
 	prune := time.NewTicker(time.Minute)
 	defer prune.Stop()
 	rollup := time.NewTicker(5 * time.Minute)
 	defer rollup.Stop()
-	pruneNow, rollupNow := true, true
+	idle := time.NewTicker(5 * time.Second)
+	defer idle.Stop()
+	pruneNow, rollupNow, idleNow := true, true, true
 	for {
 		if pruneNow {
 			if err := database.Prune(ctx, operationLogDays); err != nil && ctx.Err() == nil {
@@ -141,6 +146,12 @@ func maintain(ctx context.Context, database *repository.Store, operationLogDays 
 			}
 			rollupNow = false
 		}
+		if idleNow {
+			if _, err := database.CloseIdleTasks(ctx, time.Duration(taskIdleSeconds)*time.Second); err != nil && ctx.Err() == nil {
+				slog.Error("idle task closure failed", "error_class", "database")
+			}
+			idleNow = false
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -148,6 +159,8 @@ func maintain(ctx context.Context, database *repository.Store, operationLogDays 
 			pruneNow = true
 		case <-rollup.C:
 			rollupNow = true
+		case <-idle.C:
+			idleNow = true
 		}
 	}
 }

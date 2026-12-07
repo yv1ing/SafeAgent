@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 )
 
 func clone(state *State) *State {
@@ -23,10 +23,6 @@ func clone(state *State) *State {
 	clone.Actions = make(map[string]Action, len(state.Actions))
 	for key, value := range state.Actions {
 		clone.Actions[key] = value
-	}
-	clone.Memories = make(map[string]Memory, len(state.Memories))
-	for key, value := range state.Memories {
-		clone.Memories[key] = value
 	}
 	clone.DeletedResponses = make(map[string]bool, len(state.DeletedResponses))
 	for key, value := range state.DeletedResponses {
@@ -57,11 +53,11 @@ func mergeLabel(state *State, segment, integrity, confidentiality string) {
 // of enumerating values, so a stricter label can never be read as weaker.
 func IntegrityRank(value string) int {
 	switch value {
-	case trajectory.IntegrityUntrusted:
+	case ledger.IntegrityUntrusted:
 		return 3
-	case trajectory.IntegrityUnknown:
+	case ledger.IntegrityUnknown:
 		return 2
-	case trajectory.IntegrityTrusted:
+	case ledger.IntegrityTrusted:
 		return 1
 	}
 	return 0
@@ -70,11 +66,11 @@ func IntegrityRank(value string) int {
 // ConfidentialityRank returns the monotonic rank of a confidentiality label.
 func ConfidentialityRank(value string) int {
 	switch value {
-	case trajectory.ConfidentialityUserIdentity:
+	case ledger.ConfidentialityUserIdentity:
 		return 3
-	case trajectory.ConfidentialityPrivate:
+	case ledger.ConfidentialityPrivate:
 		return 2
-	case trajectory.ConfidentialityPublic:
+	case ledger.ConfidentialityPublic:
 		return 1
 	}
 	return 0
@@ -87,7 +83,7 @@ func ConfidentialityAtLeast(value, threshold string) bool {
 
 func grantCapability(state *State, capability Capability) {
 	for _, existing := range state.Capabilities {
-		if existing.ID == capability.ID && existing.Delegated == capability.Delegated && existing.ChildTrajectory == capability.ChildTrajectory {
+		if existing.ID == capability.ID && existing.Delegated == capability.Delegated && existing.ChildInstance == capability.ChildInstance {
 			return
 		}
 	}
@@ -121,7 +117,7 @@ func (state *State) CoverageForCall(callID string) float64 {
 	return math.Max(0, math.Min(1, float64(state.Observed)/float64(expected)))
 }
 
-func eventLabel(labels []trajectory.LabelRef, segment, integrity, confidentiality string) (string, string) {
+func eventLabel(labels []ledger.LabelRef, segment, integrity, confidentiality string) (string, string) {
 	for _, label := range labels {
 		if label.Segment == segment {
 			return label.Integrity, label.Confidentiality
@@ -149,11 +145,11 @@ func Hash(current *State) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	canonical, err := trajectory.Canonicalize(payload)
+	canonical, err := ledger.Canonicalize(payload)
 	if err != nil {
 		return "", err
 	}
-	return trajectory.ContentHash(canonical), nil
+	return ledger.ContentHash(canonical), nil
 }
 
 func (state *State) Label(segment string) Label { return state.Labels[segment] }

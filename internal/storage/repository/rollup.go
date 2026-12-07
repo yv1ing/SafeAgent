@@ -37,7 +37,7 @@ func (store *Store) rollupTraffic(ctx context.Context, size, interval string, si
 		// (bucket, project) that still has calls before inserting the fresh aggregation.
 		if _, err := tx.NewRaw(`DELETE FROM traffic_rollups t USING (
 				SELECT DISTINCT date_bin(?::interval, created_at, `+rollupOrigin+`) AS bucket_start, project_id
-				FROM calls WHERE lane = 'main' AND created_at >= ?
+				FROM model_calls WHERE lane = 'main' AND created_at >= ?
 			) active
 			WHERE t.bucket_size = ? AND t.bucket_start = active.bucket_start AND t.project_id = active.project_id`,
 			interval, since, size).Exec(ctx); err != nil {
@@ -51,7 +51,7 @@ func (store *Store) rollupTraffic(ctx context.Context, size, interval string, si
 				COALESCE(sum(input_tokens), 0), COALESCE(sum(output_tokens), 0),
 				COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_milliseconds) FILTER (WHERE duration_milliseconds > 0), 0)::bigint,
 				COALESCE(sum(redaction_values), 0)
-			FROM calls WHERE lane = 'main' AND created_at >= ? GROUP BY 1, 3, 4, 5
+			FROM model_calls WHERE lane = 'main' AND created_at >= ? GROUP BY 1, 3, 4, 5
 			ON CONFLICT (bucket_start, bucket_size, project_id, channel_id, model) DO UPDATE
 			SET calls = EXCLUDED.calls, errors = EXCLUDED.errors, blocked = EXCLUDED.blocked,
 				input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
@@ -102,7 +102,7 @@ func (store *Store) TrafficSeries(ctx context.Context, projectIDs []string, buck
 				COALESCE(sum(input_tokens), 0) AS input_tokens, COALESCE(sum(output_tokens), 0) AS output_tokens,
 				COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_milliseconds) FILTER (WHERE duration_milliseconds > 0), 0)::bigint AS duration_p95_max,
 				COALESCE(sum(redaction_values), 0) AS redaction_values
-			FROM calls WHERE project_id IN (?) AND lane = 'main'
+			FROM model_calls WHERE project_id IN (?) AND lane = 'main'
 				AND created_at >= date_bin(make_interval(secs => ?), ?::timestamptz, `+rollupOrigin+`)
 				AND created_at < ?
 			GROUP BY 1

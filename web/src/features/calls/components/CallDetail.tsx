@@ -59,13 +59,13 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
               <OutcomeBadge outcome={call.outcome} />
               {call.error_code && <Badge tone="danger">{call.error_code}</Badge>}
             </div>
-            {call.trajectory_id && (
+            {call.task_id && (
               <Link
                 className="text-xs text-accent hover:underline"
-                to="/projects/$projectId/trajectories/$trajectoryId"
-                params={{ projectId, trajectoryId: call.trajectory_id }}
+                to="/projects/$projectId/tasks/$taskId"
+                params={{ projectId, taskId: call.task_id }}
               >
-                {interpolate(t.trajectory.title, { id: shortId(call.trajectory_id) })}
+                {interpolate(t.task.title, { id: shortId(call.task_id) })}
               </Link>
             )}
             <Card>

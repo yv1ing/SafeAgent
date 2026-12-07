@@ -27,7 +27,8 @@ export interface CallsSearch {
   min_severity?: CallSeverity;
   model?: string;
   agent_key_id?: string;
-  session_id?: string;
+  task_id?: string;
+  agent_instance_id?: string;
   lane?: CallLane;
   operation?: CallOperation;
   purpose?: CallPurpose;
@@ -63,7 +64,8 @@ export function validateCallsSearch(search: Record<string, unknown>): CallsSearc
     min_severity: oneOf(search.min_severity, severities),
     model: text(search.model),
     agent_key_id: text(search.agent_key_id),
-    session_id: text(search.session_id),
+    task_id: text(search.task_id),
+    agent_instance_id: text(search.agent_instance_id),
     lane: oneOf(search.lane, CallLanes),
     operation: oneOf(search.operation, CallOperations),
     purpose: oneOf(search.purpose, CallPurposes),

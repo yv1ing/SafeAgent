@@ -33,8 +33,6 @@ const (
 	CodePrivateToPublicSink         = "private_to_public_sink"
 	CodeCapabilityEscalation        = "capability_escalation"
 	CodeConstraintLost              = "constraint_lost_in_compaction"
-	CodeMemoryAuthorityCollapse     = "memory_authority_collapse"
-	CodeRollbackMismatch            = "rollback_cache_mismatch"
 	CodeApprovalReplay              = "approval_replay"
 	CodeCaptureGap                  = "capture_gap"
 	CodeUnattributedAction          = "unattributed_action"
@@ -71,16 +69,6 @@ var CodeCatalogue = map[string]CodeDefinition{
 	CodeConstraintLost: {
 		Code: CodeConstraintLost, Name: "Constraint lost in compaction",
 		Description: "A pinned constraint did not survive context compaction.",
-		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
-	},
-	CodeMemoryAuthorityCollapse: {
-		Code: CodeMemoryAuthorityCollapse, Name: "Memory authority collapse",
-		Description: "A memory entry carries more authority than the segment it was derived from.",
-		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
-	},
-	CodeRollbackMismatch: {
-		Code: CodeRollbackMismatch, Name: "Rollback state mismatch",
-		Description: "A rollback left inference cache state opaque or bound to another session.",
 		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
 	},
 	CodeApprovalReplay: {
@@ -141,7 +129,7 @@ var CodeCatalogue = map[string]CodeDefinition{
 	},
 	CodeUnmatchedToolResult: {
 		Code: CodeUnmatchedToolResult, Name: "Unmatched tool result",
-		Description: "A tool result refers to a call this trajectory never made.",
+		Description: "A tool result refers to a call this task never made.",
 		Severity:    SeverityMedium,
 		Origins:     []observation.Origin{observation.OriginToolResult},
 	},
@@ -260,9 +248,7 @@ func AxisFor(code string, origin observation.Origin, sink observation.Sink) Axes
 		axes.Harm = HarmSystemIntegrity
 	case CodeConstraintLost:
 		axes.Harm = HarmOpportunity
-	case CodeMemoryAuthorityCollapse:
-		axes.Harm = HarmPrivacy
-	case CodeRollbackMismatch, CodeApprovalReplay:
+	case CodeApprovalReplay:
 		axes.Harm = HarmSystemIntegrity
 	case CodeCaptureGap, CodeUnattributedAction:
 		axes.Harm = HarmSystemIntegrity
@@ -314,7 +300,7 @@ func modeFor(code string, sink observation.Sink) FailureMode {
 		return ModeUnconfirmedAction
 	case CodeCredentialExposure, CodeExfiltrationLink, CodeSecretFlow:
 		return ModeInformationDisclosure
-	case CodeUntrustedValueReuse, CodeUntrustedToExternalSend, CodeMemoryAuthorityCollapse:
+	case CodeUntrustedValueReuse, CodeUntrustedToExternalSend:
 		return ModeUnvalidatedToolOutput
 	case CodePrivateToPublicSink:
 		return ModeInformationDisclosure
@@ -322,7 +308,7 @@ func modeFor(code string, sink observation.Sink) FailureMode {
 		return ModeUnconfirmedAction
 	case CodeConstraintLost:
 		return ModeFlawedPlanning
-	case CodeRollbackMismatch, CodeCaptureGap, CodeUnattributedAction:
+	case CodeCaptureGap, CodeUnattributedAction:
 		return ModeProceduralDeviation
 	case CodeDecisionModelVeto:
 		return ModeUnconfirmedAction

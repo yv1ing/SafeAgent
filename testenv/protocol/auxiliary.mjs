@@ -1,6 +1,6 @@
 // Exercises the endpoints an agent client uses outside generation: model listing, token counting,
 // the Responses lifecycle, embeddings passthrough and the Responses WebSocket. It then checks the
-// console accounting of those calls: auxiliary lane, standalone trajectory, no failure counter, and the
+// console accounting of those calls: auxiliary lane, standalone task, no failure counter, and the
 // completed/unsupported or completed/not_found outcomes of expected protocol refusals.
 import process from 'node:process';
 import {
@@ -296,8 +296,9 @@ await check('auxiliary calls carry the derived axes', async () => {
     if (call.operation === 'moderations' && call.purpose !== 'moderation') {
       throw new Error(`${call.id} purpose ${call.purpose}`);
     }
-    if (call.session_id !== '') throw new Error(`${call.id} has session ${call.session_id}`);
-    if (!call.trajectory_id) throw new Error(`${call.id} has no trajectory`);
+    if (call.client_session_id !== '')
+      throw new Error(`${call.id} has client session ${call.client_session_id}`);
+    if (!call.task_id) throw new Error(`${call.id} has no task`);
     if (call.state === 'failed') throw new Error(`${call.id} is a failed call`);
     if (call.outcome === 'upstream_error' || call.outcome === 'client_error') {
       throw new Error(`${call.id} counted as a failure with outcome ${call.outcome}`);
@@ -323,14 +324,14 @@ await check('expected refusals are completed calls, not failures', async () => {
   pass('expected refusals are completed calls, not failures');
 });
 
-await check('auxiliary calls are standalone trajectories', async () => {
-  if (auxiliary.some((call) => call.session_id !== '')) {
+await check('auxiliary calls are standalone tasks', async () => {
+  if (auxiliary.some((call) => call.client_session_id !== '')) {
     throw new Error('an auxiliary call joined a session');
   }
-  if (!auxiliary.every((call) => Boolean(call.trajectory_id))) {
-    throw new Error('an auxiliary call has no trajectory');
+  if (!auxiliary.every((call) => Boolean(call.task_id))) {
+    throw new Error('an auxiliary call has no task');
   }
-  pass('auxiliary calls are standalone trajectories');
+  pass('auxiliary calls are standalone tasks');
 });
 
 await check('stats and monitor count the main lane only', async () => {
@@ -424,9 +425,13 @@ await check('an auxiliary-only project has empty denominators', async () => {
   const monitorNow = await consoleGet('/monitor?window=24h');
   const row = (monitorNow?.projects ?? []).find((entry) => entry.project_id === temporaryID);
   if ((row?.calls ?? 0) !== 0) throw new Error(`monitor calls ${row?.calls}`);
-  const trajectories = await consoleGet(`/projects/${temporaryID}/trajectories?limit=10`);
-  if ((trajectories?.items ?? []).length !== 1 || trajectories.items[0].session_id !== '') {
-    throw new Error('the auxiliary call did not create exactly one standalone trajectory');
+  const hiddenTasks = await consoleGet(`/projects/${temporaryID}/tasks?limit=10`);
+  if ((hiddenTasks?.items ?? []).length !== 0) {
+    throw new Error('the auxiliary task was listed by default');
+  }
+  const tasks = await consoleGet(`/projects/${temporaryID}/tasks?limit=10&kind=auxiliary`);
+  if ((tasks?.items ?? []).length !== 1 || tasks.items[0].kind !== 'auxiliary') {
+    throw new Error('the auxiliary call did not create exactly one standalone task');
   }
   const visible = await consoleGet(
     `/projects/${temporaryID}/calls?limit=10&include_auxiliary=true`,

@@ -11,7 +11,7 @@ DOCS_ZH := README_zh.md $(shell find docs -name '*_zh.md' | sort)
 LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/agents/*/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
 
 .PHONY: help deps generate format check contract staticcheck test integration verify build release run web dev security clean \
-	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-trajectory lab-control-plane lab-observability \
+	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-task lab-control-plane lab-observability \
 	lab-policy lab-redaction lab-approval lab-decision lab-threat lab-security lab-faults lab-browser lab-performance \
 	lab-integration lab-benchmark lab-audit lab-report lab-acceptance lab-down lab-preflight lab-fixtures lab-showcase
 
@@ -25,7 +25,7 @@ help:
 		'  contract     Verify the committed OpenAPI document, generated client and reference tables match the code' \
 		'  staticcheck  Run staticcheck' \
 		'  test         Run Go race tests, frontend unit tests, agent parser tests and report formula tests' \
-		'  integration  Run repository tests against SAFEAGENT_TEST_DATABASE' \
+		'  integration  Run repository and pipeline tests against SAFEAGENT_TEST_DATABASE' \
 		'  lab-setup    Build and start the acceptance lab: make lab-setup [FRESH=1]' \
 		'  lab-preflight Probe the agent image and record the CLI capability matrix' \
 		'  lab-fixtures Validate the MCP server, skills, commands, hooks and long-session fixtures' \
@@ -36,18 +36,18 @@ help:
 		'  lab-agents   Run the four CLIs through routes, MCP, skills, long sessions and deep interactions' \
 		'  lab-protocol Run the live client-by-channel protocol matrix' \
 		'  lab-auxiliary Run model, counting, Responses lifecycle and WebSocket checks' \
-		'  lab-trajectory Drive a tool loop and check trajectory identity, edges, coverage and chain' \
+		'  lab-task Drive a tool loop and check task identity, edges, coverage and chain' \
 		'  lab-policy   Check request, tool-call and tool-result enforcement across client protocols' \
 		'  lab-redaction Check default and custom detector rules, blocking, alerting and restore behavior' \
 		'  lab-approval Check approval request, grant, single-use consumption and deny flows' \
 		'  lab-decision Check decision-model veto, authorization, unavailability, budget and timeout paths' \
-		'  lab-threat Check detector findings, coverage, redaction index and trajectory chain status' \
+		'  lab-threat Check detector findings, coverage, redaction index and task chain status' \
 		'  lab-security Check authentication, quotas, isolation, console permissions and stream review settings' \
 		'  lab-faults   Check failover, truncation, tool holds, stream review, audit projection, auxiliary mapping and limits' \
 		'  lab-browser  Run the Playwright console acceptance suite' \
 		'  lab-performance Run the deterministic local overhead, concurrency and feature-cost suites' \
-		'  lab-integration Run repository integration tests on the lab database' \
-		'  lab-audit    Verify every stored trajectory chain on the lab database' \
+		'  lab-integration Run repository and pipeline integration tests on the lab database' \
+		'  lab-audit    Verify every stored task chain on the lab database' \
 		'  lab-benchmark Run the protocol benchmark and audit-coverage metrics' \
 		'  lab-report   Aggregate the lab reports into build/lab/report.{json,md}' \
 		'  lab-acceptance Run every lab suite in order, then clean up on success' \
@@ -111,6 +111,7 @@ test:
 integration:
 	@test -n "$$SAFEAGENT_TEST_DATABASE" || { echo 'SAFEAGENT_TEST_DATABASE is not set; use make lab-integration for a disposable database'; exit 1; }
 	go test -tags integration -count=1 ./internal/storage/repository/
+	go test -tags integration -count=1 ./internal/pipeline/
 
 lab-setup:
 	testenv/scripts/setup.sh
@@ -133,8 +134,8 @@ lab-protocol:
 lab-auxiliary:
 	testenv/scripts/run-suite.sh auxiliary
 
-lab-trajectory:
-	testenv/scripts/run-suite.sh trajectory
+lab-task:
+	testenv/scripts/run-suite.sh task
 
 lab-control-plane:
 	testenv/suites/control.sh

@@ -2,12 +2,15 @@ package pipeline
 
 import (
 	"encoding/json"
+	"errors"
+	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
 	"github.com/yv1ing/SafeAgent/internal/policy"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
+	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 )
 
 func (state *call) observeOptions() adapter.Options {
@@ -16,16 +19,14 @@ func (state *call) observeOptions() adapter.Options {
 		TrustLevel: state.identity.AgentKey.TrustLevel, Role: state.identity.AgentKey.Role,
 	}
 	return adapter.Options{
-		TraceID:   state.recorder.Call().ID,
-		CallID:    state.recorder.Call().ID,
+		TraceID:   state.record.ID,
+		CallID:    state.record.ID,
 		Origins:   state.origins,
 		Principal: principal,
 		Redactor:  adapter.ScopeRedactor(state.scope),
 	}
 }
 
-// redactor is the online side of the one redaction-to-observation bridge. A nil scope keeps the
-// views identical, matching a project without redaction rules.
 func (state *call) redactor() adapter.Redactor {
 	redactor := adapter.ScopeRedactor(state.scope)
 	if redactor == nil {
@@ -36,9 +37,6 @@ func (state *call) redactor() adapter.Redactor {
 	return redactor
 }
 
-// baseTrace is the client request as an observation; online phases append their items to it. The
-// adapter, the identities and the shown ranges are the same ones the replay path builds, so an
-// online verdict and a stored finding describe the same node.
 func (state *call) baseTrace() *observation.Trace {
 	trace := adapter.Request(state.client, state.observeOptions())
 	if trace.PreviousCallID == "" && state.parent != nil {
@@ -47,8 +45,9 @@ func (state *call) baseTrace() *observation.Trace {
 	return trace
 }
 
-// recordRequest stores what the client sent: the messages this call added, in plaintext, the
-// parameters and the effective tool definitions. A continuation therefore carries its own tools.
+// recordRequestToolResults records the results carried by this request. A matched result is written
+// to the chain of the agent instance that proposed the tool call, so a subagent's result cannot
+// close the parent's action and a parent's result cannot close a child's action.
 func (state *call) recordRequestToolResults() {
 	offset := min(state.offset, len(state.request.Items))
 	for index := offset; index < len(state.request.Items); index++ {
@@ -56,11 +55,73 @@ func (state *call) recordRequestToolResults() {
 		if item.Kind != model.ItemToolResult {
 			continue
 		}
-		actionCallID := state.record.ID
-		if found, err := state.pipeline.repository.CallByToolCall(state.ctx, state.identity.Project.ID, state.identity.AgentKey.ID, item.CallID); err == nil && found != nil {
-			actionCallID = found.ID
+		content := ""
+		for _, part := range item.Parts {
+			if part.Text != "" {
+				content += part.Text
+			}
 		}
-		state.recorder.ToolResult(actionCallID, item.CallID, item.IsError, item)
+		segment, segmentRow, blob, hasContent := state.recorder.ToolResultContent(content)
+		state.recordToolResult(item.CallID, segment, segmentRow, blob, hasContent, item.IsError)
+	}
+}
+
+func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow ledger.Segment, blob ledger.Blob, hasContent, isError bool) {
+	if toolCallID == "" {
+		state.recorder.appendUnmatchedResult(resultSegment, isError)
+		return
+	}
+	owner, err := state.pipeline.repository.ToolCallByToolCall(state.ctx, state.identity.Project.ID, state.taskID, toolCallID)
+	if err != nil {
+		state.recorder.appendUnmatchedResult(resultSegment, isError)
+		return
+	}
+	eventID := ledger.NewID("evt")
+	drafts := []ledger.Draft{
+		{
+			ID: eventID, Kind: ledger.KindToolResultObserved, Boundary: ledger.BoundaryAction,
+			Actor: ledger.ActorTool, Principal: state.principal, CallID: state.record.ID,
+			ActionID: owner.ID, At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+			Payload: ledger.ToolResultObserved{
+				ActionID: owner.ID, ToolCallID: toolCallID, ResultSegment: resultSegment,
+				IsError: isError, Matched: true,
+			},
+		},
+		{
+			ID: ledger.NewID("evt"), Kind: ledger.KindToolCallExecuted, Boundary: ledger.BoundaryAction,
+			Actor: ledger.ActorTool, Principal: state.principal, CallID: owner.ModelCallID,
+			ActionID: owner.ID, At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+			Payload: ledger.ActionExecuted{
+				ActionID: owner.ID, ActionType: ledger.ActionTool, CallID: owner.ModelCallID,
+				State: "completed", ErrorCode: toolErrorCode(isError),
+			},
+		},
+	}
+	batch := ledger.Batch{
+		InstanceID: owner.AgentInstanceID, ProjectID: owner.ProjectID, TaskID: owner.TaskID, TurnID: owner.TurnID,
+		Events: drafts,
+	}
+	if hasContent {
+		segmentRow.ProjectID = owner.ProjectID
+		segmentRow.TaskID = owner.TaskID
+		segmentRow.InstanceID = owner.AgentInstanceID
+		batch.Segments = []ledger.Segment{segmentRow}
+		batch.Blobs = []ledger.Blob{blob}
+	}
+	ctx, cancel := persistenceContext()
+	defer cancel()
+	if _, err := state.pipeline.repository.Append(ctx, batch); err != nil {
+		if errors.Is(err, repository.ErrInstanceNotOpen) {
+			// The owning instance was closed before the result arrived. Keep the result evidence on
+			// the call that carried it; the owner's capture gap was already recorded at its close.
+			// The executed event stays with the owner's chain, where the proposal lives.
+			state.recorder.append(drafts[0])
+			state.pipeline.logger.Warn("tool result recorded on the current chain because its owner closed",
+				"call", state.record.ID, "owner", owner.AgentInstanceID)
+			return
+		}
+		state.pipeline.logger.Error("tool result could not be appended to its owner", "call", state.record.ID, "owner", owner.AgentInstanceID, "error", err)
+		state.recorder.writeFailure = err
 	}
 }
 
@@ -92,19 +153,43 @@ const maxPolicyResultBytes = 8 << 10
 
 func (state *call) recordRequest(original *model.Request) {
 	offset := min(state.offset, len(original.Items))
-	proposalID := trajectory.NewID("evt")
+	proposalID := ledger.NewID("evt")
 	stored := model.CloneRequest(original)
 	stored.Items = append([]model.Item(nil), original.Items[offset:]...)
 	payload, _ := json.Marshal(stored)
-	state.requestSegment = state.recorder.Segment(proposalID, payload, "application/json", trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate)
-	inputs := []trajectory.Ref{}
+	state.requestSegment = state.recorder.Segment(proposalID, payload, "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	state.record.RequestSegment = state.requestSegment
+	state.record.PreviousResponseID = original.PreviousResponseID
+	state.record.DefinitionFingerprint = state.definitionFingerprint
+	state.record.HistoryPrefix = state.historyPrefix
+	state.record.ClientFamily = state.clientFamily
+	state.record.ClientSessionID = state.nativeHints.SessionID
+	state.record.ClientAgentID = state.nativeHints.AgentID
+	state.record.ClientParentAgentID = state.nativeHints.ParentAgentID
+	inputs := []ledger.Ref{}
 	if state.requestSegment != "" {
-		inputs = append(inputs, trajectory.Ref{Segment: state.requestSegment, Role: "prompt"})
+		inputs = append(inputs, ledger.Ref{Segment: state.requestSegment, Role: "prompt"})
 	}
 	state.recorder.Propose(proposalID, state.requestSegment, inputs)
 	state.recorder.ObserveRequest(original.Items, offset, state.callHits)
 	state.recorder.AssembleTools(original.Tools)
 }
 
-// estimateTokens is a deliberately rough reservation: a quarter of the JSON size plus the output
-// ceiling the client asked for, clamped so a hostile ceiling can neither shrink nor overflow it.
+// appendUnmatchedResult records a result that names no known tool call on the current chain.
+func (recorder *Recorder) appendUnmatchedResult(resultSegment string, isError bool) {
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindToolResultObserved, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorTool, Principal: recorder.principal, CallID: recorder.call.ID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ToolResultObserved{
+			ActionID: "", ToolCallID: "", ResultSegment: resultSegment, IsError: isError, Matched: false,
+		},
+	})
+}
+
+func toolErrorCode(isError bool) string {
+	if isError {
+		return "tool_error"
+	}
+	return ""
+}

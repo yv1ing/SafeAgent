@@ -1,5 +1,5 @@
 // Package repository is the PostgreSQL persistence layer. It owns the schema baseline, typed
-// queries, trajectory append transactions and the projection tables.
+// queries, ledger append transactions and the projection tables.
 package repository
 
 import (

@@ -13,9 +13,9 @@ import (
 
 	"github.com/yv1ing/SafeAgent/internal/app"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/platform/config"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 	"github.com/yv1ing/SafeAgent/internal/transport/console"
 	"github.com/yv1ing/SafeAgent/web"
 )
@@ -75,12 +75,12 @@ func run() error {
 			return err
 		}
 		return app.Run(ctx, configuration, database, frontend)
-	case "verify-trajectory":
+	case "verify-task":
 		key, err := configuration.Key()
 		if err != nil {
 			return err
 		}
-		return verifyTrajectory(ctx, configuration.DatabaseURL, key, flag.Args()[1:])
+		return verifyTask(ctx, configuration.DatabaseURL, key, flag.Args()[1:])
 	case "export-bundle":
 		key, err := configuration.Key()
 		if err != nil {
@@ -98,11 +98,11 @@ func run() error {
 	}
 }
 
-func verifyTrajectory(ctx context.Context, databaseURL string, instanceKey []byte, args []string) error {
-	flags := flag.NewFlagSet("verify-trajectory", flag.ContinueOnError)
+func verifyTask(ctx context.Context, databaseURL string, instanceKey []byte, args []string) error {
+	flags := flag.NewFlagSet("verify-task", flag.ContinueOnError)
 	projectID := flags.String("project", "", "verify one project")
-	trajectoryID := flags.String("trajectory", "", "verify one trajectory id")
-	limit := flags.Int("limit", 0, "maximum trajectories to verify; 0 verifies every trajectory")
+	taskID := flags.String("task", "", "verify one task id")
+	limit := flags.Int("limit", 0, "maximum tasks to verify; 0 verifies every task")
 	jsonOutput := flags.Bool("json", false, "print a JSON report")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -115,7 +115,7 @@ func verifyTrajectory(ctx context.Context, databaseURL string, instanceKey []byt
 	if err := database.VerifySchema(ctx); err != nil {
 		return err
 	}
-	reports, err := database.VerifyTrajectories(ctx, *projectID, *trajectoryID, *limit)
+	reports, err := database.VerifyTasks(ctx, *projectID, *taskID, *limit)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func verifyTrajectory(ctx context.Context, databaseURL string, instanceKey []byt
 		fmt.Println(string(payload))
 	} else {
 		for _, report := range reports {
-			line := fmt.Sprintf("trajectory %s: %s events=%d head=%s", report.TrajectoryID, report.Report.Status, report.Report.Events, report.Report.Head)
+			line := fmt.Sprintf("task %s: %s events=%d head=%s", report.TaskID, report.Report.Status, report.Report.Events, report.Report.Head)
 			if report.Report.Error != "" {
 				line += " error=" + report.Report.Error
 			}
@@ -135,8 +135,8 @@ func verifyTrajectory(ctx context.Context, databaseURL string, instanceKey []byt
 		}
 	}
 	for _, report := range reports {
-		if report.Report.Status != trajectory.StatusVerified && report.Report.Status != trajectory.StatusInProgress {
-			return fmt.Errorf("trajectory verification failed for %s", report.TrajectoryID)
+		if report.Report.Status != ledger.StatusVerified && report.Report.Status != ledger.StatusInProgress {
+			return fmt.Errorf("task verification failed for %s", report.TaskID)
 		}
 	}
 	return nil
@@ -145,20 +145,20 @@ func verifyTrajectory(ctx context.Context, databaseURL string, instanceKey []byt
 func exportBundle(ctx context.Context, databaseURL string, instanceKey []byte, args []string) error {
 	flags := flag.NewFlagSet("export-bundle", flag.ContinueOnError)
 	projectID := flags.String("project", "", "project id")
-	trajectoryID := flags.String("trajectory", "", "trajectory id")
+	taskID := flags.String("task", "", "task id")
 	output := flags.String("output", "", "output file; stdout when empty")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *projectID == "" || *trajectoryID == "" {
-		return fmt.Errorf("-project and -trajectory are required")
+	if *projectID == "" || *taskID == "" {
+		return fmt.Errorf("-project and -task are required")
 	}
 	database := repository.Open(databaseURL, instanceKey)
 	defer database.Close()
 	if err := database.VerifySchema(ctx); err != nil {
 		return err
 	}
-	bundle, err := database.EvidenceBundle(ctx, *projectID, *trajectoryID)
+	bundle, err := database.EvidenceBundle(ctx, *projectID, *taskID)
 	if err != nil {
 		return err
 	}

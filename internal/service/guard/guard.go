@@ -1,5 +1,5 @@
 // Package guard owns the optional decision-model configuration and the online semantic veto. It
-// never reconstructs a trajectory; deterministic gates and projections do that.
+// never reconstructs a task graph; deterministic gates and projections do that.
 package guard
 
 import (

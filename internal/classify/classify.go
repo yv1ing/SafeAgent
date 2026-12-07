@@ -92,7 +92,7 @@ const (
 	SourceDefault   PurposeSource = "default"
 )
 
-// Lane groups calls by their role in a trajectory. The lane, not the endpoint, decides whether a
+// Lane groups calls by their role in a ledger. The lane, not the endpoint, decides whether a
 // call joins a session and is counted in traffic metrics.
 type Lane string
 

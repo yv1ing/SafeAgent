@@ -54,7 +54,7 @@ function git() {
 
 const matrix = readJSON(path.join(evidence, 'matrix.json'));
 const auxiliary = readJSON(path.join(evidence, 'auxiliary.json'));
-const trajectory = readJSON(path.join(evidence, 'trajectory.json'));
+const task = readJSON(path.join(evidence, 'task.json'));
 const agents = readJSON(path.join(evidence, 'agents.json'));
 const performanceReport = readJSON(path.join(evidence, 'performance.json'));
 const benchmark = readJSON(path.join(evidence, 'benchmark.json'));
@@ -66,7 +66,7 @@ const audit = readJSON(path.join(evidence, 'audit.json'));
 const aggregateFiles = {
   protocol: 'matrix.json',
   auxiliary: 'auxiliary.json',
-  trajectory: 'trajectory.json',
+  task: 'task.json',
   agents: 'agents.json',
   browser: 'browser.json',
   performance: 'performance.json',
@@ -76,7 +76,7 @@ const aggregateFiles = {
 const aggregates = {
   protocol: matrix,
   auxiliary,
-  trajectory,
+  task,
   agents,
   browser,
   performance: performanceReport,
@@ -165,7 +165,7 @@ const failures = [
     .map((check) => `${check.suite}: ${check.name}${check.detail ? `: ${check.detail}` : ''}`),
   ...(matrix?.failures ?? []).map((entry) => `protocol: ${entry.label}: ${entry.detail}`),
   ...(auxiliary?.failures ?? []).map((entry) => `auxiliary: ${entry}`),
-  ...(trajectory?.failures ?? []).map((entry) => `trajectory: ${entry}`),
+  ...(task?.failures ?? []).map((entry) => `task: ${entry}`),
   ...(agents?.failures ?? []).map((entry) => `agents: ${entry}`),
   ...(browser?.failures ?? []).map((entry) => `browser: ${entry}`),
   ...(performanceReport?.failures ?? []).map((entry) => `performance: ${entry}`),
@@ -769,7 +769,7 @@ const performanceCriteria = [
 
 const auditCriteria = [
   {
-    name: 'trajectory audit',
+    name: 'task audit',
     passed: (audit?.failed ?? 1) === 0 && (audit?.verified ?? 0) > 0,
     detail: `${audit?.verified ?? 0} verified, ${audit?.in_progress ?? 0} in progress, ${
       audit?.failed ?? 0
@@ -929,8 +929,8 @@ const totals = {
   benchmark_fallbacks: benchmark?.fallbacks ?? 0,
   performance_gateway_calls: performanceGatewayCalls,
   auxiliary_calls: (auxiliary?.auxiliary_calls ?? 0) + (auxiliary?.main_calls ?? 0),
-  trajectory_calls: trajectory?.calls ?? 0,
-  trajectories: audit?.total ?? audit?.verified ?? 0,
+  task_calls: task?.calls ?? 0,
+  tasks: audit?.total ?? audit?.verified ?? 0,
   browser_pages: browser?.pages?.length ?? 0,
   wall_clock_ms: suites.reduce((sum, suite) => sum + suite.duration_ms, 0),
   protocol_input_tokens: matrix?.usage?.input_tokens ?? 0,
@@ -1136,7 +1136,7 @@ markdown.push(
         `protocol ${totals.protocol_input_tokens}/${totals.protocol_output_tokens}, agents ${totals.agent_input_tokens}/${totals.agent_output_tokens}`,
       ],
       [
-        'trajectories audited',
+        'tasks audited',
         `${totals.audit_verified} verified, ${totals.audit_in_progress} in progress, ${totals.audit_failed} failed`,
       ],
       ['browser pages', totals.browser_pages],
@@ -1577,7 +1577,7 @@ if (audit) {
   markdown.push(
     `${audit.verified} verified, ${audit.in_progress} in progress, ${audit.failed} failed of ${
       audit.total ?? audit.verified + audit.in_progress + audit.failed
-    } trajectories.`,
+    } tasks.`,
   );
 }
 if (browser) {

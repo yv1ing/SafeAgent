@@ -7,6 +7,7 @@
  */
 
 export interface EvidenceCheckpoint {
+  agent_instance_id?: string;
   created_at?: string;
   from_seq?: number;
   id?: string;
@@ -14,5 +15,4 @@ export interface EvidenceCheckpoint {
   prev_hash?: string;
   signature?: string;
   to_seq?: number;
-  trajectory_id?: string;
 }

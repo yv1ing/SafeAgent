@@ -7,16 +7,22 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/classify"
 )
 
-// Call is a rebuildable projection of one call interval in a trajectory. The pipeline never writes
-// this row; the projector derives it from trajectory events.
+// Call is the rebuildable projection of one logical model call. The pipeline never writes this row;
+// the projector derives it from agent events.
 type Call struct {
-	bun.BaseModel          `bun:"table:calls,alias:c"`
+	bun.BaseModel          `bun:"table:model_calls,alias:c"`
 	ID                     string                 `bun:",pk" json:"id" required:"true"`
-	TrajectoryID           string                 `json:"trajectory_id"`
+	TaskID                 string                 `json:"task_id"`
+	TurnID                 string                 `json:"turn_id"`
+	AgentInstanceID        string                 `json:"agent_instance_id"`
 	CallSeq                int64                  `json:"call_seq"`
 	ProjectID              string                 `json:"project_id"`
 	AgentKeyID             string                 `json:"agent_key_id"`
 	ClientFormat           string                 `json:"client_format"`
+	ClientFamily           string                 `json:"client_family"`
+	ClientSessionID        string                 `json:"client_session_id"`
+	ClientAgentID          string                 `json:"client_agent_id"`
+	ClientParentAgentID    string                 `json:"client_parent_agent_id"`
 	Operation              classify.Operation     `json:"operation"`
 	Purpose                classify.Purpose       `json:"purpose"`
 	PurposeSource          classify.PurposeSource `json:"purpose_source"`
@@ -52,9 +58,14 @@ type Call struct {
 	ResponseID             string                 `json:"response_id"`
 	ResponseStore          bool                   `json:"response_store"`
 	ResponseDeletedAt      *time.Time             `json:"response_deleted_at,omitempty"`
-	SessionID              string                 `json:"session_id"`
 	ParentCallID           string                 `json:"parent_call_id"`
+	PreviousResponseID     string                 `json:"previous_response_id"`
 	ConversationHash       string                 `json:"conversation_hash"`
+	HistoryPrefix          string                 `json:"history_prefix"`
+	DefinitionFingerprint  string                 `json:"definition_fingerprint"`
+	RequestSegment         string                 `json:"request_segment"`
+	ResponseSegment        string                 `json:"response_segment"`
+	TaskState              string                 `bun:"task_state,scanonly" json:"-"`
 	ToolCallIDs            []string               `bun:"tool_call_ids,type:jsonb" json:"tool_call_ids"`
 	EventCount             int64                  `json:"event_count"`
 	FindingCount           int                    `json:"finding_count"`
@@ -78,4 +89,19 @@ type Loss struct {
 	From    string `json:"from,omitempty"`
 	To      string `json:"to,omitempty"`
 	ItemKey string `json:"item_key,omitempty"`
+}
+
+type ModelAttempt struct {
+	bun.BaseModel        `bun:"table:model_attempts,alias:ma"`
+	CallID               string    `bun:",pk" json:"call_id"`
+	Attempt              int       `bun:",pk" json:"attempt"`
+	ChannelID            string    `json:"channel_id"`
+	ChannelName          string    `json:"channel_name"`
+	ModelID              string    `json:"model_id"`
+	UpstreamModel        string    `json:"upstream_model"`
+	Format               string    `json:"format"`
+	Result               string    `json:"result"`
+	ErrorCode            string    `json:"error_code"`
+	DurationMilliseconds int       `json:"duration_ms"`
+	CreatedAt            time.Time `json:"created_at"`
 }

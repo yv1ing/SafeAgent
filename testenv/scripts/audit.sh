@@ -16,7 +16,7 @@ fi
 
 report="$LAB_RUNTIME/audit/report.json"
 status=0
-"$binary" -config "$LAB_RUNTIME/config.toml" verify-trajectory -json > "$report" 2>"$LAB_RUNTIME/audit/error.log" || status=$?
+"$binary" -config "$LAB_RUNTIME/config.toml" verify-task -json > "$report" 2>"$LAB_RUNTIME/audit/error.log" || status=$?
 
 total=$(jq 'length' "$report")
 verified=$(jq '[.[] | select(.Report.status == "verified")] | length' "$report")
@@ -24,21 +24,21 @@ in_progress=$(jq '[.[] | select(.Report.status == "in_progress")] | length' "$re
 failed=$(jq '[.[] | select(.Report.status != "verified" and .Report.status != "in_progress")] | length' "$report")
 
 jq --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
-  . as $trajectories |
+  . as $tasks |
   {generated_at:$generated_at,
-   total:($trajectories | length),
-   verified:([$trajectories[] | select(.Report.status == "verified")] | length),
-   in_progress:([$trajectories[] | select(.Report.status == "in_progress")] | length),
-   failed:([$trajectories[] | select(.Report.status != "verified" and .Report.status != "in_progress")] | length),
-   failures:([$trajectories[] | select(.Report.status != "verified" and .Report.status != "in_progress") | {trajectory_id:.TrajectoryID, status:.Report.status, error:.Report.error}]),
-   trajectories:$trajectories}
+   total:($tasks | length),
+   verified:([$tasks[] | select(.Report.status == "verified")] | length),
+   in_progress:([$tasks[] | select(.Report.status == "in_progress")] | length),
+   failed:([$tasks[] | select(.Report.status != "verified" and .Report.status != "in_progress")] | length),
+   failures:([$tasks[] | select(.Report.status != "verified" and .Report.status != "in_progress") | {task_id:.TaskID, status:.Report.status, error:.Report.error}]),
+   tasks:$tasks}
 ' "$report" > "$LAB_EVIDENCE/audit.json"
 
 if [ "$status" != "0" ] || [ "$failed" != "0" ]; then
-  fail "trajectory chain audit: $failed of $total trajectories failed"
-  jq -r '.[] | select(.Report.status != "verified" and .Report.status != "in_progress") | "  \(.TrajectoryID) \(.Report.status) \(.Report.error)"' "$report" >&2
+  fail "task chain audit: $failed of $total tasks failed"
+  jq -r '.[] | select(.Report.status != "verified" and .Report.status != "in_progress") | "  \(.TaskID) \(.Report.status) \(.Report.error)"' "$report" >&2
 else
-  pass "trajectory chain audit: $verified verified, $in_progress in progress"
+  pass "task chain audit: $verified verified, $in_progress in progress"
 fi
 
 summary

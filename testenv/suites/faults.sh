@@ -238,8 +238,8 @@ if [ -n "$sibling_call" ]; then
   sibling_detail=$(api_get "/projects/$review_off_project/calls/$sibling_call")
 fi
 if [ -n "$sibling_call" ] &&
-  jq -e '[.events[] | select(.kind == "action.proposed") | .payload.tool_call_id | select(. == "call_2")] | length == 0' <<<"$sibling_detail" >/dev/null &&
-  jq -e '[.events[] | select(.kind == "action.executed") | select(.payload.response_segment != "")] | length > 0' <<<"$sibling_detail" >/dev/null; then
+  jq -e '[.events[] | select(.kind == "tool.call.proposed") | .payload.tool_call_id | select(. == "call_2")] | length == 0' <<<"$sibling_detail" >/dev/null &&
+  jq -e '[.events[] | select(.kind == "model.call.executed") | select(.payload.response_segment != "")] | length > 0' <<<"$sibling_detail" >/dev/null; then
   pass "the audit response excludes the held sibling"
 else
   fail "sibling audit: $sibling_detail"
@@ -299,7 +299,7 @@ if [ -n "$review_call" ] &&
   [ "$(jq -r '.items[0].state' <<<"$review_detail")" = "completed" ] &&
   [ "$(jq -r '.items[0].outcome' <<<"$review_detail")" = "blocked" ] &&
   [ "$(jq -r '.items[0].error_code' <<<"$review_detail")" = "response_blocked" ] &&
-  jq -e '[.events[] | select(.kind == "action.executed") | .payload.blocked] | any' <<<"$(api_get "/projects/$review_project/calls/$review_call")" >/dev/null; then
+  jq -e '[.events[] | select(.kind == "model.call.executed") | .payload.blocked] | any' <<<"$(api_get "/projects/$review_project/calls/$review_call")" >/dev/null; then
   pass "a stream review block records a completed call with a blocked outcome"
 else
   fail "stream review audit: $review_detail"
@@ -340,7 +340,7 @@ else
   fail "split tool call: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-split.json")"
 fi
 split_call=$(api_get "/projects/$project/calls?model=fault-split&limit=10" | jq -r '.items[0].id // empty')
-if [ -n "$split_call" ] && jq -e '[.events[] | select(.kind == "action.proposed") | .payload | select(.action_type == "tool")] | length == 1' <<<"$(api_get "/projects/$project/calls/$split_call")" >/dev/null; then
+if [ -n "$split_call" ] && jq -e '[.events[] | select(.kind == "tool.call.proposed") | .payload | select(.action_type == "tool")] | length == 1' <<<"$(api_get "/projects/$project/calls/$split_call")" >/dev/null; then
   pass "the split tool call is recorded once"
 else
   fail "split tool audit: $split_call"

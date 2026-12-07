@@ -1,5 +1,5 @@
 // Package projection derives the rebuildable projections (calls, edges and gate findings) from the
-// trajectory event log. It performs no I/O: the repository and the in-memory test fixture apply the
+// ledger event log. It performs no I/O: the repository and the in-memory test fixture apply the
 // same functions, so both see one projection contract.
 package projection
 
@@ -7,15 +7,15 @@ import (
 	"encoding/json"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/threat"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 // CallID returns the call an event belongs to, from the typed envelope or the payload.
-func CallID(event trajectory.Event) string {
+func CallID(event ledger.Event) string {
 	if event.CallID != "" {
 		return event.CallID
 	}
@@ -31,34 +31,29 @@ func CallID(event trajectory.Event) string {
 // ApplyCall updates one call projection with one event. The caller resolves the existing call (nil
 // when absent) and persists the returned row when changed is true. The state pointer is the reduced
 // state after the event; the reducer owns the call sequence counter.
-func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event trajectory.Event, current *state.State) (*entity.Call, bool, error) {
+func ApplyCall(call *entity.Call, event ledger.Event, current *state.State) (*entity.Call, bool, error) {
 	callID := CallID(event)
 	if callID == "" {
 		return nil, false, nil
 	}
 	switch event.Kind {
-	case trajectory.KindActionProposed:
-		proposed, err := trajectory.DecodePayload[trajectory.ActionProposed](&event)
+	case ledger.KindModelCallProposed:
+		proposed, err := ledger.DecodePayload[ledger.ActionProposed](&event)
 		if err != nil {
 			return nil, false, err
 		}
-		if proposed.ActionType == trajectory.ActionProviderAttempt {
-			if call == nil {
-				return nil, false, nil
-			}
-			call.Attempts++
-			call.ChannelID, call.ModelID, call.UpstreamModel = proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel
-			call.UpstreamFormat = proposed.Format
-			call.UpdatedAt = event.At
-			return call, true, nil
-		}
 		if call == nil {
 			call = &entity.Call{
-				ID: proposed.CallID, TrajectoryID: event.TrajectoryID, ProjectID: summary.ProjectID,
-				AgentKeyID: event.Principal, ClientFormat: proposed.ClientFormat, Operation: proposed.Operation,
-				Purpose: proposed.Purpose, PurposeSource: proposed.PurposeSource, Lane: proposed.Lane,
-				PublicModel: proposed.PublicModel, Stream: proposed.Stream, SessionID: proposed.SessionID,
-				ParentCallID: proposed.ParentCallID, State: "running", CreatedAt: event.At, UpdatedAt: event.At,
+				ID: proposed.CallID, TaskID: event.TaskID, TurnID: event.TurnID,
+				AgentInstanceID: event.InstanceID, ProjectID: event.ProjectID,
+				AgentKeyID: event.Principal, ClientFormat: proposed.ClientFormat, ClientFamily: proposed.ClientFamily,
+				Operation: proposed.Operation, Purpose: proposed.Purpose, PurposeSource: proposed.PurposeSource,
+				Lane: proposed.Lane, PublicModel: proposed.PublicModel, Stream: proposed.Stream,
+				ParentCallID: proposed.ParentCallID, PreviousResponseID: proposed.PreviousResponseID,
+				DefinitionFingerprint: proposed.DefinitionFingerprint, HistoryPrefix: proposed.HistoryPrefix,
+				ClientSessionID: proposed.ClientSessionID, ClientAgentID: proposed.ClientAgentID,
+				ClientParentAgentID: proposed.ClientParentAgentID, RequestSegment: proposed.RequestSegment,
+				State: "running", CreatedAt: event.At, UpdatedAt: event.At,
 				ToolCallIDs: []string{}, RedactionLabels: []string{}, RedactionValueIDs: []string{},
 				Losses: []entity.Loss{}, Repairs: []entity.Repair{},
 			}
@@ -76,11 +71,6 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 			}
 			call.CallSeq = current.NextCallSeq
 		}
-		if proposed.ActionType == trajectory.ActionTool {
-			if proposed.ToolCallID != "" && !contains(call.ToolCallIDs, proposed.ToolCallID) {
-				call.ToolCallIDs = append(call.ToolCallIDs, proposed.ToolCallID)
-			}
-		}
 		if proposed.ChannelID != "" {
 			call.ChannelID, call.ModelID, call.UpstreamModel = proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel
 			call.UpstreamFormat = proposed.Format
@@ -88,11 +78,11 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 		call.EventCount++
 		call.UpdatedAt = event.At
 		return call, true, nil
-	case trajectory.KindModelChange:
+	case ledger.KindModelChange:
 		if call == nil {
 			return nil, false, nil
 		}
-		change, err := trajectory.DecodePayload[trajectory.ModelChange](&event)
+		change, err := ledger.DecodePayload[ledger.ModelChange](&event)
 		if err != nil {
 			return nil, false, err
 		}
@@ -103,11 +93,11 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 		call.EventCount++
 		call.UpdatedAt = event.At
 		return call, true, nil
-	case trajectory.KindObservation:
+	case ledger.KindContentObserved:
 		if call == nil {
 			return nil, false, nil
 		}
-		observation, err := trajectory.DecodePayload[trajectory.Observation](&event)
+		observation, err := ledger.DecodePayload[ledger.ContentObserved](&event)
 		if err != nil {
 			return nil, false, err
 		}
@@ -115,18 +105,13 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 		call.EventCount++
 		call.UpdatedAt = event.At
 		return call, true, nil
-	case trajectory.KindActionExecuted:
-		executed, err := trajectory.DecodePayload[trajectory.ActionExecuted](&event)
+	case ledger.KindModelCallExecuted:
+		executed, err := ledger.DecodePayload[ledger.ActionExecuted](&event)
 		if err != nil {
 			return nil, false, err
 		}
 		if call == nil {
 			return nil, false, nil
-		}
-		if executed.ActionType != trajectory.ActionModel {
-			call.EventCount++
-			call.UpdatedAt = event.At
-			return call, true, nil
 		}
 		call.State, call.Outcome, call.ErrorCode = executed.State, executed.Outcome, executed.ErrorCode
 		if call.State == "" {
@@ -146,6 +131,7 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 		call.UsageKnown = executed.Usage.Known
 		call.CostMicros, call.Currency = executed.CostMicros, executed.Currency
 		call.ResponseID, call.ResponseStore = executed.ResponseID, executed.ResponseStore
+		call.ResponseSegment = executed.ResponseSegment
 		call.ConversationHash = executed.ConversationHash
 		call.Losses, call.Repairs = convertLosses(executed.Losses), convertRepairs(executed.Repairs)
 		for _, id := range executed.ToolCallIDs {
@@ -158,8 +144,24 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 		call.EventCount++
 		call.UpdatedAt = event.At
 		return call, true, nil
-	case trajectory.KindGateDecision:
-		decision, err := trajectory.DecodePayload[trajectory.GateDecision](&event)
+	case ledger.KindModelAttempt:
+		proposed, err := ledger.DecodePayload[ledger.ActionProposed](&event)
+		if err != nil || proposed.ActionType != ledger.ActionProviderAttempt || proposed.Attempt <= 0 || call == nil {
+			return nil, false, nil
+		}
+		if proposed.Attempt > call.Attempts {
+			call.Attempts = proposed.Attempt
+		}
+		if proposed.ChannelID != "" {
+			call.ChannelID, call.ModelID, call.UpstreamModel = proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel
+		}
+		if proposed.Format != "" {
+			call.UpstreamFormat = proposed.Format
+		}
+		call.UpdatedAt = event.At
+		return call, true, nil
+	case ledger.KindGateDecision:
+		decision, err := ledger.DecodePayload[ledger.GateDecision](&event)
 		if err != nil {
 			return nil, false, err
 		}
@@ -183,8 +185,8 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 		}
 		call.UpdatedAt = event.At
 		return call, true, nil
-	case trajectory.KindResponseDeleted:
-		payload, err := trajectory.DecodePayload[trajectory.ResponseDeleted](&event)
+	case ledger.KindResponseDeleted:
+		payload, err := ledger.DecodePayload[ledger.ResponseDeleted](&event)
 		if err != nil {
 			return nil, false, err
 		}
@@ -207,28 +209,28 @@ func ApplyCall(call *entity.Call, summary *entity.TrajectorySummary, event traje
 }
 
 // Edges derives the causal edges one event contributes.
-func Edges(event trajectory.Event) []trajectory.Edge {
-	edges := make([]trajectory.Edge, 0, len(event.Inputs)+len(event.Outputs)+1)
+func Edges(event ledger.Event) []ledger.Edge {
+	edges := make([]ledger.Edge, 0, len(event.Inputs)+len(event.Outputs)+1)
 	anchor := event.ActionID
 	if anchor == "" {
 		anchor = event.ID
 	}
 	for _, ref := range event.Inputs {
-		edges = append(edges, trajectory.Edge{
-			TrajectoryID: event.TrajectoryID, From: ref.Segment, To: anchor, Relation: trajectory.RelationUsedData,
-			EventID: event.ID, Confidence: 1,
+		edges = append(edges, ledger.Edge{
+			ProjectID: event.ProjectID, TaskID: event.TaskID, From: ref.Segment, To: anchor, Relation: ledger.RelationUsedData,
+			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
 		})
 	}
 	for _, ref := range event.Outputs {
-		edges = append(edges, trajectory.Edge{
-			TrajectoryID: event.TrajectoryID, From: anchor, To: ref.Segment, Relation: trajectory.RelationDerivedFrom,
-			EventID: event.ID, Confidence: 1,
+		edges = append(edges, ledger.Edge{
+			ProjectID: event.ProjectID, TaskID: event.TaskID, From: anchor, To: ref.Segment, Relation: ledger.RelationDerivedFrom,
+			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
 		})
 	}
-	if event.Kind == trajectory.KindActionAuthorized && event.ActionID != "" {
-		edges = append(edges, trajectory.Edge{
-			TrajectoryID: event.TrajectoryID, From: event.ActionID, To: event.ID, Relation: trajectory.RelationAuthorizedBy,
-			EventID: event.ID, Confidence: 1,
+	if event.Kind == ledger.KindToolCallAuthorized && event.ActionID != "" {
+		edges = append(edges, ledger.Edge{
+			ProjectID: event.ProjectID, TaskID: event.TaskID, From: event.ActionID, To: event.ID, Relation: ledger.RelationAuthorizedBy,
+			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
 		})
 	}
 	return edges
@@ -236,11 +238,11 @@ func Edges(event trajectory.Event) []trajectory.Edge {
 
 // GateFindings turns the checks recorded on a gate decision into findings. The check is the durable
 // evidence; the finding table is only its projection.
-func GateFindings(event *trajectory.Event) []threat.Finding {
-	if event.Kind != trajectory.KindGateDecision {
+func GateFindings(event *ledger.Event) []threat.Finding {
+	if event.Kind != ledger.KindGateDecision {
 		return nil
 	}
-	decision, err := trajectory.DecodePayload[trajectory.GateDecision](event)
+	decision, err := ledger.DecodePayload[ledger.GateDecision](event)
 	if err != nil {
 		return nil
 	}
@@ -251,7 +253,7 @@ func GateFindings(event *trajectory.Event) []threat.Finding {
 		}
 		fingerprint := check.ID
 		if fingerprint == "" {
-			fingerprint = trajectory.ContentHash([]byte(event.ID + check.Code + string(rune(index))))
+			fingerprint = ledger.ContentHash([]byte(event.ID + check.Code + string(rune(index))))
 		}
 		control := "record"
 		if decision.Blocked {
@@ -281,7 +283,7 @@ func GateFindings(event *trajectory.Event) []threat.Finding {
 	return findings
 }
 
-func applyHits(call *entity.Call, hits []trajectory.RedactionHit) {
+func applyHits(call *entity.Call, hits []ledger.RedactionHit) {
 	labels := map[string]bool{}
 	for _, value := range call.RedactionLabels {
 		labels[value] = true
@@ -303,7 +305,7 @@ func applyHits(call *entity.Call, hits []trajectory.RedactionHit) {
 	}
 }
 
-func convertLosses(losses []trajectory.Loss) []entity.Loss {
+func convertLosses(losses []ledger.Loss) []entity.Loss {
 	converted := make([]entity.Loss, 0, len(losses))
 	for _, loss := range losses {
 		converted = append(converted, entity.Loss{
@@ -314,7 +316,7 @@ func convertLosses(losses []trajectory.Loss) []entity.Loss {
 	return converted
 }
 
-func convertRepairs(repairs []trajectory.Repair) []entity.Repair {
+func convertRepairs(repairs []ledger.Repair) []entity.Repair {
 	converted := make([]entity.Repair, 0, len(repairs))
 	for _, repair := range repairs {
 		converted = append(converted, entity.Repair{Kind: repair.Kind, Path: repair.Path, Detail: repair.Detail, ItemKey: repair.ItemKey})

@@ -12,23 +12,23 @@ import type { StateStateActions } from './stateStateActions.ts';
 import type { StateStateApprovals } from './stateStateApprovals.ts';
 import type { StateStateDeletedResponses } from './stateStateDeletedResponses.ts';
 import type { StateStateLabels } from './stateStateLabels.ts';
-import type { StateStateMemories } from './stateStateMemories.ts';
 
 export interface StateState {
   actions?: StateStateActions;
+  agent_instance_id?: string;
   agent_key_id?: string;
   approvals?: StateStateApprovals;
   capabilities?: StateCapability[];
   capture_gaps?: number;
   coverage?: number;
   coverage_threshold?: number;
+  definition_id?: string;
   deleted_responses?: StateStateDeletedResponses;
   expected_boundaries?: number;
-  goal?: string;
   head_event?: string;
   interrupted?: boolean;
+  kind?: string;
   labels?: StateStateLabels;
-  memories?: StateStateMemories;
   model?: string;
   next_call_seq?: number;
   obligations?: StateObligation[];
@@ -38,12 +38,10 @@ export interface StateState {
   policy_version?: number;
   project_id?: string;
   redaction_rules?: unknown;
-  registry_hash?: string;
   risk?: StateRisk;
   rules_hash?: string;
   rules_version?: number;
-  session_id?: string;
-  trajectory_id?: string;
+  task_id?: string;
   updated_at?: string;
   version?: number;
 }

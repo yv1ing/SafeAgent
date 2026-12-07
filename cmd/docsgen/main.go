@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/threat"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 	"github.com/yv1ing/SafeAgent/internal/transport/console"
 )
 
@@ -58,15 +58,15 @@ func eventReference() []byte {
 	builder.WriteString(header)
 	builder.WriteString("# Event reference\n\n")
 	builder.WriteString("## Kinds\n\n| Kind |\n| --- |\n")
-	for _, kind := range trajectory.Kinds() {
+	for _, kind := range ledger.Kinds() {
 		fmt.Fprintf(&builder, "| `%s` |\n", kind)
 	}
 	builder.WriteString("\n## Boundaries\n\n| Boundary |\n| --- |\n")
-	for _, boundary := range trajectory.Boundaries() {
+	for _, boundary := range ledger.Boundaries() {
 		fmt.Fprintf(&builder, "| `%s` |\n", boundary)
 	}
 	builder.WriteString("\n## Actors\n\n| Actor |\n| --- |\n")
-	for _, actor := range trajectory.Actors() {
+	for _, actor := range ledger.Actors() {
 		fmt.Fprintf(&builder, "| `%s` |\n", actor)
 	}
 	builder.WriteString("\n## Related\n\n- [agent guide](../README.md)\n")

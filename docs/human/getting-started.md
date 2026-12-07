@@ -18,7 +18,7 @@ cp config.example.toml config.toml
 
 Generate the instance key with `openssl rand -base64 32` and set it here, then follow either the Docker or the source section below for the remaining values.
 
-> `instance_key` must be a standard base64 encoding of 32 bytes. It signs trajectory event chains and encrypts channel credentials. If it is lost, saved credentials and existing trajectory chains cannot be recovered, so keep a separate backup.
+> `instance_key` must be a standard base64 encoding of 32 bytes. It signs task event chains and encrypts channel credentials. If it is lost, saved credentials and existing task chains cannot be recovered, so keep a separate backup.
 
 Set `secure_cookies` to `false` only when the console is accessed over plain HTTP; other environments should use HTTPS and keep the default `true`.
 
@@ -93,7 +93,7 @@ Issue a key on the project's Agent keys page. The full key is displayed once.
 | Anthropic Messages | `http://127.0.0.1:8080`    | `x-api-key: <key>`                  |
 | Gemini             | `http://127.0.0.1:8080`    | `x-goog-api-key: <key>`, or `?key=` |
 
-Most clients support a custom base URL, so Claude Code, Codex, Gemini CLI, and a plain HTTP client can use the same endpoint. The optional `X-SafeAgent-Session` header groups calls made with the same key into one trajectory.
+Most clients support a custom base URL, so Claude Code, Codex, Gemini CLI, and a plain HTTP client can use the same endpoint. No client change is required: the gateway derives tasks and agent instances from request content and optional native identifiers that the client already sends.
 
 ## Send the first request
 
@@ -104,10 +104,10 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"public-model","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-The request appears on the project's Calls and Trajectories pages; the trajectory detail shows coverage, findings, and the event timeline. Sending a prompt containing an e-mail address verifies redaction: the upstream sees a placeholder, the client sees the original value, and the trajectory records one redacted value.
+The request appears on the project's Calls and Tasks pages; the task detail shows coverage, findings, and the event timeline. Sending a prompt containing an e-mail address verifies redaction: the upstream sees a placeholder, the client sees the original value, and the task records one redacted value.
 
 ## Next steps
 
-- [Architecture design](architecture.md): request processing, protocol conversion, trajectories, and evidence.
+- [Architecture design](architecture.md): request processing, protocol conversion, tasks, and evidence.
 - [Related research](landscape.md): related systems, papers, and standards.
 - [Test evaluation](../../README.md): coverage and metrics from the latest complete run.

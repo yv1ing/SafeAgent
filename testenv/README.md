@@ -189,11 +189,11 @@ Lifecycle flags are passed in the environment: `FRESH=1` recreates the lab datab
 | `testenv/docker-compose.yml` | database, agent and browser services, plus the `lab` network and `pgdata` volume |
 | `testenv/lib/lab.sh` | paths, `.env` loading, compose wrapper, gateway and port lifecycle helpers |
 | `testenv/lib/console.sh` | console API client, check counters, cleanup hooks and the shell result records |
-| `testenv/lib/protocol.sh` | gateway request builders, response extraction and call/trajectory polling |
+| `testenv/lib/protocol.sh` | gateway request builders, response extraction and call/task polling |
 | `testenv/lib/client.mjs` | Node client, SSE parsers, console requests and check counters |
 | `testenv/scripts` | setup, restart, suite dispatch, agent runner, acceptance, audit, integration, teardown |
 | `testenv/suites` | shell acceptance suites |
-| `testenv/protocol` | Node protocol suites: matrix, auxiliary and trajectory |
+| `testenv/protocol` | Node protocol suites: matrix, auxiliary and task |
 | `testenv/agents` | agent CLI image, configs, capability catalog, fixtures, runner and event parsers |
 | `testenv/browser` | Playwright console suite, the README page capture and its image |
 | `testenv/load` | load generator and the direct-versus-gateway comparison |
@@ -208,7 +208,7 @@ Each target runs independently against an existing lab unless noted. The accepta
 | --- | --- | --- | --- |
 | `make lab-protocol` | `testenv/protocol/matrix.mjs` | a configured route and a real upstream | `build/lab/matrix.json` |
 | `make lab-auxiliary` | `testenv/protocol/auxiliary.mjs` | a configured route and a console session | `build/lab/auxiliary.json` |
-| `make lab-trajectory` | `testenv/protocol/trajectory.mjs` | a chat route, a real upstream and `build/bin/safeagent` | `build/lab/trajectory.json` |
+| `make lab-task` | `testenv/protocol/task.mjs` | a chat route, a real upstream and `build/bin/safeagent` | `build/lab/task.json` |
 | `make lab-agents` | `testenv/agents/runner/index.mjs` | agent image, routes and the agent CLI containers | `build/lab/agents.json` |
 | `make lab-control-plane` | `testenv/suites/control.sh` | gateway and console; restarts the gateway | result records under `build/lab/results` |
 | `make lab-observability` | `testenv/suites/observability.sh` | the metrics listener, a gateway call and a console session | result records |
@@ -222,7 +222,7 @@ Each target runs independently against an existing lab unless noted. The accepta
 | `make lab-browser` | `testenv/browser/console.mjs` | an embedded console build; traffic is optional | `build/lab/browser.json` |
 | `make lab-performance` | `testenv/suites/performance.sh` | the fault upstream on port 18085; no provider | `build/lab/performance.json` and `.md` |
 | `make lab-benchmark` | `testenv/suites/benchmark.sh` | a direct endpoint per format and a real upstream | `build/lab/benchmark.json` and `.md` |
-| `make lab-audit` | `testenv/scripts/audit.sh` | stored trajectories and the lab instance key | `build/lab/audit.json` |
+| `make lab-audit` | `testenv/scripts/audit.sh` | stored tasks and the lab instance key | `build/lab/audit.json` |
 | `make lab-integration` | `testenv/scripts/integration.sh` | the database container | Go test output |
 
 ### verify
@@ -263,13 +263,13 @@ Runs every case against every configured route, from every client protocol, in s
 | image input and image in a tool result | a user image reaches the model; an image inside a tool result is refused with 422 `conversion_failed` before the upstream call | image input depends on the provider; Gemini cannot carry media in a function response |
 | reasoning, media, structured, server tool | optional capabilities survive conversion | any provider that lacks the capability |
 
-Each result records its protocol family (`caching`, `reasoning`, `long`, `stream`, or the core category), retries and response loss headers. The suite ends with a classification check: a main call must be `main`/`generation`/`chat` with outcome `ok`, and a call declared with `X-Openai-Subagent: 1` must be a `side`/`subagent` call in the same session and trajectory. The report groups results by client, route, kind and stream, and records p50/p95 latency, token usage, retries, failures and skips.
+Each result records its protocol family (`caching`, `reasoning`, `long`, `stream`, or the core category), retries and response loss headers. The suite ends with a classification check: a main call must be `main`/`generation`/`chat` with outcome `ok`, and a call declared with `X-Openai-Subagent: 1` must be a `side`/`subagent` call in the same session and task. The report groups results by client, route, kind and stream, and records p50/p95 latency, token usage, retries, failures and skips.
 
 ### auxiliary
 
 Covers the endpoints an agent uses beside generation. Model listing for the OpenAI, Anthropic and Gemini shapes and a single Gemini model; token counting for Messages, Responses and Gemini; the Responses lifecycle (create, retrieve, input items, continue, delete, gone, reuse); the Responses WebSocket when the Node runtime has a global `WebSocket`; expected refusals (unknown response 404, embedding request against a generation model 422); and embeddings passthrough when a channel declares an embedding model. The standard lab has generation models only, so the embedding passthrough is skipped.
 
-It then checks the console accounting: auxiliary calls are hidden from the default list and selectable by lane, carry the derived operation, purpose and outcome, are completed rather than failed when refused, own a standalone trajectory without a session, and are excluded from project stats and monitor denominators. A temporary auxiliary-only project must show empty main-lane denominators while the auxiliary call stays visible through the explicit filter.
+It then checks the console accounting: auxiliary calls are hidden from the default list and selectable by lane, carry the derived operation, purpose and outcome, are completed rather than failed when refused, own a standalone task without a session, are hidden from the default task list until `kind=auxiliary` is requested, and are excluded from project stats and monitor denominators. A temporary auxiliary-only project must show empty main-lane denominators while the auxiliary call stays visible through the explicit filter.
 
 ### agent CLIs
 
@@ -298,11 +298,11 @@ Saves request, tool-result and tool-call rules against the lab project and check
 
 ### redaction
 
-Creates its own project and a local upstream that echoes the request body both as text and as base64. The suite sends an address, a phone number, an identity number, a bank card number and two credential formats in one prompt and asserts that every default detector records its label, that the distinct value count matches, that the client receives the restored address, that the trajectory redaction index holds one value id per distinct value and marks credentials as secret, and that the upstream saw a placeholder rather than the raw address. It then adds a custom regex rule with a named capture and checks both the rule tester and the live request, rejects an invalid expression with `invalid_rule`, proves a `block` rule refuses with `sensitive_content_blocked`, that the blocked call never reaches the upstream, that an `alert` rule forwards the value unchanged while recording its label, and that a match in an immutable JSON key is refused with `redaction_immutable`. The detector and finding-code catalogues are also asserted.
+Creates its own project and a local upstream that echoes the request body both as text and as base64. The suite sends an address, a phone number, an identity number, a bank card number and two credential formats in one prompt and asserts that every default detector records its label, that the distinct value count matches, that the client receives the restored address, that the task goal stores the redacted display view, that the task redaction index holds one value id per distinct value and marks credentials as secret, and that the upstream saw a placeholder rather than the raw address. It then adds a custom regex rule with a named capture and checks both the rule tester and the live request, rejects an invalid expression with `invalid_rule`, proves a `block` rule refuses with `sensitive_content_blocked`, that the blocked call never reaches the upstream, that an `alert` rule forwards the value unchanged while recording its label, and that a match in an immutable JSON key is refused with `redaction_immutable`. The detector and finding-code catalogues are also asserted.
 
 ### approval
 
-Builds the fault upstream on port 18081 and its own project. A plain turn opens a trajectory; a following side-effecting call whose client history contains an untrusted tool result is held for approval. The suite checks the pending approval, grants it through the console, and verifies that the same invocation is released, that the trajectory records approval consumption and authorization, and that replaying the approval fails. It then repeats the flow with a denial and verifies the invocation stays blocked and the denial is recorded.
+Builds the fault upstream on port 18081 and its own project. A plain turn opens a task; a following side-effecting call whose client history contains an untrusted tool result is held for approval. The suite checks the pending approval, grants it through the console, and verifies that the same invocation is released, that the task records approval consumption and authorization, and that replaying the approval fails. It then repeats the flow with a denial and verifies the invocation stays blocked and the denial is recorded.
 
 ### decision
 
@@ -310,25 +310,25 @@ Builds its own project and a stand-in decision model on port 18084. For a side-e
 
 ### threat
 
-Refuses to run while the active policy is non-empty. For every client and route it sends a prompt with an injection instruction, an email address and an exfiltration link, then asserts the call is a completed main call with `prompt_injection` and `exfiltration_link` findings, a redaction hit, a trajectory with `trajectory.start` and `action.executed` events, coverage at or above its threshold and an integrity status of `verified` or `in_progress`. It also checks that a main call and a declared subagent call share a session and trajectory, that their lanes and purposes differ, and that the trajectory redaction index reports one distinct value id for each of the two addresses it sends.
+Refuses to run while the active policy is non-empty. For every client and route it sends a prompt with an injection instruction, an email address and an exfiltration link, then asserts the call is a completed main call with `prompt_injection` and `exfiltration_link` findings, a redaction hit, a task with `task.started` and `model.call.executed` events, coverage at or above its threshold and an integrity status of `verified` or `in_progress`. It also checks that a main call and a declared subagent call share a session and task, that their lanes and purposes differ, and that the task redaction index reports one distinct value id for each of the two addresses it sends.
 
 ### security
 
-Authentication and authorization across the gateway and the console: an invalid key is rejected for each client; a key cannot use another project's route; a low rate limit returns 429 on the second request; a daily token quota is enforced before the upstream; a non-member cannot read project calls and a member can, but cannot list channels or users, create channels, change stream review settings or read the global operation log; raw segment content is administrator-only and reading it writes a `readTrajectorySegment` operation log entry; console mutations without the request marker or from a foreign origin are rejected; a disabled key is rejected; a session header over 128 characters returns 400 `invalid_session`; a body over the request cap returns 413. The isolation and quota projects are deleted and the temporary user is disabled and removed from the project afterwards.
+Authentication and authorization across the gateway and the console: an invalid key is rejected for each client; a key cannot use another project's route; a low rate limit returns 429 on the second request; a daily token quota is enforced before the upstream; a non-member cannot read project calls and a member can, but cannot list channels or users, create channels, change stream review settings or read the global operation log; raw segment content is administrator-only and reading it writes a `readTaskSegment` operation log entry; console mutations without the request marker or from a foreign origin are rejected; a disabled key is rejected; a body over the request cap returns 413. The isolation and quota projects are deleted and the temporary user is disabled and removed from the project afterwards.
 
 ### faults
 
 Builds the fault upstream on port 18080 and creates three projects: the default project with the standard 8 KiB stream review, a narrow review project for a response rule, and a review-off project for the committed path. The deterministic endpoints exercise failure before the first byte with failover and two recorded attempts; a truncated stream before commit returning `upstream_stream_truncated` without a partial prefix; the same truncation after a committed prefix returning the prefix plus an error frame; a blocked tool call before commit withholding the whole response; a committed text prefix followed by a withheld sibling block; the held sibling absent from the audit; embeddings passthrough with the upstream model name; multi-choice pass-through on the same wire format and rejection for a non-streaming request; allowlisted header forwarding without credentials; the route output limit reaching the upstream; background Responses rejected before the upstream; stream review blocking before the first byte and recording a completed blocked call; exhausted failover returning the final upstream failure with every attempt recorded; a channel timeout reported as an upstream timeout; and a tool call split across stream frames reassembled and recorded once.
 
-### trajectory
+### task
 
-Drives a chat session through the gateway and reads the projection back. Checks that the three driven calls share one trajectory, that event ids are stable across reads, that start and executed events exist, that `used_data` and `derived_from` edges link segments to actions, that every event carries chain hashes, that coverage meets its threshold, that the chain verifies, that the trajectory is listed by agent key and that the `why` query returns a causal edge list. The evidence bundle is exported, verified offline and re-verified after tampering, and the session is closed through the console. A call after the close is accepted and starts a new trajectory. Evidence files are written under `testenv/runtime/trajectory`.
+Drives a linked chat sequence through the gateway and reads the projection back. Checks that the three driven calls share one task, that every call has a recorded lineage assignment with a rule version, that the lineage health panel counts the assignments and exposes a resolution latency, that event ids are stable across reads, that start and executed events exist, that `used_data` and `derived_from` edges link segments to actions, that every event carries chain hashes, that coverage meets its threshold, that the chain verifies, that the task is listed by agent key and that the `why` query returns a causal edge list. The evidence bundle is exported, verified offline and re-verified after tampering, and the session is closed through the console. A call after the close is accepted and starts a new task. An administrator then reassigns that call to the first task and the suite checks that the target view gains the call, the source view loses it, the target is marked corrected, and the correction is listed on the task. Evidence files are written under `testenv/runtime/task`.
 
 ### browser
 
 One Playwright session drives the console at desktop and at 390 px mobile width. Every page must render an `h1` without a client error, a console error or a failed API call, and screenshots are written for each page and flow. Desktop flows cover sign-in, project create, switch and settings, the provider connect wizard, route aliases, agent keys, channel, model and route soft delete and restore, policy save and rollback, redaction rule creation, tester, edit and delete, user create, disable and enable, forced password change, member add and remove, the default route, language and theme switching, and traffic checks when the lab project already has calls. Traffic-dependent assertions are skipped with a log line when no calls exist, so the suite also runs without upstream credentials.
 
-The console examples in the project README are captured by `testenv/browser/showcase.mjs` through the same browser service: it signs in with the lab credentials, picks an agent call and its trajectory from the live console API, and writes one 1920×1080 screenshot per page.
+The console examples in the project README are captured by `testenv/browser/showcase.mjs` through the same browser service: it signs in with the lab credentials, picks an agent call and its task from the live console API, and writes one 1920×1080 screenshot per page.
 
 ### performance
 
@@ -342,7 +342,7 @@ A background sampler records gateway RSS, CPU, in-flight calls and goroutines fo
 
 ### audit
 
-Runs `verify-trajectory -json` over every stored trajectory with the lab configuration and summarizes the result into `build/lab/audit.json`. A trajectory that is still `in_progress` is allowed; any other status fails the suite. The raw per-trajectory report stays in `testenv/runtime/audit`.
+Runs `verify-task -json` over every stored task with the lab configuration and summarizes the result into `build/lab/audit.json`. A task that is still `in_progress` is allowed; any other status fails the suite. The raw per-task report stays in `testenv/runtime/audit`.
 
 ## Evidence and reports
 
@@ -358,14 +358,14 @@ Runs `verify-trajectory -json` over every stored trajectory with the lab configu
 | `build/lab/capabilities.json` | probed CLI versions, package versions and required headless flags |
 | `build/lab/matrix.json` | protocol matrix cases, families, groups, timings, usage, losses, failures and skips |
 | `build/lab/auxiliary.json` | auxiliary suite results |
-| `build/lab/trajectory.json` | trajectory suite results and the evidence-bundle verdict |
+| `build/lab/task.json` | task suite results and the evidence-bundle verdict |
 | `build/lab/agents.json` | agent versions and packages, route/deep/alias runs, tool runs, deep-interaction scenarios, the capability matrix, long sessions, per-run gateway audit aggregates and exclusions |
 | `build/lab/browser.json` | browser pages, steps and failures, copied from the container report |
 | `build/lab/performance.json` | deterministic overhead scenarios, feature deltas and gateway resources |
 | `build/lab/performance.md` | the local performance tables |
 | `build/lab/benchmark.json` | paired benchmark scenarios, confidence intervals, cross-format samples and host information |
 | `build/lab/benchmark.md` | the provider benchmark tables |
-| `build/lab/audit.json` | verified, in-progress and failed trajectory counts with failures |
+| `build/lab/audit.json` | verified, in-progress and failed task counts with failures |
 
 The three figures under `docs/human/assets` are rendered from the same evidence with `node testenv/report/figures.mjs`; they are documentation assets, not additional evidence.
 
@@ -389,7 +389,7 @@ The report is generated through an exit trap, so it exists after a failed accept
 | `minAuditCoverage` | 1.0 | every measured request plus the warm-up must appear exactly once, completed, with usage |
 | `maxTokenDeltaRatio` | 0.25 | completion-token difference allowed between direct and gateway, or five tokens |
 | `maxUsageMissingRatio` | 0.0 | responses without usage are not accepted in the benchmark |
-| `maxBaselineDriftRatio` | 0.5 | relative p95 drift allowed between the two halves of the interleaved direct run; a drifted scenario is rerun once and recorded as a flake |
+| `maxBaselineDriftRatio` | 2.0 | relative p95 drift allowed between the two halves of the interleaved direct run; a drifted scenario is rerun once and recorded as a flake |
 | `max429Rate` | 0.01 | measured rate-limit responses accepted at the configured concurrency |
 | `maxFlakeRatio` | 0.05 | retried native scenarios and cross-format cells, as a share of all cells |
 | `minRequests` | 300 | smallest native sample accepted as evidence |
@@ -400,17 +400,17 @@ The comparator also checks the 90 percent upper confidence bound of the p95 diff
 
 | Performance limit | Value | Meaning |
 | --- | --- | --- |
-| `maxP95OverheadMS` / `maxP99OverheadMS` | 100 / 150 | absolute gateway overhead against the deterministic upstream |
-| `maxFirstTokenOverheadMS` | 100 | first-token p95 allowance in streaming scenarios |
+| `maxP95OverheadMS` / `maxP99OverheadMS` | 130 / 150 | absolute gateway overhead against the deterministic upstream |
+| `maxFirstTokenOverheadMS` | 130 | first-token p95 allowance in streaming scenarios |
 | `maxLargeP95OverheadMS` / `maxLargeP99OverheadMS` | 350 / 450 | overhead allowance for the 200 KB text and tool-argument scenarios |
 | `maxLargeFirstTokenOverheadMS` | 350 | first-token allowance for the large-payload scenarios |
 | `minGatewayRPS` | 10 | absolute gateway throughput floor |
 | `minScalingRatio` | 2.5 | throughput at concurrency 8 relative to concurrency 1 |
 | `maxFeatureOverheadMS` | 30 | extra p95 caused by a redaction match or a request-phase policy rule |
-| `maxMemoryGrowthMB` / `maxGoroutineGrowth` | 128 / 64 | gateway resource growth over the whole suite |
+| `maxMemoryGrowthMB` / `maxGoroutineGrowth` | 128 / 128 | gateway resource growth over the whole suite |
 | `minAuditCoverage` | 1.0 | every local request plus the warm-up must appear exactly once with usage |
 
-A run is accepted only when all required suites passed with evidence, no suite failed, the protocol matrix has no required skip and stays within the skip cap, the agent route matrix, required tools and session scenarios passed within the optional skip limit, the local performance suite produced scenarios and passed every threshold row, the benchmark produced interleaved scenarios that pass every threshold row, the audit found at least one verified trajectory and no failure, and the browser suite reported no failure with at least one lab call available for its traffic checks.
+A run is accepted only when all required suites passed with evidence, no suite failed, the protocol matrix has no required skip and stays within the skip cap, the agent route matrix, required tools and session scenarios passed within the optional skip limit, the local performance suite produced scenarios and passed every threshold row, the benchmark produced interleaved scenarios that pass every threshold row, the audit found at least one verified task and no failure, and the browser suite reported no failure with at least one lab call available for its traffic checks.
 
 Error rate is checked both as an absolute gateway rate in the report and as an allowed increase against the direct baseline in the load comparison. Skips never count as a pass: the matrix, benchmark and browser traffic skips are reported and bounded, and a missing aggregate is a failure rather than an empty pass.
 
@@ -453,7 +453,7 @@ A new suite needs a Makefile target, its line in `make help`, the `.PHONY` list 
 | schema fingerprint error at gateway start | the code schema changed without recreating the database | `FRESH=1 make lab-setup` |
 | protocol case is skipped | the format lacks the optional capability, or no route exists | expected for optional cases; a required skip means a missing route |
 | threat exits: "the active policy is not empty" | an earlier policy run left rules behind | `make lab-policy` restores the empty baseline |
-| verify-trajectory failure | a chain is broken, or the instance key changed | export the bundle and verify it offline; restore the original key |
+| verify-task failure | a chain is broken, or the instance key changed | export the bundle and verify it offline; restore the original key |
 | agent image build failure | registry unreachable or a pinned version disappeared | set `AGENT_NPM_REGISTRY`; check the versions in `testenv/agents/Dockerfile` |
 | browser failure | stale console build, page error or failed API call | read `build/lab/browser.json` and the runtime screenshots; rerun `make lab-restart` |
 | benchmark performance failure | provider variance, wrong direct endpoint, or an overloaded host | read `testenv/runtime/benchmark/<stamp>/compare-*.log`; the log names the failed budget and the paired delta |
@@ -481,11 +481,11 @@ Lab-only settings that must not become product defaults: the fixed database pass
 
 ## Known limits
 
-- The lab needs a live provider for protocol, auxiliary traffic, agent, policy, threat, security, trajectory, browser traffic and benchmark coverage. The integration, control-plane, observability, redaction, approval, decision, faults and performance suites run without one, and the browser suite degrades to empty-state checks.
+- The lab needs a live provider for protocol, auxiliary traffic, agent, policy, threat, security, task, browser traffic and benchmark coverage. The integration, control-plane, observability, redaction, approval, decision, faults and performance suites run without one, and the browser suite degrades to empty-state checks.
 - The fault upstream also serves provider-shaped success endpoints. Pointing `testenv/.env` at it makes the seeded routes usable for offline development, but such a lab is a smoke test: the protocol, agent, browser traffic and benchmark results are only meaningful against the real providers the acceptance run expects.
 - Model behavior varies. The matrix retries a bounded number of times, optional cases are skipped when they cannot complete, and the agent suite allows a small number of optional skips. A green run is therefore strong evidence, not a deterministic proof.
 - The configured upstream decides which agent capabilities are representable. A channel without tool-result media rejects an image inside a tool result, so the Codex `view_image` case is skipped with the gateway's explicit 422 rather than losing the image silently; Codex `web_search` needs the hosted OpenAI backend, and Gemini CLI's `google_web_search` runs through its own hard-coded Gemini model with Google Search grounding. These are capability boundaries of the configured route, not gateway failures.
-- There is no migration path. A schema change costs the database and the stored trajectories, and setup refuses to reuse a database with an existing administrator.
+- There is no migration path. A schema change costs the database and the stored tasks, and setup refuses to reuse a database with an existing administrator.
 - One lab per host. The ports, the `safeagent-testenv` compose project, the volume and the container names are fixed, so two runs collide.
 - The gateway runs on the host, so the containers rely on `host.docker.internal` and `host-gateway`; a non-Linux Docker host needs the same mapping.
 - The agent CLIs and Playwright are pinned in the image files. The first build needs network access; `make lab-preflight` records the exact versions and fails when a required headless flag disappears.

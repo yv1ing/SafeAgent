@@ -389,19 +389,19 @@ func hasLoss(losses []model.Loss, path string) bool {
 
 func TestHeaderAllowlistNeverForwardsCredentials(t *testing.T) {
 	source := http.Header{
-		"Anthropic-Beta":      {"features-2025"},
-		"Anthropic-Version":   {"2023-06-01"},
-		"Authorization":       {"Bearer secret"},
-		"Cookie":              {"session=1"},
-		"Openai-Organization": {"org"},
-		"X-Custom":            {"x"},
-		"X-SafeAgent-Session": {"session"},
+		"Anthropic-Beta":            {"features-2025"},
+		"Anthropic-Version":         {"2023-06-01"},
+		"Authorization":             {"Bearer secret"},
+		"Cookie":                    {"session=1"},
+		"Openai-Organization":       {"org"},
+		"X-Custom":                  {"x"},
+		"X-SafeAgent-Client-Family": {"session"},
 	}
 	forwarded, losses := codec.ForwardHeaders(source, model.Messages, []string{"x-custom"})
 	if forwarded.Get("Anthropic-Beta") != "features-2025" || forwarded.Get("Anthropic-Version") != "2023-06-01" || forwarded.Get("X-Custom") != "x" {
 		t.Fatalf("%+v", forwarded)
 	}
-	if forwarded.Get("Authorization") != "" || forwarded.Get("Cookie") != "" || forwarded.Get("X-SafeAgent-Session") != "" {
+	if forwarded.Get("Authorization") != "" || forwarded.Get("Cookie") != "" || forwarded.Get("X-SafeAgent-Client-Family") != "" {
 		t.Fatal("credentials, cookies and internal headers must never be forwarded")
 	}
 	if len(losses) == 0 {

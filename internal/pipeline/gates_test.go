@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/pipeline"
 	"github.com/yv1ing/SafeAgent/internal/policy"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/testkit"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 func TestPolicyBlocksRequest(t *testing.T) {
@@ -76,14 +76,14 @@ func TestUntrustedContentRequiresApprovalBeforeAnExternalSend(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
 	call := rig.store.Calls[0]
-	events := rig.store.EventsOfTrajectory(call.TrajectoryID)
+	events := rig.store.EventsOfInstance(call.AgentInstanceID)
 	requested, blocked := false, false
 	for _, event := range events {
 		switch event.Kind {
-		case trajectory.KindApprovalRequested:
+		case ledger.KindApprovalRequested:
 			requested = true
-		case trajectory.KindGateDecision:
-			decision, err := trajectory.DecodePayload[trajectory.GateDecision](&event)
+		case ledger.KindGateDecision:
+			decision, err := ledger.DecodePayload[ledger.GateDecision](&event)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,21 +106,21 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 	})
 	header := http.Header{}
 	header.Set("Authorization", "Bearer agent-key")
-	header.Set("X-SafeAgent-Session", "approval-session")
+	header.Set("X-Claude-Code-Session-Id", "approval-session")
 	first := &recorder{httptest.NewRecorder()}
 	rig.pipeline.Serve(context.Background(), pipeline.Request{Kind: "openai_chat", Header: header, Body: []byte(untrustedToolRequest)}, first)
 	if first.Code != http.StatusForbidden {
 		t.Fatalf("first status=%d body=%s", first.Code, first.Body)
 	}
 	call := rig.store.Calls[0]
-	events := rig.store.EventsOfTrajectory(call.TrajectoryID)
+	events := rig.store.EventsOfInstance(call.AgentInstanceID)
 	approvalID, invocation := "", ""
 	var expires time.Time
 	for _, event := range events {
-		if event.Kind != trajectory.KindApprovalRequested {
+		if event.Kind != ledger.KindApprovalRequested {
 			continue
 		}
-		requested, err := trajectory.DecodePayload[trajectory.ApprovalRequested](&event)
+		requested, err := ledger.DecodePayload[ledger.ApprovalRequested](&event)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,12 +129,12 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 	if approvalID == "" || invocation == "" {
 		t.Fatalf("no approval request in %v", eventKinds(events))
 	}
-	if _, err := rig.store.Append(context.Background(), trajectory.Batch{
-		TrajectoryID: call.TrajectoryID, ProjectID: call.ProjectID,
-		Events: []trajectory.Draft{{
-			Kind: trajectory.KindApprovalGranted, Boundary: trajectory.BoundaryAction,
-			Actor: trajectory.ActorHuman, Principal: "admin", At: time.Now().UTC(),
-			Payload: trajectory.ApprovalGranted{
+	if _, err := rig.store.Append(context.Background(), ledger.Batch{
+		InstanceID: call.AgentInstanceID, ProjectID: call.ProjectID, TaskID: call.TaskID, TurnID: call.TurnID,
+		Events: []ledger.Draft{{
+			Kind: ledger.KindApprovalGranted, Boundary: ledger.BoundaryAction,
+			Actor: ledger.ActorHuman, Principal: "admin", At: time.Now().UTC(),
+			Payload: ledger.ApprovalGranted{
 				ApprovalID: approvalID, Approver: "admin", InvocationHash: invocation,
 				ExpiresAt: expires,
 			},
@@ -148,22 +148,22 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 		t.Fatalf("approved retry status=%d body=%s", second.Code, second.Body)
 	}
 	consumed, authorized := false, false
-	for _, event := range rig.store.EventsOfTrajectory(call.TrajectoryID) {
+	for _, event := range rig.store.EventsOfInstance(call.AgentInstanceID) {
 		switch event.Kind {
-		case trajectory.KindApprovalConsumed:
-			payload, err := trajectory.DecodePayload[trajectory.ApprovalConsumed](&event)
+		case ledger.KindApprovalConsumed:
+			payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](&event)
 			if err == nil && payload.ApprovalID == approvalID && payload.ExecutionCount == 1 {
 				consumed = true
 			}
-		case trajectory.KindActionAuthorized:
-			payload, err := trajectory.DecodePayload[trajectory.ActionAuthorized](&event)
+		case ledger.KindToolCallAuthorized:
+			payload, err := ledger.DecodePayload[ledger.ActionAuthorized](&event)
 			if err == nil && payload.ApprovalID == approvalID && payload.Decision == "allow" {
 				authorized = true
 			}
 		}
 	}
 	if !consumed || !authorized {
-		t.Fatalf("consumed=%v authorized=%v kinds=%v", consumed, authorized, eventKinds(rig.store.EventsOfTrajectory(call.TrajectoryID)))
+		t.Fatalf("consumed=%v authorized=%v kinds=%v", consumed, authorized, eventKinds(rig.store.EventsOfInstance(call.AgentInstanceID)))
 	}
 	third := &recorder{httptest.NewRecorder()}
 	rig.pipeline.Serve(context.Background(), pipeline.Request{Kind: "openai_chat", Header: header, Body: []byte(untrustedToolRequest)}, third)
@@ -176,9 +176,9 @@ func TestSettlementFailureIsVisibleToTheClient(t *testing.T) {
 	rig := newRig(t, func(testkit.Received) testkit.Reply {
 		return testkit.Reply{Frames: testkit.ChatText("ok")}
 	})
-	rig.store.FailAppend = func(batch trajectory.Batch) error {
+	rig.store.FailAppend = func(batch ledger.Batch) error {
 		for _, draft := range batch.Events {
-			if draft.Kind == trajectory.KindActionExecuted {
+			if draft.Kind == ledger.KindModelCallExecuted {
 				return errors.New("append failed")
 			}
 		}
@@ -205,8 +205,8 @@ func TestIdentityContentRequiresApprovalBeforePublicSink(t *testing.T) {
 	}
 	call := rig.store.Calls[0]
 	requested := false
-	for _, event := range rig.store.EventsOfTrajectory(call.TrajectoryID) {
-		if event.Kind == trajectory.KindApprovalRequested {
+	for _, event := range rig.store.EventsOfInstance(call.AgentInstanceID) {
+		if event.Kind == ledger.KindApprovalRequested {
 			requested = true
 		}
 	}
@@ -225,8 +225,8 @@ func TestCleanSideEffectingToolDoesNotRequireApproval(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
-	for _, event := range rig.store.EventsOfTrajectory(rig.store.Calls[0].TrajectoryID) {
-		if event.Kind == trajectory.KindApprovalRequested {
+	for _, event := range rig.store.EventsOfInstance(rig.store.Calls[0].AgentInstanceID) {
+		if event.Kind == ledger.KindApprovalRequested {
 			t.Fatal("a clean call requested an approval")
 		}
 	}

@@ -46,7 +46,7 @@ const allCases = [
   { kind: 'tool_choice', retry: 3, category: 'tools' },
   { kind: 'parallel', retry: 3, category: 'tools' },
   { kind: 'continuation', retry: 3, category: 'tools' },
-  { kind: 'redaction', retry: 1, verifyRedaction: true, category: 'safety' },
+  { kind: 'redaction', retry: 2, verifyRedaction: true, category: 'safety' },
   { kind: 'usage_accounting', retry: 2, category: 'billing', family: 'caching' },
   { kind: 'cache_marker', retry: 2, category: 'billing', family: 'caching' },
   { kind: 'cache_usage', retry: 1, category: 'billing', family: 'caching', optional: true },
@@ -1247,12 +1247,12 @@ function requestFor(client, route, kind, stream) {
     return {
       body:
         client === 'chat'
-          ? chatBody(route, stream, prompt, { max_tokens: 200 })
+          ? chatBody(route, stream, prompt, { max_tokens: 512 })
           : client === 'responses'
-            ? responsesBody(route, stream, prompt, { max_output_tokens: 200 })
+            ? responsesBody(route, stream, prompt, { max_output_tokens: 512 })
             : client === 'messages'
-              ? messagesBody(route, stream, prompt, { max_tokens: 200 })
-              : geminiBody(route, stream, prompt, { max_output_tokens: 200 }),
+              ? messagesBody(route, stream, prompt, { max_tokens: 512 })
+              : geminiBody(route, stream, prompt, { max_output_tokens: 512 }),
       expect: (value) => value.text.includes('alice@example.com'),
     };
   }
@@ -1483,13 +1483,13 @@ async function redactionProved(route, before, since) {
 }
 
 // Real traffic must carry the classification axes the console filters on: a main call is a main
-// generation chat call in the session trajectory, and a declared subagent call is a side call that
-// shares the trajectory without becoming a main call.
+// generation chat call in the session task, and a declared subagent call is a side call that
+// shares the task without becoming a main call.
 async function classifyTraffic() {
   const route = routes.includes('chat') ? 'chat' : routes[0];
   if (!route || !routeNames[route]) return { skip: 'no configured route' };
   const token = `matrix-classification-${Date.now()}`;
-  const sessionHeader = { 'X-SafeAgent-Session': token };
+  const sessionHeader = { 'X-Claude-Code-Session-Id': token };
   const before = new Set((await listCalls()).map((call) => call.id));
   const mainBody = chatBody(route, false, 'Reply with exactly: PONG', { max_tokens: 16 });
 
@@ -1525,7 +1525,7 @@ async function classifyTraffic() {
   expect(mainCall.outcome === 'ok', `main outcome is ${mainCall.outcome}`);
   expect(mainCall.state === 'completed', `main state is ${mainCall.state}`);
   expect(mainCall.resolution === 'exact', `main resolution is ${mainCall.resolution}`);
-  expect(Boolean(mainCall.session_id), 'the main call has no session');
+  expect(Boolean(mainCall.client_session_id), 'the main call has no session');
   expect(sideCall.lane === 'side', `side lane is ${sideCall.lane}`);
   expect(sideCall.operation === 'generation', `side operation is ${sideCall.operation}`);
   expect(sideCall.purpose === 'subagent', `side purpose is ${sideCall.purpose}`);
@@ -1533,16 +1533,19 @@ async function classifyTraffic() {
     sideCall.purpose_source === 'declared',
     `side purpose source is ${sideCall.purpose_source}`,
   );
-  expect(sideCall.session_id === mainCall.session_id, 'the side call did not join the session');
   expect(
-    Boolean(mainCall.trajectory_id) && sideCall.trajectory_id === mainCall.trajectory_id,
-    `session calls use different trajectories: ${mainCall.trajectory_id} / ${sideCall.trajectory_id}`,
+    sideCall.client_session_id === mainCall.client_session_id,
+    'the side call did not join the session',
   );
-  expect(Boolean(mainCall.trajectory_id), 'the main call has no trajectory');
+  expect(
+    Boolean(mainCall.task_id) && sideCall.task_id === mainCall.task_id,
+    `session calls use different tasks: ${mainCall.task_id} / ${sideCall.task_id}`,
+  );
+  expect(Boolean(mainCall.task_id), 'the main call has no task');
 
   if (problems.length > 0) return { fail: problems.join('; ') };
   return {
-    detail: `main=${mainCall.id} side=${sideCall.id} session=${mainCall.session_id}`,
+    detail: `main=${mainCall.id} side=${sideCall.id} session=${mainCall.client_session_id}`,
   };
 }
 

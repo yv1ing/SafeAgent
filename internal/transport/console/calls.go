@@ -4,18 +4,22 @@ import (
 	"encoding/json"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	service "github.com/yv1ing/SafeAgent/internal/service/console"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/threat"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 type CallView struct {
 	ID                     string     `json:"id" required:"true"`
-	TrajectoryID           string     `json:"trajectory_id" required:"true"`
+	TaskID                 string     `json:"task_id" required:"true"`
+	TurnID                 string     `json:"turn_id" required:"true"`
+	AgentInstanceID        string     `json:"agent_instance_id" required:"true"`
 	CallSeq                int64      `json:"call_seq" required:"true"`
 	AgentKeyID             string     `json:"agent_key_id" required:"true"`
 	ClientFormat           string     `json:"client_format" required:"true"`
+	ClientFamily           string     `json:"client_family" required:"true"`
+	ClientSessionID        string     `json:"client_session_id" required:"true"`
 	Operation              string     `json:"operation" required:"true" enum:"generation,count_tokens,models,model,responses_retrieve,responses_input_items,responses_cancel,responses_delete,embeddings,moderations"`
 	Purpose                string     `json:"purpose" required:"true" enum:"chat,subagent,compaction,title,memory,count_tokens,model_list,embedding,moderation,unknown"`
 	PurposeSource          string     `json:"purpose_source" required:"true" enum:"declared,heuristic,default"`
@@ -46,8 +50,8 @@ type CallView struct {
 	MaxSeverity            string     `json:"max_severity" required:"true"`
 	Losses                 []LossView `json:"losses" required:"true"`
 	Attempts               int        `json:"attempts" required:"true"`
-	SessionID              string     `json:"session_id" required:"true"`
 	ParentCallID           string     `json:"parent_call_id" required:"true"`
+	PreviousResponseID     string     `json:"previous_response_id" required:"true"`
 	CreatedAt              string     `json:"created_at" required:"true"`
 	TerminatedAt           string     `json:"terminated_at" required:"true"`
 }
@@ -162,7 +166,8 @@ type listCallsInput struct {
 	State      string `query:"state" json:"-"`
 	AgentKeyID string `query:"agent_key_id" json:"-"`
 	Model      string `query:"model" json:"-"`
-	SessionID  string `query:"session_id" json:"-"`
+	TaskID     string `query:"task_id" json:"-"`
+	InstanceID string `query:"agent_instance_id" json:"-"`
 	Lane       string `query:"lane" json:"-"`
 	Operation  string `query:"operation" json:"-"`
 	Purpose    string `query:"purpose" json:"-"`
@@ -182,8 +187,10 @@ func callView(call entity.Call) CallView {
 		losses = append(losses, LossView{Path: loss.Path, Code: loss.Code, Class: loss.Class, Detail: loss.Detail, From: loss.From, To: loss.To, ItemKey: loss.ItemKey})
 	}
 	return CallView{
-		ID: call.ID, TrajectoryID: call.TrajectoryID, CallSeq: call.CallSeq, AgentKeyID: call.AgentKeyID,
-		ClientFormat: call.ClientFormat, Operation: string(call.Operation), Purpose: string(call.Purpose),
+		ID: call.ID, TaskID: call.TaskID, TurnID: call.TurnID, AgentInstanceID: call.AgentInstanceID,
+		CallSeq: call.CallSeq, AgentKeyID: call.AgentKeyID,
+		ClientFormat: call.ClientFormat, ClientFamily: call.ClientFamily, ClientSessionID: call.ClientSessionID,
+		Operation: string(call.Operation), Purpose: string(call.Purpose),
 		PurposeSource: string(call.PurposeSource), Lane: string(call.Lane), PublicModel: call.PublicModel,
 		ModelID: call.ModelID, UpstreamModel: call.UpstreamModel, ChannelID: call.ChannelID, RouteID: call.RouteID,
 		Resolution: call.Resolution, State: call.State, Outcome: string(call.Outcome), ErrorCode: call.ErrorCode,
@@ -192,8 +199,9 @@ func callView(call entity.Call) CallView {
 		CacheWriteTokens: call.CacheWriteTokens, ReasoningTokens: call.ReasoningTokens, UsageKnown: call.UsageKnown,
 		CostMicros: call.CostMicros, Currency: call.Currency, RedactionValues: call.RedactionValues,
 		RedactionLabels: nonNil(call.RedactionLabels), FindingCount: call.FindingCount, MaxSeverity: call.MaxSeverity,
-		Losses: losses, Attempts: call.Attempts, SessionID: call.SessionID, ParentCallID: call.ParentCallID,
-		CreatedAt: stamp(call.CreatedAt), TerminatedAt: stampOptional(call.TerminatedAt),
+		Losses: losses, Attempts: call.Attempts, ParentCallID: call.ParentCallID,
+		PreviousResponseID: call.PreviousResponseID,
+		CreatedAt:          stamp(call.CreatedAt), TerminatedAt: stampOptional(call.TerminatedAt),
 	}
 }
 
@@ -232,7 +240,7 @@ func findingFlowView(flow *threat.Flow) *FindingFlowView {
 	}
 }
 
-func eventView(event trajectory.Event, administrator bool) CallEventView {
+func eventView(event ledger.Event, administrator bool) CallEventView {
 	view := CallEventView{
 		ID: event.ID, Seq: event.Seq, Kind: string(event.Kind), Boundary: string(event.Boundary),
 		Actor: string(event.Actor), At: stamp(event.At), CallID: event.CallID, ActionID: event.ActionID,
@@ -245,7 +253,7 @@ func eventView(event trajectory.Event, administrator bool) CallEventView {
 	return view
 }
 
-func refIDs(refs []trajectory.Ref) []string {
+func refIDs(refs []ledger.Ref) []string {
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		ids = append(ids, ref.Segment)
@@ -253,25 +261,25 @@ func refIDs(refs []trajectory.Ref) []string {
 	return ids
 }
 
-func eventSummary(event trajectory.Event) string {
+func eventSummary(event ledger.Event) string {
 	switch event.Kind {
-	case trajectory.KindActionProposed:
-		payload, err := trajectory.DecodePayload[trajectory.ActionProposed](&event)
+	case ledger.KindModelCallProposed, ledger.KindToolCallProposed:
+		payload, err := ledger.DecodePayload[ledger.ActionProposed](&event)
 		if err == nil {
 			return firstNonEmpty(payload.ToolName, payload.PublicModel, string(payload.ActionType))
 		}
-	case trajectory.KindActionExecuted:
-		payload, err := trajectory.DecodePayload[trajectory.ActionExecuted](&event)
+	case ledger.KindModelCallExecuted, ledger.KindToolCallExecuted:
+		payload, err := ledger.DecodePayload[ledger.ActionExecuted](&event)
 		if err == nil {
 			return firstNonEmpty(payload.ErrorCode, string(payload.Outcome), payload.State)
 		}
-	case trajectory.KindGateDecision:
-		payload, err := trajectory.DecodePayload[trajectory.GateDecision](&event)
+	case ledger.KindGateDecision:
+		payload, err := ledger.DecodePayload[ledger.GateDecision](&event)
 		if err == nil {
 			return firstNonEmpty(payload.Reason, payload.Code, payload.Gate)
 		}
-	case trajectory.KindObservation:
-		payload, err := trajectory.DecodePayload[trajectory.Observation](&event)
+	case ledger.KindContentObserved:
+		payload, err := ledger.DecodePayload[ledger.ContentObserved](&event)
 		if err == nil {
 			return firstNonEmpty(payload.Role, payload.Source)
 		}
@@ -279,13 +287,13 @@ func eventSummary(event trajectory.Event) string {
 	return string(event.Kind)
 }
 
-func eventCode(event trajectory.Event) string {
+func eventCode(event ledger.Event) string {
 	switch event.Kind {
-	case trajectory.KindGateDecision:
-		payload, _ := trajectory.DecodePayload[trajectory.GateDecision](&event)
+	case ledger.KindGateDecision:
+		payload, _ := ledger.DecodePayload[ledger.GateDecision](&event)
 		return payload.Code
-	case trajectory.KindActionExecuted:
-		payload, _ := trajectory.DecodePayload[trajectory.ActionExecuted](&event)
+	case ledger.KindModelCallExecuted, ledger.KindToolCallExecuted:
+		payload, _ := ledger.DecodePayload[ledger.ActionExecuted](&event)
 		return payload.ErrorCode
 	}
 	return ""
@@ -299,7 +307,7 @@ func (console *Console) registerCalls() {
 		}
 		page, err := console.Calls.List(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), service.CallFilter{
 			State: ctx.Query("state"), MinSeverity: ctx.Query("min_severity"), Model: ctx.Query("model"),
-			AgentKeyID: ctx.Query("agent_key_id"), SessionID: ctx.Query("session_id"), Lane: ctx.Query("lane"),
+			AgentKeyID: ctx.Query("agent_key_id"), TaskID: ctx.Query("task_id"), AgentInstanceID: ctx.Query("agent_instance_id"), Lane: ctx.Query("lane"),
 			Operation: ctx.Query("operation"), Purpose: ctx.Query("purpose"), Outcome: ctx.Query("outcome"),
 			IncludeAuxiliary: ctx.Query("include_auxiliary") == "true",
 		}, position)
@@ -318,7 +326,7 @@ func (console *Console) registerCalls() {
 			Attempts: viewAll(service.Attempts(detail.Events), func(attempt *service.CallAttempt) AttemptView {
 				return AttemptView{Index: attempt.Index, ChannelID: attempt.ChannelID, ChannelName: attempt.ChannelName, ModelID: attempt.ModelID, UpstreamModel: attempt.UpstreamModel, Format: attempt.Format, Result: attempt.Result, Code: attempt.Code, DurationMillis: attempt.DurationMillis, FirstTokenMS: attempt.FirstTokenMillis}
 			}),
-			Events:    viewAll(detail.Events, func(event *trajectory.Event) CallEventView { return eventView(*event, identity.User.Administrator) }),
+			Events:    viewAll(detail.Events, func(event *ledger.Event) CallEventView { return eventView(*event, identity.User.Administrator) }),
 			Findings:  viewAll(detail.Findings, func(finding *entity.Finding) FindingView { return storedFindingView(*finding) }),
 			Integrity: IntegrityView{Status: detail.Integrity.Status, Events: detail.Integrity.Events, Head: detail.Integrity.Head, BrokenAt: detail.Integrity.BrokenAt, Error: detail.Integrity.Error},
 		}, nil

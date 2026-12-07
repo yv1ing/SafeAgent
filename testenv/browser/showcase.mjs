@@ -8,7 +8,7 @@
 // Required environment:
 //   SAFEAGENT_BASE_URL          gateway origin (default http://host.docker.internal:8080)
 //   SAFEAGENT_ADMIN_PASSWORD    administrator password
-//   SAFEAGENT_PROJECT           id of the lab project whose calls and trajectories are shown
+//   SAFEAGENT_PROJECT           id of the lab project whose calls and tasks are shown
 // Optional environment:
 //   SAFEAGENT_ADMIN_NEW_PASSWORD  new password when the administrator must change it at sign-in
 //   SAFEAGENT_SCREENSHOTS         output directory (default /screenshots)
@@ -122,7 +122,7 @@ async function signIn() {
 }
 
 // Traffic pages prefer an agent session: its call detail carries tool events and findings, and its
-// trajectory shows the multi-turn ledger instead of a single request.
+// task shows the multi-turn ledger instead of a single request.
 async function pickRecords() {
   const keys = await api(`/projects/${projectId}/keys`);
   const agentKey = keys.find((key) => /claude|codex|gemini|pi/i.test(key.label)) ?? keys[0];
@@ -139,7 +139,7 @@ async function pickRecords() {
   }
   if (items.length === 0) throw new Error('the lab project has no calls to show');
   const completed = items
-    .filter((item) => item.state === 'completed' && item.trajectory_id)
+    .filter((item) => item.state === 'completed' && item.task_id)
     .sort((left, right) => right.finding_count - left.finding_count);
   // A settled call lists every attempt as succeeded; older projections can still say running.
   let call = completed[0] ?? items[0];
@@ -151,9 +151,9 @@ async function pickRecords() {
       break;
     }
   }
-  if (!call.trajectory_id) throw new Error('the chosen call has no trajectory');
-  const trajectory = { id: call.trajectory_id };
-  return { call, trajectory };
+  if (!call.task_id) throw new Error('the chosen call has no task');
+  const task = { id: call.task_id };
+  return { call, task };
 }
 
 const pages = {
@@ -172,8 +172,8 @@ const pages = {
     path: ({ call }) => `/projects/${projectId}/calls?call=${call.id}`,
     ready: ({ call }) => expectText(call.public_model || 'Integrity'),
   },
-  trajectory: {
-    path: ({ trajectory }) => `/projects/${projectId}/trajectories/${trajectory.id}`,
+  task: {
+    path: ({ task }) => `/projects/${projectId}/tasks/${task.id}`,
     ready: () => expectText('Coverage'),
   },
   policies: { path: () => `/projects/${projectId}/policies`, ready: () => expectText('Policy') },

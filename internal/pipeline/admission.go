@@ -10,17 +10,20 @@ import (
 	"unicode/utf8"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/codec"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/platform/limit"
+	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/policy"
 	"github.com/yv1ing/SafeAgent/internal/redact"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
+	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/threat"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 // call carries everything one client call needs from admission to its terminal state.
@@ -48,43 +51,47 @@ type call struct {
 	started       time.Time
 	stickyKey     string
 	release       func()
-	callHits      []trajectory.RedactionHit
+	callHits      []ledger.RedactionHit
 	// redactedOccurrences counts every redaction applied to the forwarded request, including the
 	// ones relocated to ancestor items. Raw pass-through is only safe when it is zero.
 	redactedOccurrences int
 	origins             []observation.Locator
 	attempts            int
 	parent              *entity.Call
-	parentSource        string
 	offset              int
 	// client is the request as the client sent it; findings and fingerprints are taken from it,
 	// never from the redacted copy that goes upstream.
-	client            *model.Request
-	clientHeader      http.Header
-	body              []byte
-	stream            bool
-	historyExpanded   bool
-	streamCommitted   bool
-	streamTruncated   bool
-	explicitSession   string
-	sessionConflict   *model.Error
-	hasSignatures     bool
-	reviewBytes       int
-	reviewTimeout     time.Duration
-	reviewBlocked     bool
-	toolKinds         map[string]model.ToolKind
-	failureLedger     model.Ledger
-	findings          []threat.Finding
-	redactionRules    []redact.Rule
-	trajectorySummary *entity.TrajectorySummary
-	principal         string
-	requestSegment    string
-	responseSegment   string
-	endTrajectory     bool
-	reserved          bool
-	opened            bool
-	approvalID        string
-	approvalExecution int64
+	client                *model.Request
+	clientHeader          http.Header
+	body                  []byte
+	stream                bool
+	historyExpanded       bool
+	streamCommitted       bool
+	streamTruncated       bool
+	hasSignatures         bool
+	reviewBytes           int
+	reviewTimeout         time.Duration
+	reviewBlocked         bool
+	toolKinds             map[string]model.ToolKind
+	failureLedger         model.Ledger
+	findings              []threat.Finding
+	redactionRules        []redact.Rule
+	assignment            *repository.Assignment
+	principal             string
+	requestSegment        string
+	responseSegment       string
+	reserved              bool
+	opened                bool
+	approvalID            string
+	approvalExecution     int64
+	taskID                string
+	turnID                string
+	instanceID            string
+	definitionFingerprint string
+	definitionStable      bool
+	historyPrefix         string
+	clientFamily          string
+	nativeHints           lineage.NativeHints
 }
 
 func requestHasSignature(request *model.Request) bool {
@@ -113,10 +120,6 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 		return nil, internal("unsupported_format", "The protocol is not supported.")
 	}
 	callID := pipeline.ids()
-	explicitSession, validSession := namespacedSession(identity.AgentKey.ID, input.Header.Get(SessionHeader))
-	if !validSession {
-		return nil, invalid("invalid_session", "The X-SafeAgent-Session header is invalid.")
-	}
 	salt := callID
 	peer := codec.Peer{Side: codec.Client, Vendor: input.Kind.DefaultVendor(), Envelope: Envelope{Secret: pipeline.secret, Binding: identity.AgentKey.ID}, Salt: salt}
 	request, decodeLosses, err := coder.DecodeRequest(input.Body, input.Header, peer)
@@ -148,13 +151,18 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 		operation = classify.Generation
 	}
 	classification := classify.Classify(operation, requestHints(input.Header, request))
+	family := clientFamily(input.Header)
+	fingerprint := definitionFingerprint(pipeline.secret, request, family)
+	hints := nativeHints(input.Header)
 	state := &call{
 		ctx: ctx, pipeline: pipeline, kind: input.Kind, coder: coder, peer: peer, salt: salt, writer: writer,
 		request: request, identity: identity, started: started, release: func() {}, clientHeader: input.Header,
 		body: input.Body, stream: request.Stream, hasSignatures: len(unsealLosses) > 0 || requestHasSignature(request),
-		explicitSession: explicitSession, reviewBytes: identity.Project.StreamReviewBytes,
-		reviewTimeout: time.Duration(identity.Project.StreamReviewTimeoutMS) * time.Millisecond,
-		lane:          classification.Lane,
+		reviewBytes:           identity.Project.StreamReviewBytes,
+		reviewTimeout:         time.Duration(identity.Project.StreamReviewTimeoutMS) * time.Millisecond,
+		lane:                  classification.Lane,
+		definitionFingerprint: fingerprint, definitionStable: true, clientFamily: family, nativeHints: hints,
+		historyPrefix: model.HistoryPrefix(pipeline.secret, request.Items),
 	}
 	compiled, version, err := pipeline.compiledPolicy(ctx, identity.Project.ID)
 	if err != nil {
@@ -164,8 +172,10 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 	state.compiled, state.policyVersion = compiled, version
 	record := &entity.Call{
 		ID: callID, ProjectID: identity.Project.ID, AgentKeyID: identity.AgentKey.ID,
-		ClientFormat: string(input.Kind), Operation: classification.Operation,
-		Purpose: classification.Purpose, PurposeSource: classification.PurposeSource, Lane: classification.Lane,
+		ClientFormat: string(input.Kind), ClientFamily: family, ClientSessionID: hints.SessionID,
+		DefinitionFingerprint: fingerprint, HistoryPrefix: state.historyPrefix,
+		Operation: classification.Operation, Purpose: classification.Purpose,
+		PurposeSource: classification.PurposeSource, Lane: classification.Lane,
 		PublicModel: request.Model, State: "running", Stream: request.Stream,
 		CreatedAt: started, UpdatedAt: started,
 	}
@@ -194,27 +204,19 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 			return nil, refusal
 		}
 		state.historyExpanded = true
-		state.parentSource = "previous_response"
 		state.origins = origins
 	}
 	if parent == nil && classification.Lane.Conversational() {
-		if linked, origins, prefix, source := pipeline.link(ctx, identity, request); linked != nil {
-			if explicitSession == "" || linked.SessionID == explicitSession {
-				parent, offset, state.parentSource = linked, prefix, source
-				state.origins = origins
-			}
-		}
-	}
-	if parent != nil && explicitSession != "" && parent.SessionID != "" && parent.SessionID != explicitSession {
-		if state.parentSource == "previous_response" {
-			state.sessionConflict = failure("invalid_request", model.ClassInvalid, "session_conflict", "The previous response belongs to a different session.", http.StatusConflict)
-		} else {
-			parent, offset, state.parentSource, state.origins = nil, 0, "", nil
+		if linked, origins, prefix := pipeline.link(ctx, identity, request); linked != nil {
+			parent, offset = linked, prefix
+			state.origins = origins
 		}
 	}
 	state.parent, state.offset = parent, offset
+	state.historyPrefix = model.HistoryPrefix(pipeline.secret, request.Items)
+	record.HistoryPrefix = state.historyPrefix
 
-	if refusal := state.open(); refusal != nil {
+	if refusal := state.assign(); refusal != nil {
 		return state, refusal
 	}
 	if refusal := state.screen(losses); refusal != nil {
@@ -276,41 +278,111 @@ func firstConversationText(items []model.Item) string {
 	return ""
 }
 
-func (state *call) open() *model.Error {
+// turnRootText is the text this call adds, not the root prompt the parent history already contains.
+func turnRootText(request *model.Request, offset int) string {
+	facts := requestItemFacts(request.Items)
+	items := facts
+	if offset > 0 && offset < len(facts) {
+		items = facts[offset:]
+	}
+	text := lineage.FirstUserText(items)
+	if text == "" {
+		text = lineage.FirstUserText(facts)
+	}
+	return firstNonEmpty(text, request.Instructions)
+}
+
+// displayGoal stores the redacted display view, never the client text. A rule failure or a blocking
+// match leaves the goal empty rather than leaking the original prompt into a projection.
+func (state *call) displayGoal(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	engine, _, err := state.pipeline.redactionEngine(state.ctx, state.identity.Project)
+	if err != nil {
+		return ""
+	}
+	probe := &model.Request{User: raw}
+	scope := engine.NewScope()
+	result, err := scope.ApplyRequest(probe)
+	if err != nil || result.Blocked {
+		return ""
+	}
+	return truncateBytes(probe.User, 160)
+}
+
+func (state *call) assign() *model.Error {
 	record := state.record
-	if state.lane.Conversational() {
-		if state.parent != nil {
-			record.ParentCallID = state.parent.ID
-			record.SessionID = state.parent.SessionID
-		}
-		if state.explicitSession != "" {
-			record.SessionID = state.explicitSession
-		} else {
-			// A call without the session header is always its own one-call trajectory, even when
-			// history is loaded from a parent. It must never join or close the parent's explicit
-			// session, and the trajectory must not stay open after this call.
-			record.SessionID = record.ID
-		}
-		state.stickyKey = record.SessionID
-		state.endTrajectory = state.explicitSession == ""
-	} else {
-		record.SessionID = ""
-		record.ParentCallID = ""
-		state.stickyKey = ""
+	if state.parent != nil {
+		record.ParentCallID = state.parent.ID
 	}
 	if state.kind == model.Responses && state.lane.Conversational() {
 		record.ResponseID = model.ResponseID(state.kind, record.ID, "")
 	}
-	summary, err := state.pipeline.repository.EnsureTrajectory(state.ctx, record.ProjectID, record.AgentKeyID, record.SessionID, promptHint(state.request))
+	record.DefinitionFingerprint = state.definitionFingerprint
+	record.ClientFamily = state.clientFamily
+	record.ClientSessionID = state.nativeHints.SessionID
+	record.ClientAgentID = state.nativeHints.AgentID
+	record.ClientParentAgentID = state.nativeHints.ParentAgentID
+
+	child := lineage.CallRecord{
+		CallID: record.ID, ProjectID: record.ProjectID, AgentKeyID: record.AgentKeyID,
+		DefinitionFingerprint: state.definitionFingerprint, ClientFamily: state.clientFamily,
+		RequestItems: requestItemFacts(state.request.Items), RequestOffset: state.offset,
+		PreviousResponseID: state.request.PreviousResponseID, HistoryPrefix: state.historyPrefix, Native: state.nativeHints,
+	}
+	resolutionStarted := time.Now()
+	candidates, err := state.pipeline.lineageCandidates(state.ctx, record.ProjectID, record.AgentKeyID, child.RequestItems, state.started)
 	if err != nil {
-		state.pipeline.logger.Error("trajectory could not be opened", "call", record.ID, "error", err)
+		state.pipeline.logger.Error("lineage candidates could not be read", "call", record.ID, "error", err)
+		return internal("audit_unavailable", "The call could not be attributed.")
+	}
+	recentDefinitions := make([]string, 0, 9)
+	for _, candidate := range candidates {
+		if candidate.ClientFamily != state.clientFamily || candidate.DefinitionFingerprint == "" {
+			continue
+		}
+		recentDefinitions = append(recentDefinitions, candidate.DefinitionFingerprint)
+		if len(recentDefinitions) == 8 {
+			break
+		}
+	}
+	recentDefinitions = append(recentDefinitions, state.definitionFingerprint)
+	if !lineage.DefinitionStable(recentDefinitions) {
+		state.definitionFingerprint = lineage.FallbackDefinitionFingerprint(state.pipeline.secret, toolFacts(state.request.Tools), state.clientFamily)
+		state.definitionStable = false
+	}
+	record.DefinitionFingerprint = state.definitionFingerprint
+	child.DefinitionFingerprint = state.definitionFingerprint
+	resolution := lineage.NewScorer(state.pipeline.secret).Resolve(lineage.ResolveInput{
+		Call: child, Candidates: candidates,
+	})
+	resolution.CallID = record.ID
+	resolution.DurationMicros = time.Since(resolutionStarted).Microseconds()
+	metrics.LineageAssignments.Inc()
+	metrics.LineageResolutionNanos.Add(time.Since(resolutionStarted).Nanoseconds())
+	if resolution.Unresolved {
+		metrics.LineageUnresolved.Inc()
+	} else {
+		metrics.LineageResolved.Inc()
+	}
+	goal := state.displayGoal(turnRootText(state.request, state.offset))
+	definition := definitionRow(record.ProjectID, state.definitionFingerprint, state.clientFamily, state.definitionStable)
+	assignment, err := state.pipeline.repository.EnsureAssignment(
+		state.ctx, record.ProjectID, record.AgentKeyID, resolution, definition, goal,
+	)
+	if err != nil {
+		state.pipeline.logger.Error("call could not be attributed", "call", record.ID, "error", err)
 		return internal("audit_unavailable", "The call could not be recorded.")
 	}
-	record.TrajectoryID = summary.ID
-	state.trajectorySummary = summary
-	state.recorder = NewRecorder(state.pipeline.repository, state.pipeline.logger, record, summary, state.principal)
-	state.recorder.EndOnFinish = state.endTrajectory
+	state.assignment = assignment
+	state.taskID, state.turnID, state.instanceID = assignment.Task.ID, assignment.Turn.ID, assignment.Instance.ID
+	state.record.TaskID, state.record.TurnID, state.record.AgentInstanceID = state.taskID, state.turnID, state.instanceID
+	state.stickyKey = firstNonEmpty(state.nativeHints.SessionID, state.taskID)
+	state.recorder = NewRecorder(state.pipeline.repository, state.pipeline.logger, record, assignment, state.principal)
+	state.recorder.EndOnFinish = assignment.Task.Kind == "auxiliary"
 	state.recorder.CoverageThreshold = state.identity.Project.CoverageThreshold
+	state.recorder.IndexFingerprints("request", requestFingerprints(state.pipeline.secret, state.historyPrefix, state.request.Items), time.Now().UTC())
 	if err := state.recorder.Open(state.ctx); err != nil {
 		state.pipeline.logger.Error("call could not be recorded", "call", record.ID, "error", err)
 		return internal("audit_unavailable", "The call could not be recorded.")
@@ -326,10 +398,6 @@ func (state *call) screen(unsealLosses []model.Loss) *model.Error {
 	state.failureLedger.Losses = append(state.failureLedger.Losses, unsealLosses...)
 	original := model.CloneRequest(request)
 	state.client = original
-	if state.sessionConflict != nil {
-		state.recordRequest(original)
-		return state.sessionConflict
-	}
 	state.toolKinds = map[string]model.ToolKind{}
 	for _, tool := range original.Tools {
 		state.toolKinds[tool.Name] = tool.Kind

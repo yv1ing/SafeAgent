@@ -10,8 +10,8 @@ type RedactionIndexView struct {
 }
 
 func (console *Console) registerRedactions() {
-	console.add("GET", "/projects/{project_id}/trajectories/{trajectory_id}/redactions", "getTrajectoryRedactions", trajectoryPath{}, RedactionIndexView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
-		items, err := console.Redaction.Index(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("trajectory_id"))
+	console.add("GET", "/projects/{project_id}/tasks/{task_id}/redactions", "getTaskRedactions", taskPath{}, RedactionIndexView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+		items, err := console.Redaction.Index(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("task_id"))
 		if err != nil {
 			return nil, err
 		}

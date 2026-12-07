@@ -296,6 +296,7 @@ func (state *call) recordResponse(response *model.Response, ledger model.Ledger,
 		record.ConversationHash = model.ConversationFingerprint(state.pipeline.secret, state.client, response)
 	}
 	state.responseSegment = state.recorder.BindResponse(response)
+	state.recorder.IndexFingerprints("response", responseFingerprints(state.pipeline.secret, response.Items), time.Now().UTC())
 	checks := checksFromFindings(state.findings)
 	action := "release"
 	if meta.Blocked {

@@ -50,7 +50,7 @@ type MonitorAgentView struct {
 
 type MonitorRecentView struct {
 	CallID     string `json:"call_id" required:"true"`
-	NodeID     string `json:"node_id" required:"true" description:"Trajectory call node of this finding"`
+	NodeID     string `json:"node_id" required:"true" description:"Task call node of this finding"`
 	ProjectID  string `json:"project_id" required:"true"`
 	AgentKeyID string `json:"agent_key_id" required:"true"`
 	Model      string `json:"model" required:"true"`

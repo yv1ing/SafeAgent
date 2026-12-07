@@ -4,31 +4,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/state"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
-func event(t *testing.T, kind trajectory.Kind, payload any) *trajectory.Event {
+func event(t *testing.T, kind ledger.Kind, payload any) *ledger.Event {
 	t.Helper()
-	return &trajectory.Event{ID: trajectory.NewID("evt"), Kind: kind, At: time.Now().UTC(), Payload: trajectory.MustMarshal(payload)}
+	return &ledger.Event{ID: ledger.NewID("evt"), Kind: kind, At: time.Now().UTC(), Payload: ledger.MustMarshal(payload)}
 }
 
 func TestReducerTracksLabelsAndCoverage(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	current, err := state.Reduce(current, event(t, trajectory.KindTrajectoryStart, trajectory.Start{ProjectID: "project_1", AgentKeyID: "key_1", CoverageThreshold: 0.9}))
+	current := state.New("agi_1", "tsk_1", "project_1")
+	var err error
+	current, err = state.Reduce(current, event(t, ledger.KindTaskStarted, ledger.TaskStarted{ProjectID: "project_1", AgentKeyID: "key_1"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation := event(t, trajectory.KindObservation, trajectory.Observation{Source: "tool", Integrity: trajectory.IntegrityUntrusted, Confidentiality: trajectory.ConfidentialityPrivate})
-	observation.Outputs = []trajectory.Ref{{Segment: "seg_1", Role: "tool_result"}}
+	observation := event(t, ledger.KindContentObserved, ledger.ContentObserved{Source: "tool", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate})
+	observation.Outputs = []ledger.Ref{{Segment: "seg_1", Role: "tool_result"}}
 	current, err = state.Reduce(current, observation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if label := current.Label("seg_1"); label.Integrity != trajectory.IntegrityUntrusted || label.Confidentiality != trajectory.ConfidentialityPrivate {
+	if label := current.Label("seg_1"); label.Integrity != ledger.IntegrityUntrusted || label.Confidentiality != ledger.ConfidentialityPrivate {
 		t.Fatalf("label=%+v", label)
 	}
-	proposed := event(t, trajectory.KindActionProposed, trajectory.ActionProposed{ActionID: "act_1", ActionType: trajectory.ActionTool, Sink: "external_send"})
+	proposed := event(t, ledger.KindToolCallProposed, ledger.ActionProposed{ActionID: "act_1", ActionType: ledger.ActionTool, Sink: "external_send"})
 	current, err = state.Reduce(current, proposed)
 	if err != nil {
 		t.Fatal(err)
@@ -39,38 +40,38 @@ func TestReducerTracksLabelsAndCoverage(t *testing.T) {
 }
 
 func TestObservationKeepsPerSegmentLabels(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	observation := event(t, trajectory.KindObservation, trajectory.Observation{
-		Source: "client", Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate,
-		Labels: []trajectory.LabelRef{
-			{Segment: "seg_user", Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityUserIdentity},
-			{Segment: "seg_tool", Integrity: trajectory.IntegrityUntrusted, Confidentiality: trajectory.ConfidentialityPrivate},
+	current := state.New("agi_1", "tsk_1", "project_1")
+	observation := event(t, ledger.KindContentObserved, ledger.ContentObserved{
+		Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate,
+		Labels: []ledger.LabelRef{
+			{Segment: "seg_user", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityUserIdentity},
+			{Segment: "seg_tool", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate},
 		},
 	})
-	observation.Outputs = []trajectory.Ref{{Segment: "seg_user"}, {Segment: "seg_tool"}}
+	observation.Outputs = []ledger.Ref{{Segment: "seg_user"}, {Segment: "seg_tool"}}
 	var err error
 	current, err = state.Reduce(current, observation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if label := current.Label("seg_user"); label.Confidentiality != trajectory.ConfidentialityUserIdentity {
+	if label := current.Label("seg_user"); label.Confidentiality != ledger.ConfidentialityUserIdentity {
 		t.Fatalf("user label=%+v", label)
 	}
-	if label := current.Label("seg_tool"); label.Integrity != trajectory.IntegrityUntrusted {
+	if label := current.Label("seg_tool"); label.Integrity != ledger.IntegrityUntrusted {
 		t.Fatalf("tool label=%+v", label)
 	}
 }
 
 func TestCoverageForCallIgnoresItsOpenActions(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	observation := event(t, trajectory.KindObservation, trajectory.Observation{Source: "client", Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate})
-	observation.Outputs = []trajectory.Ref{{Segment: "seg_1"}}
+	current := state.New("agi_1", "tsk_1", "project_1")
+	observation := event(t, ledger.KindContentObserved, ledger.ContentObserved{Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate})
+	observation.Outputs = []ledger.Ref{{Segment: "seg_1"}}
 	var err error
 	current, err = state.Reduce(current, observation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err = state.Reduce(current, event(t, trajectory.KindActionProposed, trajectory.ActionProposed{ActionID: "act_1", ActionType: trajectory.ActionModel, CallID: "call_1"}))
+	current, err = state.Reduce(current, event(t, ledger.KindModelCallProposed, ledger.ActionProposed{ActionID: "act_1", ActionType: ledger.ActionModel, CallID: "call_1"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,15 +84,15 @@ func TestCoverageForCallIgnoresItsOpenActions(t *testing.T) {
 }
 
 func TestReducerApprovalLifecycle(t *testing.T) {
-	current := state.New("trj_1", "project_1")
+	current := state.New("agi_1", "tsk_1", "project_1")
 	expiry := time.Now().Add(time.Hour)
 	for _, payload := range []struct {
-		kind trajectory.Kind
+		kind ledger.Kind
 		data any
 	}{
-		{trajectory.KindApprovalRequested, trajectory.ApprovalRequested{ApprovalID: "ap_1", InvocationHash: "h", ExpiresAt: expiry}},
-		{trajectory.KindApprovalGranted, trajectory.ApprovalGranted{ApprovalID: "ap_1", InvocationHash: "h", ExpiresAt: expiry}},
-		{trajectory.KindApprovalConsumed, trajectory.ApprovalConsumed{ApprovalID: "ap_1", InvocationHash: "h", ExecutionCount: 1}},
+		{ledger.KindApprovalRequested, ledger.ApprovalRequested{ApprovalID: "ap_1", InvocationHash: "h", ExpiresAt: expiry}},
+		{ledger.KindApprovalGranted, ledger.ApprovalGranted{ApprovalID: "ap_1", InvocationHash: "h", ExpiresAt: expiry}},
+		{ledger.KindApprovalConsumed, ledger.ApprovalConsumed{ApprovalID: "ap_1", InvocationHash: "h", ExecutionCount: 1}},
 	} {
 		var err error
 		current, err = state.Reduce(current, event(t, payload.kind, payload.data))
@@ -106,15 +107,15 @@ func TestReducerApprovalLifecycle(t *testing.T) {
 }
 
 func TestAuthorizationGrantsTheCallCapability(t *testing.T) {
-	current := state.New("trj_1", "project_1")
+	current := state.New("agi_1", "tsk_1", "project_1")
 	var err error
-	current, err = state.Reduce(current, event(t, trajectory.KindActionProposed, trajectory.ActionProposed{
-		ActionID: "act_1", ActionType: trajectory.ActionTool, CallID: "call_1", ToolName: "shell", Target: "workspace",
+	current, err = state.Reduce(current, event(t, ledger.KindToolCallProposed, ledger.ActionProposed{
+		ActionID: "act_1", ActionType: ledger.ActionTool, CallID: "call_1", ToolName: "shell", Target: "workspace",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err = state.Reduce(current, event(t, trajectory.KindActionAuthorized, trajectory.ActionAuthorized{
+	current, err = state.Reduce(current, event(t, ledger.KindToolCallAuthorized, ledger.ActionAuthorized{
 		ActionID: "act_1", Decision: "allow", Capability: "shell",
 	}))
 	if err != nil {
@@ -126,23 +127,23 @@ func TestAuthorizationGrantsTheCallCapability(t *testing.T) {
 }
 
 func TestDelegationRecordsTheChildCapability(t *testing.T) {
-	current := state.New("trj_1", "project_1")
+	current := state.New("agi_1", "tsk_1", "project_1")
 	var err error
-	current, err = state.Reduce(current, event(t, trajectory.KindDelegationSpawn, trajectory.DelegationSpawn{
-		ChildTrajectory: "trj_child", Capabilities: []string{"shell"},
+	current, err = state.Reduce(current, event(t, ledger.KindDelegationSpawn, ledger.DelegationSpawn{
+		ChildInstance: "agi_child", Capabilities: []string{"shell"},
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(current.Capabilities) != 1 || current.Capabilities[0].ChildTrajectory != "trj_child" || !current.Capabilities[0].Delegated {
+	if len(current.Capabilities) != 1 || current.Capabilities[0].ChildInstance != "agi_child" || !current.Capabilities[0].Delegated {
 		t.Fatalf("capabilities=%+v", current.Capabilities)
 	}
 }
 
 func TestInterruptedEndIsVisibleInState(t *testing.T) {
-	current := state.New("trj_1", "project_1")
+	current := state.New("agi_1", "tsk_1", "project_1")
 	var err error
-	current, err = state.Reduce(current, event(t, trajectory.KindTrajectoryEnd, trajectory.TrajectoryEnd{Outcome: "interrupted"}))
+	current, err = state.Reduce(current, event(t, ledger.KindInstanceEnded, ledger.InstanceEnded{Outcome: "interrupted"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestInterruptedEndIsVisibleInState(t *testing.T) {
 }
 
 func TestCoverageForCallExcludesAllUnobservedActions(t *testing.T) {
-	current := state.New("trj_1", "project_1")
+	current := state.New("agi_1", "tsk_1", "project_1")
 	current.Expected, current.Observed = 4, 1
 	current.Actions["act_1"] = state.Action{ID: "act_1", CallID: "call_1", Status: "authorized"}
 	current.Actions["act_2"] = state.Action{ID: "act_2", CallID: "call_1", Status: "proposed"}
@@ -166,18 +167,18 @@ func TestCoverageForCallExcludesAllUnobservedActions(t *testing.T) {
 }
 
 func TestDelegationReturnRevokesChildCapabilities(t *testing.T) {
-	current := state.New("trj_1", "project_1")
+	current := state.New("agi_1", "tsk_1", "project_1")
 	var err error
-	current, err = state.Reduce(current, event(t, trajectory.KindDelegationSpawn, trajectory.DelegationSpawn{
-		ChildTrajectory: "trj_child", Capabilities: []string{"shell"},
+	current, err = state.Reduce(current, event(t, ledger.KindDelegationSpawn, ledger.DelegationSpawn{
+		ChildInstance: "agi_child", Capabilities: []string{"shell"},
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err = state.Reduce(current, event(t, trajectory.KindDelegationReturn, trajectory.DelegationReturn{
-		ChildTrajectory: "trj_child", Consumed: []string{"shell"},
+	current, err = state.Reduce(current, event(t, ledger.KindDelegationReturn, ledger.DelegationReturn{
+		ChildInstance: "agi_child", Consumed: []string{"shell"},
 		ResultSegments: []string{"seg_result"},
-		Labels:         []trajectory.LabelRef{{Segment: "seg_result", Integrity: trajectory.IntegrityUntrusted, Confidentiality: trajectory.ConfidentialityPrivate}},
+		Labels:         []ledger.LabelRef{{Segment: "seg_result", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate}},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -185,45 +186,14 @@ func TestDelegationReturnRevokesChildCapabilities(t *testing.T) {
 	if len(current.Capabilities) != 0 {
 		t.Fatalf("returned capabilities are still held: %+v", current.Capabilities)
 	}
-	if label := current.Label("seg_result"); label.Integrity != trajectory.IntegrityUntrusted || label.Confidentiality != trajectory.ConfidentialityPrivate {
+	if label := current.Label("seg_result"); label.Integrity != ledger.IntegrityUntrusted || label.Confidentiality != ledger.ConfidentialityPrivate {
 		t.Fatalf("returned segment label=%+v", label)
 	}
 }
 
-func TestMemoryReadCarriesConfidentiality(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	var err error
-	current, err = state.Reduce(current, event(t, trajectory.KindMemoryRead, trajectory.MemoryRead{
-		Segments: []string{"seg_memory"}, Integrity: trajectory.IntegrityTrusted,
-		Confidentiality: trajectory.ConfidentialityUserIdentity,
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if label := current.Label("seg_memory"); label.Confidentiality != trajectory.ConfidentialityUserIdentity {
-		t.Fatalf("memory label=%+v", label)
-	}
-}
-
-func TestMemoryConsolidationRevokesEntries(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	var err error
-	current, err = state.Reduce(current, event(t, trajectory.KindMemoryWrite, trajectory.MemoryWrite{EntryID: "m1", Authority: trajectory.IntegrityTrusted}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	current, err = state.Reduce(current, event(t, trajectory.KindMemoryConsolidate, trajectory.MemoryConsolidate{Revoked: []string{"m1"}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, found := current.Memories["m1"]; found {
-		t.Fatal("a revoked memory entry is still present")
-	}
-}
-
 func TestStateHashIsDeterministic(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	current.Labels["seg_1"] = state.Label{Integrity: trajectory.IntegrityTrusted, Confidentiality: trajectory.ConfidentialityPrivate}
+	current := state.New("agi_1", "tsk_1", "project_1")
+	current.Labels["seg_1"] = state.Label{Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate}
 	first, err := state.Hash(current)
 	if err != nil {
 		t.Fatal(err)
@@ -237,20 +207,9 @@ func TestStateHashIsDeterministic(t *testing.T) {
 	}
 }
 
-func TestRegistryChangeIsReduced(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	next, err := state.Reduce(current, event(t, trajectory.KindToolRegistryChange, trajectory.ToolRegistryChange{RegistryHash: "registry_1"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.RegistryHash != "registry_1" {
-		t.Fatalf("registry hash=%q", next.RegistryHash)
-	}
-}
-
 func TestResponseDeletedIsReduced(t *testing.T) {
-	current := state.New("trj_1", "project_1")
-	next, err := state.Reduce(current, event(t, trajectory.KindResponseDeleted, trajectory.ResponseDeleted{ResponseID: "resp_1"}))
+	current := state.New("agi_1", "tsk_1", "project_1")
+	next, err := state.Reduce(current, event(t, ledger.KindResponseDeleted, ledger.ResponseDeleted{ResponseID: "resp_1"}))
 	if err != nil {
 		t.Fatal(err)
 	}

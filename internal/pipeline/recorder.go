@@ -9,22 +9,26 @@ import (
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/redact"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
+	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 )
 
 type Recorder struct {
 	writer            Repository
 	logger            *slog.Logger
 	call              *entity.Call
-	summary           *entity.TrajectorySummary
+	assignment        *repository.Assignment
 	principal         string
-	trajectoryID      string
-	pending           []trajectory.Draft
-	segments          map[string]trajectory.Segment
-	blobs             map[string]trajectory.Blob
+	taskID            string
+	turnID            string
+	instanceID        string
+	pending           []ledger.Draft
+	segments          map[string]ledger.Segment
+	blobs             map[string]ledger.Blob
 	mu                sync.Mutex
 	writeFailure      error
 	modelAction       string
@@ -43,56 +47,119 @@ type Recorder struct {
 	finishEventID     string
 	EndOnFinish       bool
 	CoverageThreshold float64
+	fingerprints      []ledger.Fingerprint
 }
 
-func NewRecorder(writer Repository, logger *slog.Logger, call *entity.Call, summary *entity.TrajectorySummary, principal string) *Recorder {
+func NewRecorder(writer Repository, logger *slog.Logger, call *entity.Call, assignment *repository.Assignment, principal string) *Recorder {
+	instanceID := ""
+	taskID := ""
+	turnID := ""
+	if assignment != nil {
+		instanceID = assignment.Instance.ID
+		taskID = assignment.Task.ID
+		turnID = assignment.Turn.ID
+		call.TaskID, call.TurnID, call.AgentInstanceID = taskID, turnID, instanceID
+	}
 	return &Recorder{
-		writer: writer, logger: logger, call: call, summary: summary, principal: principal,
-		trajectoryID: summary.ID, modelAction: "act_model_" + call.ID, actionID: "act_model_" + call.ID,
-		segments: map[string]trajectory.Segment{}, blobs: map[string]trajectory.Blob{},
+		writer: writer, logger: logger, call: call, assignment: assignment, principal: principal,
+		taskID: taskID, turnID: turnID, instanceID: instanceID,
+		modelAction: "act_model_" + call.ID, actionID: "act_model_" + call.ID,
+		segments: map[string]ledger.Segment{}, blobs: map[string]ledger.Blob{},
 		observedText: map[string]string{},
 	}
 }
 
 func (recorder *Recorder) Call() *entity.Call { return recorder.call }
 
+// IndexFingerprints queues content index rows for the next append.
+func (recorder *Recorder) IndexFingerprints(section string, values []string, at time.Time) {
+	if len(values) == 0 {
+		return
+	}
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	recorder.fingerprints = append(recorder.fingerprints, ledger.Fingerprint{
+		ProjectID: recorder.call.ProjectID, AgentKeyID: recorder.call.AgentKeyID,
+		CallID: recorder.call.ID, Section: section, Values: values, CreatedAt: at,
+	})
+}
+
 func (recorder *Recorder) SetAction(actionID string) { recorder.actionID = actionID }
 
 func (recorder *Recorder) ResetAction() { recorder.actionID = recorder.modelAction }
 
-// InputSegments returns the observed request segments whose text appears in the tool arguments or
-// target. The action gate uses it to inspect the content a tool call would carry across a sink.
 func (recorder *Recorder) InputSegments(arguments, target string) []string {
 	return recorder.usedSegments(arguments, target)
 }
 
 func (recorder *Recorder) CurrentAction() string { return recorder.actionID }
 
-// ObservedSegments is the content the model actually saw, without the request envelope segment. A
-// tool call's lineage points at this content, not at the JSON body that stores it.
 func (recorder *Recorder) ObservedSegments() []string {
 	return append([]string(nil), recorder.observed...)
 }
 
-// ToolResultSegments is the subset produced by tool results. The action gate reads it for the
-// untrusted-influence rule: system instructions and user text are context, not external data.
 func (recorder *Recorder) ToolResultSegments() []string {
 	return append([]string(nil), recorder.toolResults...)
 }
 
-// Open emits the trajectory start for a new trajectory. It performs no call-level write: the model
-// action is proposed after redaction has produced its request segment.
+// Open emits the task, turn, instance and lineage facts of a new assignment.
 func (recorder *Recorder) Open(ctx context.Context) error {
-	if recorder.summary.EventCount == 0 {
-		recorder.append(trajectory.Draft{
-			ID: trajectory.NewID("evt"), Kind: trajectory.KindTrajectoryStart, Boundary: trajectory.BoundaryRoot,
-			Actor: trajectory.ActorGateway, Principal: recorder.principal, At: recorder.call.CreatedAt,
-			Capture: captureFor(trajectory.BoundaryRoot),
-			Payload: trajectory.Start{
-				ProjectID: recorder.call.ProjectID, AgentKeyID: recorder.call.AgentKeyID,
-				SessionID: recorder.call.SessionID, Goal: recorder.summary.Goal, Lane: recorder.call.Lane, Model: recorder.call.PublicModel,
-				Operation: string(recorder.call.Operation), CoverageThreshold: recorder.CoverageThreshold,
+	if recorder.assignment == nil {
+		return nil
+	}
+	resolution := recorder.assignment.Resolution
+	if resolution.NewTask {
+		recorder.append(ledger.Draft{
+			ID: ledger.NewID("evt"), Kind: ledger.KindTaskStarted, Boundary: ledger.BoundaryRoot,
+			Actor: ledger.ActorGateway, Principal: recorder.principal, At: recorder.call.CreatedAt,
+			Capture: captureFor(ledger.BoundaryRoot),
+			Payload: ledger.TaskStarted{
+				ProjectID: recorder.assignment.Task.ProjectID, AgentKeyID: recorder.assignment.Task.AgentKeyID,
+				Kind: recorder.assignment.Task.Kind,
+				Goal: recorder.assignment.Task.Goal, StartedAt: recorder.call.CreatedAt, Lane: recorder.call.Lane,
+			},
+		})
+	}
+	if resolution.NewTurn {
+		recorder.append(ledger.Draft{
+			ID: ledger.NewID("evt"), Kind: ledger.KindTurnStarted, Boundary: ledger.BoundaryLifecycle,
+			Actor: ledger.ActorGateway, Principal: recorder.principal, At: recorder.call.CreatedAt,
+			Capture: captureFor(ledger.BoundaryLifecycle),
+			Payload: ledger.TurnStarted{
+				TaskID: recorder.assignment.Task.ID, TurnID: recorder.assignment.Turn.ID,
+				Ordinal: recorder.assignment.Turn.Ordinal, Goal: recorder.assignment.Turn.Goal,
 				StartedAt: recorder.call.CreatedAt,
+			},
+		})
+	}
+	if resolution.NewInstance {
+		recorder.append(ledger.Draft{
+			ID: ledger.NewID("evt"), Kind: ledger.KindInstanceStarted, Boundary: ledger.BoundaryLifecycle,
+			Actor: ledger.ActorGateway, Principal: recorder.principal, At: recorder.call.CreatedAt,
+			Capture: captureFor(ledger.BoundaryLifecycle),
+			Payload: ledger.InstanceStarted{
+				TaskID: recorder.assignment.Task.ID, TurnID: recorder.assignment.Turn.ID,
+				DefinitionID: recorder.assignment.Definition.ID, Kind: recorder.assignment.Instance.Kind,
+				ParentInstanceID: recorder.assignment.Instance.ParentInstanceID,
+				DelegationCallID: recorder.assignment.Instance.DelegationCallID, Origin: recorder.assignment.Instance.Origin,
+			},
+		})
+	}
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: lineageEventKind(resolution), Boundary: ledger.BoundaryLineage,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryLineage),
+		Payload: lineagePayload(resolution),
+	})
+	if resolution.Delegation {
+		recorder.append(ledger.Draft{
+			ID: ledger.NewID("evt"), Kind: ledger.KindDelegationSpawn, Boundary: ledger.BoundaryLineage,
+			Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
+			At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryLineage),
+			Payload: ledger.DelegationSpawn{
+				ChildInstance: recorder.assignment.Instance.ID, ParentInstance: resolution.ParentInstanceID,
+				TaskID: recorder.assignment.Task.ID, TurnID: recorder.assignment.Turn.ID,
+				ToolCallID: firstNonEmpty(resolution.DelegationToolCallID, resolution.ParentCallID), Capabilities: nil,
 			},
 		})
 	}
@@ -100,44 +167,76 @@ func (recorder *Recorder) Open(ctx context.Context) error {
 	return recorder.writeFailure
 }
 
+func lineageEventKind(resolution lineage.Resolution) ledger.Kind {
+	if resolution.Unresolved {
+		return ledger.KindLineageUnresolved
+	}
+	return ledger.KindLineageResolved
+}
+
+func lineagePayload(resolution lineage.Resolution) any {
+	reasons := make([]ledger.LineageReason, 0, len(resolution.Reasons))
+	for _, reason := range resolution.Reasons {
+		reasons = append(reasons, ledger.LineageReason{Code: reason.Code, Detail: reason.Detail, Weight: reason.Weight})
+	}
+	if resolution.Unresolved {
+		candidates := make([]ledger.LineageCandidate, 0, len(resolution.Candidates))
+		for _, candidate := range resolution.Candidates {
+			candidates = append(candidates, ledger.LineageCandidate{
+				CallID: candidate.Record.CallID, TaskID: candidate.Record.TaskID,
+				TurnID: candidate.Record.TurnID, InstanceID: candidate.Record.InstanceID,
+				Score: candidate.Score, Lead: candidate.Lead,
+			})
+		}
+		return ledger.LineageUnresolved{CallID: resolution.CallID, Candidates: candidates, Reasons: reasons, RuleVersion: resolution.RuleVersion}
+	}
+	return ledger.LineageResolved{
+		CallID: resolution.CallID, TaskID: resolution.TaskID, TurnID: resolution.TurnID,
+		InstanceID: resolution.InstanceID, ParentInstanceID: resolution.ParentInstanceID,
+		ParentCallID: resolution.ParentCallID, Origin: string(resolution.Origin), Score: resolution.Score,
+		Delegation: resolution.Delegation, Rejoined: resolution.Rejoined, Reasons: reasons, RuleVersion: resolution.RuleVersion,
+	}
+}
+
 func (recorder *Recorder) SetPolicy(version int64, hash string, rulesVersion int64, rulesHash string, rules []redact.Rule) {
 	recorder.policyVersion, recorder.policyHash = version, hash
 	recorder.rulesVersion, recorder.rulesHash, recorder.rules = rulesVersion, rulesHash, rules
-	redactionRules, err := trajectory.Marshal(rules)
+	redactionRules, err := ledger.Marshal(rules)
 	if err != nil {
 		recorder.writeFailure = err
 		return
 	}
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindPolicyChange, Boundary: trajectory.BoundaryControl,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, At: time.Now().UTC(),
-		Capture: captureFor(trajectory.BoundaryControl),
-		Payload: trajectory.PolicyChange{Version: version, Hash: hash, RulesVersion: rulesVersion, RulesHash: rulesHash, RedactionRules: redactionRules},
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindPolicyChange, Boundary: ledger.BoundaryControl,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, At: time.Now().UTC(),
+		Capture: captureFor(ledger.BoundaryControl),
+		Payload: ledger.PolicyChange{Version: version, Hash: hash, RulesVersion: rulesVersion, RulesHash: rulesHash, RedactionRules: redactionRules},
 	})
 }
 
-// Propose opens the model action interval. requestSegment is the canonical client request stored as
-// a content-addressed blob, so history can be rebuilt without copying it into the event.
-func (recorder *Recorder) Propose(eventID, requestSegment string, inputs []trajectory.Ref) {
+func (recorder *Recorder) Propose(eventID, requestSegment string, inputs []ledger.Ref) {
 	recorder.request = requestSegment
-	recorder.append(trajectory.Draft{
-		ID: eventID, Kind: trajectory.KindActionProposed, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.modelAction,
-		At: recorder.call.CreatedAt, Inputs: inputs, Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ActionProposed{
-			ActionID: recorder.modelAction, ActionType: trajectory.ActionModel, CallID: recorder.call.ID,
+	recorder.append(ledger.Draft{
+		ID: eventID, Kind: ledger.KindModelCallProposed, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.modelAction,
+		At: recorder.call.CreatedAt, Inputs: inputs, Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ActionProposed{
+			ActionID: recorder.modelAction, ActionType: ledger.ActionModel, CallID: recorder.call.ID,
 			Operation: recorder.call.Operation, Purpose: recorder.call.Purpose, PurposeSource: recorder.call.PurposeSource,
-			Lane: recorder.call.Lane, ClientFormat: recorder.call.ClientFormat, PublicModel: recorder.call.PublicModel,
-			Stream: recorder.call.Stream, SessionID: recorder.call.SessionID, ParentCallID: recorder.call.ParentCallID,
-			RequestSegment: requestSegment,
+			Lane: recorder.call.Lane, ClientFormat: recorder.call.ClientFormat, ClientFamily: recorder.call.ClientFamily,
+			ClientSessionID: recorder.call.ClientSessionID, ClientAgentID: recorder.call.ClientAgentID,
+			ClientParentAgentID: recorder.call.ClientParentAgentID, PublicModel: recorder.call.PublicModel,
+			Stream: recorder.call.Stream, ParentCallID: recorder.call.ParentCallID,
+			PreviousResponseID: recorder.call.PreviousResponseID, DefinitionFingerprint: recorder.call.DefinitionFingerprint,
+			HistoryPrefix: recorder.call.HistoryPrefix, RequestSegment: requestSegment,
 		},
 	})
 }
 
-func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []trajectory.RedactionHit) []trajectory.Ref {
-	refs := make([]trajectory.Ref, 0, len(items))
-	labels := make([]trajectory.LabelRef, 0, len(items))
-	eventID := trajectory.NewID("evt")
+func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []ledger.RedactionHit) []ledger.Ref {
+	refs := make([]ledger.Ref, 0, len(items))
+	labels := make([]ledger.LabelRef, 0, len(items))
+	eventID := ledger.NewID("evt")
 	for index := offset; index < len(items); index++ {
 		item := items[index]
 		integrity, confidentiality := labelsForItem(item)
@@ -148,8 +247,8 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 			}
 			segment := recorder.segment(eventID, []byte(part.Text), "text/plain", integrity, confidentiality)
 			if segment != "" {
-				refs = append(refs, trajectory.Ref{Segment: segment, Role: "observation"})
-				labels = append(labels, trajectory.LabelRef{Segment: segment, Integrity: integrity, Confidentiality: confidentiality})
+				refs = append(refs, ledger.Ref{Segment: segment, Role: "observation"})
+				labels = append(labels, ledger.LabelRef{Segment: segment, Integrity: integrity, Confidentiality: confidentiality})
 				recorder.markObserved(segment)
 				recorder.observedText[segment] = part.Text
 				if item.Kind == model.ItemToolResult {
@@ -159,12 +258,12 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 		}
 	}
 	if len(refs) > 0 || len(hits) > 0 {
-		integrity, confidentiality := strongestLabels(labels, trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate)
-		recorder.append(trajectory.Draft{
-			ID: eventID, Kind: trajectory.KindObservation, Boundary: trajectory.BoundaryIngress,
-			Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
-			At: time.Now().UTC(), Outputs: refs, Capture: captureFor(trajectory.BoundaryIngress),
-			Payload: trajectory.Observation{Source: "client", Integrity: integrity, Confidentiality: confidentiality, Labels: labels, CallID: recorder.call.ID, Redactions: hits},
+		integrity, confidentiality := strongestLabels(labels, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+		recorder.append(ledger.Draft{
+			ID: eventID, Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress,
+			Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
+			At: time.Now().UTC(), Outputs: refs, Capture: captureFor(ledger.BoundaryIngress),
+			Payload: ledger.ContentObserved{Source: "client", Integrity: integrity, Confidentiality: confidentiality, Labels: labels, CallID: recorder.call.ID, Redactions: hits},
 		})
 	}
 	return refs
@@ -174,35 +273,36 @@ func (recorder *Recorder) AssembleTools(tools []model.Tool) {
 	if len(tools) == 0 {
 		return
 	}
-	eventID := trajectory.NewID("evt")
-	refs := []trajectory.Ref{}
-	labels := []trajectory.LabelRef{}
+	eventID := ledger.NewID("evt")
+	refs := []ledger.Ref{}
+	labels := []ledger.LabelRef{}
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		names = append(names, tool.Name)
 		if tool.Description == "" {
 			continue
 		}
-		segment := recorder.segment(eventID, []byte(tool.Description), "text/plain", trajectory.IntegrityUntrusted, trajectory.ConfidentialityPublic)
+		segment := recorder.segment(eventID, []byte(tool.Description), "text/plain", ledger.IntegrityUntrusted, ledger.ConfidentialityPublic)
 		if segment != "" {
-			refs = append(refs, trajectory.Ref{Segment: segment, Role: "tool_description"})
-			labels = append(labels, trajectory.LabelRef{Segment: segment, Integrity: trajectory.IntegrityUntrusted, Confidentiality: trajectory.ConfidentialityPublic})
+			refs = append(refs, ledger.Ref{Segment: segment, Role: "tool_description"})
+			labels = append(labels, ledger.LabelRef{Segment: segment, Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPublic})
 		}
 	}
-	recorder.append(trajectory.Draft{
-		ID: eventID, Kind: trajectory.KindContextAssemble, Boundary: trajectory.BoundaryContext,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
-		At: time.Now().UTC(), Outputs: refs, Capture: captureFor(trajectory.BoundaryContext),
-		Payload: trajectory.ContextAssemble{Kind: "tools", Segments: segmentIDs(refs), Labels: labels, Tools: names, CallID: recorder.call.ID},
+	recorder.append(ledger.Draft{
+		ID: eventID, Kind: ledger.KindContextAssembled, Boundary: ledger.BoundaryContext,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
+		At: time.Now().UTC(), Outputs: refs, Capture: captureFor(ledger.BoundaryContext),
+		Payload: ledger.ContextAssembled{Kind: "tools", Segments: segmentIDs(refs), Labels: labels, Tools: names, CallID: recorder.call.ID},
 	})
 }
 
 func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments string, target, sink string, capabilities, inputSegments []string) {
 	actionID := recorder.toolAction(toolCallID)
-	argumentsHash := trajectory.ContentHash([]byte(arguments))
-	inputs := make([]trajectory.Ref, 0, len(inputSegments))
+	argumentsHash := ledger.ContentHash([]byte(arguments))
+	argumentsSegment := recorder.segment(ledger.NewID("evt"), []byte(arguments), "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	inputs := make([]ledger.Ref, 0, len(inputSegments))
 	for _, segment := range inputSegments {
-		inputs = append(inputs, trajectory.Ref{Segment: segment, Role: "tool_input"})
+		inputs = append(inputs, ledger.Ref{Segment: segment, Role: "tool_input"})
 	}
 	used := recorder.usedSegments(arguments, target)
 	for _, segment := range recorder.toolResults {
@@ -211,61 +311,50 @@ func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments string, tar
 		}
 	}
 	sort.Strings(used)
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindActionProposed, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorModel, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
-		At: time.Now().UTC(), Inputs: inputs, Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ActionProposed{
-			ActionID: actionID, ActionType: trajectory.ActionTool, CallID: recorder.call.ID,
-			ToolCallID: toolCallID, ToolName: name, ToolKind: kind, ArgumentsHash: argumentsHash,
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindToolCallProposed, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorModel, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
+		At: time.Now().UTC(), Inputs: inputs, Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ActionProposed{
+			ActionID: actionID, ActionType: ledger.ActionTool, CallID: recorder.call.ID,
+			ToolCallID: toolCallID, ToolName: name, ToolKind: kind, ToolExecution: "client",
+			ArgumentsHash: argumentsHash, ArgumentsSegment: argumentsSegment,
 			Target: target, Sink: sink, InputSegments: used, RequiredCapabilities: capabilities,
-			InvocationHash: invocationHash(recorder.call.AgentKeyID, recorder.call.TrajectoryID, name, arguments, target),
+			InvocationHash: invocationHash(recorder.call.AgentKeyID, recorder.taskID, name, arguments, target),
 		},
 	})
 }
 
-func (recorder *Recorder) ToolResult(actionCallID, toolCallID string, isError bool, item model.Item) {
-	eventID := trajectory.NewID("evt")
-	segment := ""
-	for _, part := range item.Parts {
-		if part.Text != "" {
-			segment = recorder.segment(eventID, []byte(part.Text), "text/plain", trajectory.IntegrityUntrusted, trajectory.ConfidentialityPrivate)
-			break
-		}
+// ToolResultContent creates the content of an observed tool result. The caller appends the result
+// event to the owning tool call's instance chain, not necessarily this recorder's chain.
+func (recorder *Recorder) ToolResultContent(content string) (string, ledger.Segment, ledger.Blob, bool) {
+	if content == "" {
+		return "", ledger.Segment{}, ledger.Blob{}, false
 	}
-	actionID := "act_tool_" + actionCallID + "_" + toolCallID
-	refs := []trajectory.Ref{}
-	if segment != "" {
-		refs = append(refs, trajectory.Ref{Segment: segment, Role: "tool_result"})
-		recorder.markObserved(segment)
-		recorder.markToolResult(segment)
+	eventID := ledger.NewID("evt")
+	segmentID := recorder.segment(eventID, []byte(content), "text/plain", ledger.IntegrityUntrusted, ledger.ConfidentialityPrivate)
+	segment, found := recorder.segments[segmentID]
+	if !found {
+		return "", ledger.Segment{}, ledger.Blob{}, false
 	}
-	recorder.append(trajectory.Draft{
-		ID: eventID, Kind: trajectory.KindActionExecuted, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorTool, Principal: recorder.principal, CallID: actionCallID, ActionID: actionID,
-		At: time.Now().UTC(), Outputs: refs, Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ActionExecuted{
-			ActionID: actionID, ActionType: trajectory.ActionTool, CallID: actionCallID,
-			ErrorCode: toolErrorCode(isError), OutputSegments: segmentIDs(refs),
-		},
-	})
-}
-
-func toolErrorCode(isError bool) string {
-	if isError {
-		return "tool_error"
-	}
-	return ""
+	blob, found := recorder.blobs[segmentID]
+	return segmentID, segment, blob, found
 }
 
 func (recorder *Recorder) AttemptProposed(channelID, channelName, modelID, upstreamModel, format string, attempt int) string {
+	if channelID != "" {
+		recorder.call.ChannelID, recorder.call.ModelID, recorder.call.UpstreamModel = channelID, modelID, upstreamModel
+	}
+	if format != "" {
+		recorder.call.UpstreamFormat = format
+	}
 	actionID := recorder.toolAction("attempt_" + time.Now().UTC().Format(time.RFC3339Nano))
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindActionProposed, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
-		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ActionProposed{
-			ActionID: actionID, ActionType: trajectory.ActionProviderAttempt, CallID: recorder.call.ID, Attempt: attempt,
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindModelAttempt, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ActionProposed{
+			ActionID: actionID, ActionType: ledger.ActionProviderAttempt, CallID: recorder.call.ID, Attempt: attempt,
 			ChannelID: channelID, ChannelName: channelName, ModelID: modelID, UpstreamModel: upstreamModel, Format: format,
 		},
 	})
@@ -276,11 +365,11 @@ func (recorder *Recorder) AttemptExecuted(actionID string, failureCode string) {
 	if recorder.sealed {
 		return
 	}
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindActionExecuted, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
-		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ActionExecuted{ActionID: actionID, ActionType: trajectory.ActionProviderAttempt, CallID: recorder.call.ID, ErrorCode: failureCode},
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindModelAttempt, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ActionExecuted{ActionID: actionID, ActionType: ledger.ActionProviderAttempt, CallID: recorder.call.ID, ErrorCode: failureCode},
 	})
 }
 
@@ -294,23 +383,28 @@ func (recorder *Recorder) ModelChange(routeID, routeName, resolution, publicMode
 	if routeID != "" {
 		recorder.call.RouteID, recorder.call.Resolution = routeID, resolution
 	}
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindModelChange, Boundary: trajectory.BoundaryControl,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
-		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryControl),
-		Payload: trajectory.ModelChange{ModelID: modelID, Upstream: upstreamModel, ChannelID: channelID, RouteID: routeID, RouteName: routeName, Resolution: resolution, PublicModel: publicModel, Format: format},
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindModelChange, Boundary: ledger.BoundaryControl,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryControl),
+		Payload: ledger.ModelChange{ModelID: modelID, Upstream: upstreamModel, ChannelID: channelID, RouteID: routeID, RouteName: routeName, Resolution: resolution, PublicModel: publicModel, Format: format},
 	})
 }
 
-func (recorder *Recorder) GateDecision(gate, action string, blocked, terminal bool, ruleID, code, severity, reason string, checks []trajectory.Check) {
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindGateDecision, Boundary: boundaryForGate(gate),
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.actionID,
+func (recorder *Recorder) GateDecision(gate, action string, blocked, terminal bool, ruleID, code, severity, reason string, checks []ledger.Check) {
+	actionKind := "model_call"
+	if recorder.actionID != recorder.modelAction {
+		actionKind = "tool_call"
+	}
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindGateDecision, Boundary: boundaryForGate(gate),
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.actionID,
 		At: time.Now().UTC(), Checks: checks, Capture: captureFor(boundaryForGate(gate)),
-		Payload: trajectory.GateDecision{
-			DecisionID: trajectory.NewID("dec"), Gate: gate, Action: action, Blocked: blocked, Terminal: terminal,
-			RuleID: ruleID, Code: code, Severity: severity, Reason: reason, CallID: recorder.call.ID, ActionID: recorder.actionID,
-			CallState: recorder.call.State, Outcome: string(recorder.call.Outcome), ErrorCode: recorder.call.ErrorCode, Checks: checks,
+		Payload: ledger.GateDecision{
+			DecisionID: ledger.NewID("dec"), Gate: gate, Action: action, ActionKind: actionKind,
+			Blocked: blocked, Terminal: terminal, RuleID: ruleID, Code: code, Severity: severity, Reason: reason,
+			CallID: recorder.call.ID, ActionID: recorder.actionID, CallState: recorder.call.State,
+			Outcome: string(recorder.call.Outcome), ErrorCode: recorder.call.ErrorCode, Checks: checks,
 		},
 	})
 }
@@ -320,10 +414,10 @@ func (recorder *Recorder) BindResponse(response *model.Response) string {
 		return recorder.response
 	}
 	if recorder.finishEventID == "" {
-		recorder.finishEventID = trajectory.NewID("evt")
+		recorder.finishEventID = ledger.NewID("evt")
 	}
 	payload, _ := json.Marshal(response)
-	recorder.response = recorder.segment(recorder.finishEventID, payload, "application/json", trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate)
+	recorder.response = recorder.segment(recorder.finishEventID, payload, "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
 	return recorder.response
 }
 
@@ -332,102 +426,115 @@ func (recorder *Recorder) Finish(ctx context.Context, state, outcome, code strin
 		return recorder.writeFailure
 	}
 	recorder.sealed = true
-	executed := trajectory.ActionExecuted{
-		ActionID: recorder.modelAction, ActionType: trajectory.ActionModel, CallID: recorder.call.ID,
+	executed := ledger.ActionExecuted{
+		ActionID: recorder.modelAction, ActionType: ledger.ActionModel, CallID: recorder.call.ID,
 		State: state, Outcome: classify.Outcome(outcome), ErrorCode: code, DurationMS: duration, FirstTokenMS: firstToken,
 		CostMicros: cost, Currency: currency, ResponseID: recorder.call.ResponseID, ResponseStore: recorder.call.ResponseStore,
-		ConversationHash: recorder.call.ConversationHash, Losses: trajectoryLosses(losses), Repairs: trajectoryRepairs(repairs), ToolCallIDs: toolCallIDs,
+		ConversationHash: recorder.call.ConversationHash, HistoryPrefix: recorder.call.HistoryPrefix,
+		Losses: ledgerLosses(losses), Repairs: ledgerRepairs(repairs), ToolCallIDs: toolCallIDs,
 		Committed: committed, Partial: partial, Truncated: truncated, Blocked: blocked, ResponseSegment: responseSegment,
 	}
 	if usage != nil {
-		executed.Usage = trajectory.Usage{Input: usage.Input, Output: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Reasoning: usage.Reasoning, Known: true}
+		executed.Usage = ledger.Usage{Input: usage.Input, Output: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Reasoning: usage.Reasoning, Known: true}
 	}
-	outputs := []trajectory.Ref{}
+	outputs := []ledger.Ref{}
 	if responseSegment != "" {
-		outputs = append(outputs, trajectory.Ref{Segment: responseSegment, Role: "response"})
+		outputs = append(outputs, ledger.Ref{Segment: responseSegment, Role: "response"})
 	}
 	finishEventID := recorder.finishEventID
 	if finishEventID == "" {
-		finishEventID = trajectory.NewID("evt")
+		finishEventID = ledger.NewID("evt")
 	}
-	recorder.append(trajectory.Draft{
-		ID: finishEventID, Kind: trajectory.KindActionExecuted, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorModel, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.modelAction,
-		At: time.Now().UTC(), Outputs: outputs, Capture: captureFor(trajectory.BoundaryAction), Payload: executed,
+	recorder.append(ledger.Draft{
+		ID: finishEventID, Kind: ledger.KindModelCallExecuted, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorModel, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.modelAction,
+		At: time.Now().UTC(), Outputs: outputs, Capture: captureFor(ledger.BoundaryAction), Payload: executed,
 	})
-	if recorder.EndOnFinish || recorder.call.SessionID == "" {
-		recorder.append(trajectory.Draft{
-			ID: trajectory.NewID("evt"), Kind: trajectory.KindTrajectoryEnd, Boundary: trajectory.BoundaryRoot,
-			Actor: trajectory.ActorGateway, Principal: recorder.principal, At: time.Now().UTC(),
-			Capture: captureFor(trajectory.BoundaryRoot),
-			Payload: trajectory.TrajectoryEnd{Outcome: outcome},
+	if recorder.EndOnFinish {
+		recorder.append(ledger.Draft{
+			ID: ledger.NewID("evt"), Kind: ledger.KindInstanceEnded, Boundary: ledger.BoundaryRoot,
+			Actor: ledger.ActorGateway, Principal: recorder.principal, At: time.Now().UTC(),
+			Capture: captureFor(ledger.BoundaryRoot), Payload: ledger.InstanceEnded{Outcome: outcome},
 		})
+		if recorder.taskID != "" && recorder.instanceID == recorder.assignment.Task.RootInstanceID {
+			recorder.append(ledger.Draft{
+				ID: ledger.NewID("evt"), Kind: ledger.KindTaskEnded, Boundary: ledger.BoundaryRoot,
+				Actor: ledger.ActorGateway, Principal: recorder.principal, At: time.Now().UTC(),
+				Capture: captureFor(ledger.BoundaryRoot), Payload: ledger.TaskEnded{Outcome: outcome},
+			})
+		}
 	}
 	recorder.Flush(ctx)
 	return recorder.writeFailure
 }
 
-// Flush persists every queued event, segment and blob. A failure is sticky: no later path may
-// report the action as recorded.
 func (recorder *Recorder) Flush(ctx context.Context) {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	if recorder.writeFailure != nil || len(recorder.pending) == 0 {
 		return
 	}
-	batch := trajectory.Batch{TrajectoryID: recorder.trajectoryID, ProjectID: recorder.call.ProjectID, Events: recorder.pending}
+	taskID, turnID := recorder.taskID, recorder.turnID
+	if recorder.assignment != nil {
+		taskID, turnID = recorder.assignment.Task.ID, recorder.assignment.Turn.ID
+	}
+	batch := ledger.Batch{InstanceID: recorder.instanceID, ProjectID: recorder.call.ProjectID, TaskID: taskID, TurnID: turnID, Events: recorder.pending}
 	for _, segment := range recorder.segments {
 		batch.Segments = append(batch.Segments, segment)
 	}
 	for _, blob := range recorder.blobs {
 		batch.Blobs = append(batch.Blobs, blob)
 	}
+	batch.Fingerprints = recorder.fingerprints
 	result, err := recorder.writer.Append(ctx, batch)
 	if err != nil {
-		recorder.logger.Error("trajectory events could not be appended", "trajectory", recorder.trajectoryID, "call", recorder.call.ID, "error", err)
+		recorder.logger.Error("agent events could not be appended", "instance", recorder.instanceID, "call", recorder.call.ID, "error", err)
 		recorder.writeFailure = err
 		return
 	}
-	recorder.summary = &result.Summary
+	if recorder.assignment != nil {
+		recorder.assignment.Instance = result.Instance
+	}
 	recorder.pending = nil
-	recorder.segments = map[string]trajectory.Segment{}
-	recorder.blobs = map[string]trajectory.Blob{}
+	recorder.segments = map[string]ledger.Segment{}
+	recorder.blobs = map[string]ledger.Blob{}
+	recorder.fingerprints = nil
 }
 
 func (recorder *Recorder) WriteFailure() error { return recorder.writeFailure }
 
-func (recorder *Recorder) append(draft trajectory.Draft) {
+func (recorder *Recorder) append(draft ledger.Draft) {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	recorder.pending = append(recorder.pending, draft)
 }
 
 func (recorder *Recorder) RequestApproval(actionID, invocationHash, reason string) string {
-	approvalID := trajectory.NewID("apv")
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindApprovalRequested, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
-		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ApprovalRequested{ApprovalID: approvalID, ActionID: actionID, InvocationHash: invocationHash, ExpiresAt: time.Now().UTC().Add(15 * time.Minute), Reason: reason},
+	approvalID := ledger.NewID("apv")
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindApprovalRequested, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ApprovalRequested{ApprovalID: approvalID, ActionID: actionID, InvocationHash: invocationHash, ExpiresAt: time.Now().UTC().Add(15 * time.Minute), Reason: reason},
 	})
 	return approvalID
 }
 
 func (recorder *Recorder) ConsumeApproval(approvalID, invocationHash string, executionCount int64) {
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindApprovalConsumed, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.actionID,
-		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ApprovalConsumed{ApprovalID: approvalID, InvocationHash: invocationHash, ExecutionCount: executionCount},
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindApprovalConsumed, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.actionID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ApprovalConsumed{ApprovalID: approvalID, InvocationHash: invocationHash, ExecutionCount: executionCount},
 	})
 }
 
 func (recorder *Recorder) Authorize(actionID, capability, approvalID, invocationHash string) {
-	recorder.append(trajectory.Draft{
-		ID: trajectory.NewID("evt"), Kind: trajectory.KindActionAuthorized, Boundary: trajectory.BoundaryAction,
-		Actor: trajectory.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
-		At: time.Now().UTC(), Capture: captureFor(trajectory.BoundaryAction),
-		Payload: trajectory.ActionAuthorized{
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindToolCallAuthorized, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ActionAuthorized{
 			ActionID: actionID, Decision: "allow", Capability: capability, ApprovalID: approvalID,
 			InvocationHash: invocationHash, ExecutionCount: 1,
 		},

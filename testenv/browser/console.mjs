@@ -4,7 +4,7 @@
 //   - every page must render an <h1>, without a client error and without a failed API call;
 //   - desktop flows create and remove a project, a provider graph, keys, policies, redaction rules,
 //     users and members through the UI, and soft-delete/restore the graph again;
-//   - traffic-dependent checks (call filters, call detail, trajectories) are
+//   - traffic-dependent checks (call filters, call detail, tasks) are
 //     skipped with a clear log line when the lab has no calls, so the suite runs with and without
 //     upstream credentials;
 //   - screenshots are written for every page and flow;
@@ -53,7 +53,7 @@ const L = {
   calls: 'Calls',
   check: 'Check',
   clearFilters: 'Clear filters',
-  closeTrajectory: 'Close trajectory',
+  closeTask: 'Close task',
   completed: 'Completed',
   connect: 'Connect provider',
   connectAndDiscover: 'Connect and discover',
@@ -90,7 +90,7 @@ const L = {
   newUser: 'New user',
   next: 'Next',
   noCalls: 'No calls recorded.',
-  noTrajectories: 'No trajectories recorded.',
+  noTasks: 'No tasks recorded.',
   noData: 'No data in this window.',
   noResults: 'No results match these filters.',
   openNavigation: 'Open navigation',
@@ -512,7 +512,7 @@ async function createAgentKey() {
 const projectPages = [
   ['project-overview', `/projects/${labProjectId}/overview`],
   ['project-calls', `/projects/${labProjectId}/calls`],
-  ['project-trajectories', `/projects/${labProjectId}/trajectories`],
+  ['project-tasks', `/projects/${labProjectId}/tasks`],
   ['project-activity', `/projects/${labProjectId}/activity`],
   ['project-policies', `/projects/${labProjectId}/policies`],
   ['project-redaction', `/projects/${labProjectId}/redaction`],
@@ -907,23 +907,23 @@ async function callDetail() {
   await page.waitForTimeout(400);
   const detailText = await bodyText();
   requireValue(
-    detailText.includes(detail.call.trajectory_id.slice(0, 8)) ||
+    detailText.includes(detail.call.task_id.slice(0, 8)) ||
       detailText.includes(detail.call.public_model),
     'the call detail is not shown',
   );
   await shot('52-call-detail', false);
 }
 
-async function trajectories() {
-  const pageData = await api(`/projects/${labProjectId}/trajectories?limit=100`);
+async function tasks() {
+  const pageData = await api(`/projects/${labProjectId}/tasks?limit=100`);
   const summary = pageData.items[0];
   if (!summary) {
-    await goto(`/projects/${labProjectId}/trajectories`);
-    await expectText(L.noTrajectories);
-    await shot('56-trajectories-empty');
+    await goto(`/projects/${labProjectId}/tasks`);
+    await expectText(L.noTasks);
+    await shot('56-tasks-empty');
     return;
   }
-  await goto(`/projects/${labProjectId}/trajectories`);
+  await goto(`/projects/${labProjectId}/tasks`);
   await page
     .getByText(summary.id.slice(0, 8))
     .first()
@@ -931,18 +931,20 @@ async function trajectories() {
     .catch(() => {
       throw new Error(`${summary.id.slice(0, 8)} did not appear`);
     });
-  await shot('56-trajectories');
-  await goto(`/projects/${labProjectId}/trajectories/${summary.id}`);
+  await shot('56-tasks');
+  await goto(`/projects/${labProjectId}/tasks/${summary.id}`);
   await page.waitForTimeout(400);
   requireValue(
-    (await bodyText()).includes('Coverage'),
-    'the trajectory page has no coverage section',
+    (await bodyText()).toLowerCase().includes('coverage'),
+    'the task page has no coverage section',
   );
   requireValue(
-    (await bodyText()).includes('Audit integrity'),
-    'the trajectory page has no integrity section',
+    (await bodyText()).toLowerCase().includes('audit integrity'),
+    'the task page has no integrity section',
   );
-  await shot('57-trajectory');
+  requireValue((await bodyText()).includes('Turn timeline'), 'the task page has no turn timeline');
+  requireValue((await bodyText()).includes('Detail'), 'the task page has no detail panel');
+  await shot('57-task');
 }
 
 async function overviewAndMonitor() {
@@ -966,20 +968,20 @@ async function trafficChecks() {
   labCalls = callPage.items;
   if (labCalls.length === 0) {
     console.log(
-      'traffic: the lab has no calls (no upstream configured); asserting empty states and skipping call and trajectory checks',
+      'traffic: the lab has no calls (no upstream configured); asserting empty states and skipping call and task checks',
     );
     trafficSkips.push(
-      'the lab project has no calls, so the filters, call detail, trajectory and monitor data checks were not asserted',
+      'the lab project has no calls, so the filters, call detail, task and monitor data checks were not asserted',
     );
     await step('calls empty state', async () => {
       await goto(`/projects/${labProjectId}/calls`);
       await expectText(L.noCalls);
       await shot('50-calls-empty');
     });
-    await step('trajectories empty state', async () => {
-      await goto(`/projects/${labProjectId}/trajectories`);
-      await expectText(L.noTrajectories);
-      await shot('51-trajectories-empty');
+    await step('tasks empty state', async () => {
+      await goto(`/projects/${labProjectId}/tasks`);
+      await expectText(L.noTasks);
+      await shot('51-tasks-empty');
     });
     await step('overview empty state', async () => {
       await goto(`/projects/${labProjectId}/overview`);
@@ -1000,7 +1002,7 @@ async function trafficChecks() {
   console.log(`traffic: ${labCalls.length} calls are available; running the data-dependent checks`);
   await step('call classification filters', callFilters);
   await step('call detail attempts and findings', callDetail);
-  await step('trajectory list and detail', trajectories);
+  await step('task list and detail', tasks);
   await step('overview and monitor data', overviewAndMonitor);
 }
 
@@ -1072,25 +1074,25 @@ async function mobileCheck() {
   await mobile.close();
 }
 
-async function closeAnOpenTrajectory() {
-  const pageData = await api(`/projects/${labProjectId}/trajectories?limit=100`);
+async function closeAnOpenTask() {
+  const pageData = await api(`/projects/${labProjectId}/tasks?limit=100`);
   const open = (pageData.items ?? []).find(
     (entry) => entry.state === 'open' && (entry.event_count ?? 0) > 0,
   );
   if (!open) {
-    console.log('trajectory close: no open trajectory is available');
+    console.log('task close: no open task is available');
     return;
   }
-  await goto(`/projects/${labProjectId}/trajectories/${open.id}`);
+  await goto(`/projects/${labProjectId}/tasks/${open.id}`);
   page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: L.closeTrajectory, exact: true }).click();
+  await page.getByRole('button', { name: L.closeTask, exact: true }).click();
   const closed = await waitForApi(
-    () => api(`/projects/${labProjectId}/trajectories/${open.id}`),
+    () => api(`/projects/${labProjectId}/tasks/${open.id}`),
     (detail) => detail.state?.open === false,
-    'the trajectory to close',
+    'the task to close',
   );
-  requireValue(closed.state?.open === false, 'the trajectory is still open');
-  await shot('58-trajectory-closed', false);
+  requireValue(closed.summary?.state !== 'open', 'the task is still open');
+  await shot('58-task-closed', false);
 }
 
 async function cleanup() {
@@ -1169,7 +1171,7 @@ try {
   await step('member add and remove', members);
   await step('default route', saveDefaultRoute);
   await step('traffic-dependent checks', trafficChecks);
-  await step('trajectory close', closeAnOpenTrajectory);
+  await step('task close', closeAnOpenTask);
   await step('language and theme', languageAndTheme);
   await step('mobile 390px', mobileCheck);
 } catch (error) {

@@ -1,5 +1,5 @@
 // Package pipeline is the online request pipeline: admission, redaction, gate decisions, routing,
-// upstream attempts, streaming and terminal trajectory settlement.
+// upstream attempts, streaming and terminal task settlement.
 package pipeline
 
 import (

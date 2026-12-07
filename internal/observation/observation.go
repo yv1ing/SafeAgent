@@ -1,6 +1,6 @@
 // Package observation defines the protocol-neutral behavior model of one agent trace. Nothing in
 // this package knows about wire formats: adapters translate protocol requests, responses and stored
-// stored trajectory events into these types, and every analyzer reads only this model.
+// stored ledger events into these types, and every analyzer reads only this model.
 package observation
 
 // View selects which representation of a value an analyzer sees. Raw is what the client or upstream
@@ -13,7 +13,7 @@ const (
 )
 
 // Section names the part of a call an item belongs to. Together with the owning call id and the
-// item ordinal it is the stable identity a finding, a redaction hit or a trajectory node uses.
+// item ordinal it is the stable identity a finding, a redaction hit or a task node uses.
 type Section string
 
 const (
@@ -24,7 +24,7 @@ const (
 	SectionTools        Section = "tools"
 )
 
-// Origin says where a piece of content entered the trajectory. It is the "source" half of the
+// Origin says where a piece of content entered the ledger. It is the "source" half of the
 // source-to-sink model and the first input of the three-axis derivation.
 type Origin string
 

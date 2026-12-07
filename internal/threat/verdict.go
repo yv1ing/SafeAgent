@@ -1,5 +1,5 @@
 // Package threat owns findings, the three-axis catalogue, deterministic detectors, the ten
-// trajectory invariants and the preview verdict rules used by the policy tester.
+// task invariants and the preview verdict rules used by the policy tester.
 package threat
 
 type Verdict struct {

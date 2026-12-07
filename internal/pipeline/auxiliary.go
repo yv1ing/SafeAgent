@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/redact"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
-// auxiliaryCall is the event stream of one auxiliary endpoint call. It is a standalone trajectory:
-// it never joins an agent session and ends with the call.
+// auxiliaryCall is the event stream of one auxiliary endpoint call. It is a standalone auxiliary task:
+// it never joins a session and ends with the call.
 type auxiliaryCall struct {
 	recorder        *Recorder
 	project         *entity.Project
@@ -37,13 +38,18 @@ func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity
 		Purpose: classification.Purpose, PurposeSource: classification.PurposeSource, Lane: classification.Lane,
 		PublicModel: publicModel, State: "running", CreatedAt: now, UpdatedAt: now,
 	}
-	summary, err := pipeline.repository.EnsureTrajectory(ctx, identity.Project.ID, identity.AgentKey.ID, "", "")
+	resolution := lineage.Resolution{
+		NewTask: true, NewTurn: true, NewInstance: true, Origin: lineage.OriginNone,
+		Auxiliary: true, RuleVersion: lineage.RuleVersion,
+		CallID: callID, DurationMicros: time.Since(now).Microseconds(),
+	}
+	fingerprint := lineage.DefinitionFingerprint(pipeline.secret, string(operation), nil, "gateway")
+	assignment, err := pipeline.repository.EnsureAssignment(ctx, identity.Project.ID, identity.AgentKey.ID, resolution, definitionRow(identity.Project.ID, fingerprint, "gateway", true), string(operation))
 	if err != nil {
-		pipeline.logger.Error("auxiliary trajectory could not be opened", "operation", operation, "error", err)
+		pipeline.logger.Error("auxiliary task could not be opened", "operation", operation, "error", err)
 		return nil, internal("audit_unavailable", "The call could not be recorded.")
 	}
-	record.TrajectoryID = summary.ID
-	recorder := NewRecorder(pipeline.repository, pipeline.logger, record, summary, identity.AgentKey.ID)
+	recorder := NewRecorder(pipeline.repository, pipeline.logger, record, assignment, identity.AgentKey.ID)
 	recorder.EndOnFinish = true
 	recorder.CoverageThreshold = identity.Project.CoverageThreshold
 	if err := recorder.Open(ctx); err != nil {
@@ -61,7 +67,7 @@ func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity
 	policy, version, err := pipeline.compiledPolicy(ctx, identity.Project.ID)
 	if err == nil {
 		rulesJSON, _ := json.Marshal(rules)
-		recorder.SetPolicy(version, policy.Hash(), identity.Project.RulesVersion, trajectory.ContentHash(rulesJSON), rules)
+		recorder.SetPolicy(version, policy.Hash(), identity.Project.RulesVersion, ledger.ContentHash(rulesJSON), rules)
 	} else {
 		// The auxiliary call is not gated, so it continues; the missing policy version stays visible
 		// in the warning rather than being silently replaced by a zero version.
@@ -73,8 +79,8 @@ func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity
 	}, nil
 }
 
-func (auxiliary *auxiliaryCall) recordRequest(items []model.Item, params model.Request, body []byte, hits []trajectory.RedactionHit) {
-	eventID := trajectory.NewID("evt")
+func (auxiliary *auxiliaryCall) recordRequest(items []model.Item, params model.Request, body []byte, hits []ledger.RedactionHit) {
+	eventID := ledger.NewID("evt")
 	var payload []byte
 	mediaType := "application/json"
 	if len(body) > 0 {
@@ -82,10 +88,10 @@ func (auxiliary *auxiliaryCall) recordRequest(items []model.Item, params model.R
 	} else {
 		payload, _ = json.Marshal(params)
 	}
-	segment := auxiliary.recorder.Segment(eventID, payload, mediaType, trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate)
-	inputs := []trajectory.Ref{}
+	segment := auxiliary.recorder.Segment(eventID, payload, mediaType, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	inputs := []ledger.Ref{}
 	if segment != "" {
-		inputs = append(inputs, trajectory.Ref{Segment: segment, Role: "request"})
+		inputs = append(inputs, ledger.Ref{Segment: segment, Role: "request"})
 	}
 	auxiliary.recorder.Propose(eventID, segment, inputs)
 	auxiliary.recorder.ObserveRequest(items, 0, hits)
@@ -108,7 +114,7 @@ func (auxiliary *auxiliaryCall) recordResponse(content []byte) {
 	if len(content) == 0 {
 		return
 	}
-	auxiliary.responseSegment = auxiliary.recorder.Segment(trajectory.NewID("evt"), content, "application/json", trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate)
+	auxiliary.responseSegment = auxiliary.recorder.Segment(ledger.NewID("evt"), content, "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
 }
 
 func (pipeline *Pipeline) endAuxiliary(ctx context.Context, auxiliary *auxiliaryCall, failure *model.Error) *model.Error {

@@ -130,12 +130,18 @@ else
   else
     fail "the client response did not restore the email: $restored"
   fi
-  trajectory=$(jq -r '.call.trajectory_id' <<<"$detail")
-  index=$(api_get "/projects/$project/trajectories/$trajectory/redactions")
-  if [ "$(jq '.items | length' <<<"$index")" -ge 6 ]; then
-    pass "the trajectory redaction index lists every distinct value"
+  task=$(jq -r '.call.task_id' <<<"$detail")
+  goal=$(api_get "/projects/$project/tasks/$task" | jq -r '.summary.goal')
+  if ! grep -q "alice@example.com" <<<"$goal" && grep -qE '\[EMAIL_[A-Za-z0-9]+\]' <<<"$goal"; then
+    pass "the task goal stores the redacted display view"
   else
-    fail "the trajectory redaction index is $(jq -c '.items | length' <<<"$index")"
+    fail "the task goal leaked or lost the redacted email: $goal"
+  fi
+  index=$(api_get "/projects/$project/tasks/$task/redactions")
+  if [ "$(jq '.items | length' <<<"$index")" -ge 6 ]; then
+    pass "the task redaction index lists every distinct value"
+  else
+    fail "the task redaction index is $(jq -c '.items | length' <<<"$index")"
   fi
   if [ "$(jq '[.items[].value_id] | unique | length' <<<"$index")" = "$(jq '.items | length' <<<"$index")" ]; then
     pass "the redaction index value ids are distinct"

@@ -38,6 +38,9 @@ func TestCountersAreExposed(t *testing.T) {
 	}
 	for _, name := range []string{
 		"safeagent_blocked_total", "safeagent_gate_decisions_total", "safeagent_audit_failures_total",
+		"safeagent_lineage_assignments_total", "safeagent_lineage_resolved_total",
+		"safeagent_lineage_unresolved_total", "safeagent_lineage_corrections_total",
+		"safeagent_lineage_resolution_nanoseconds_total",
 		"safeagent_in_flight", "safeagent_goroutines",
 	} {
 		if _, found := values[name]; !found {

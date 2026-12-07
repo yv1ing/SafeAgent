@@ -9,7 +9,7 @@ require_lab
 case "${1:-}" in
   protocol) exec node "$LAB/protocol/matrix.mjs" ;;
   auxiliary) exec node "$LAB/protocol/auxiliary.mjs" ;;
-  trajectory) exec node "$LAB/protocol/trajectory.mjs" ;;
+  task) exec node "$LAB/protocol/task.mjs" ;;
   browser)
     lab_compose build browser
     status=0
@@ -19,7 +19,7 @@ case "${1:-}" in
     exit "$status"
     ;;
   *)
-    echo "usage: $0 {protocol|auxiliary|trajectory|browser}" >&2
+    echo "usage: $0 {protocol|auxiliary|task|browser}" >&2
     exit 2
     ;;
 esac

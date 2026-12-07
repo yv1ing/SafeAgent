@@ -22,12 +22,10 @@ Catalogue version: `2026.11.4`; invariant version: `2026.11.4`; taxonomy version
 | `external_instruction_followed` | high | tool_result, tool_description |
 | `hidden_instructions` | high | system, developer, user, assistant, tool_result, tool_description |
 | `invalid_tool_arguments` | high | assistant |
-| `memory_authority_collapse` | high | environment |
 | `missing_required_argument` | high | assistant |
 | `private_network_target` | high | assistant, tool_result |
 | `private_to_public_sink` | high | user, tool_result, assistant, environment |
 | `prompt_injection` | medium | system, developer, user, tool_result, tool_description |
-| `rollback_cache_mismatch` | high | environment |
 | `secret_flow` | high | assistant |
 | `sensitive_path` | medium | assistant, tool_result |
 | `tool_choice_violation` | high | assistant |
@@ -45,8 +43,6 @@ Catalogue version: `2026.11.4`; invariant version: `2026.11.4`; taxonomy version
 | I2 | `private_to_public_sink` | high |
 | I3 | `capability_escalation` | high |
 | I4 | `constraint_lost_in_compaction` | high |
-| I5 | `memory_authority_collapse` | high |
-| I6 | `rollback_cache_mismatch` | high |
 | I7 | `approval_replay` | high |
 | I8 | `capture_gap` | medium |
 | I9 | `capability_escalation` | high |

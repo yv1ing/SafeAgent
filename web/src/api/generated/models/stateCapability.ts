@@ -7,7 +7,7 @@
  */
 
 export interface StateCapability {
-  child_trajectory?: string;
+  child_instance?: string;
   delegated?: boolean;
   id?: string;
   source_event?: string;

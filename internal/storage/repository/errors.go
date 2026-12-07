@@ -10,15 +10,27 @@ var ErrVersionConflict = errors.New("record was modified by another session")
 
 var ErrNotFound = errors.New("record not found")
 
-var ErrTrajectoryNotOpen = errors.New("the trajectory is not open")
+var ErrInstanceNotOpen = errors.New("the agent instance is not open")
 
-var ErrTrajectoryBusy = errors.New("the trajectory still has a running call")
+var ErrInstanceBusy = errors.New("the agent instance still has a running call")
+
+var ErrApprovalNotPending = errors.New("the approval is not pending")
+
+var ErrApprovalConsumed = errors.New("the approval was already consumed")
+
+var ErrTaskNotFound = errors.New("the task does not exist")
+
+var ErrTaskNotOpen = errors.New("the task is not open")
+
+var ErrTaskBusy = errors.New("the task still has a running call")
 
 var ErrRuleLimit = errors.New("the rule limit was reached")
 
 var ErrBuiltinProvider = errors.New("built-in providers cannot be deleted")
 
 var ErrNotBuiltinProvider = errors.New("only built-in providers can be reset")
+
+var ErrAnnotationLimit = errors.New("the project has more corrections than one read can apply")
 
 // ModelNameConflictError says which upstream name the provider catalog already holds, so a batch
 // import can report the offending row instead of the whole transaction.
@@ -45,4 +57,17 @@ func missing(err error) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+// serviceLineageHealth mirrors console.TaskService.Health without importing the service layer.
+type serviceLineageHealth = struct {
+	Tasks                 int64
+	Unresolved            int64
+	OpenTasks             int64
+	AgentCount            int64
+	Assignments           int64
+	UnresolvedAssignments int64
+	Annotations           int64
+	AverageResolutionUS   float64
+	P95ResolutionUS       float64
 }

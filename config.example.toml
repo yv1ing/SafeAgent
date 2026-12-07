@@ -35,3 +35,4 @@ operation_log_days = 365
 
 # Upper bound on frames queued while a tool call waits for its policy verdict.
 tool_hold_bytes = 1048576
+task_idle_seconds = 300

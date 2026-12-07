@@ -1,5 +1,5 @@
-// Package testkit holds the shared fixtures of the unit tests: an in-memory trajectory repository
-// and fake upstream servers for each protocol.
+// Package testkit holds the shared fixtures of the unit tests: an in-memory task repository and
+// fake upstream servers for each protocol.
 package testkit
 
 import (
@@ -8,19 +8,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/projection"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 const InstanceSecret = "0123456789abcdef0123456789abcdef"
 
 // Memory is a single-project, single-key in-memory store. It implements the pipeline persistence
-// port and projects calls from appended trajectory events the same way the database does.
+// port and projects calls from appended events the same way the database does.
 type Memory struct {
 	mu        sync.Mutex
 	Key       *entity.AgentKey
@@ -36,17 +37,20 @@ type Memory struct {
 	Secrets   []entity.ChannelKey
 	Registry  *provider.Registry
 
-	Trajectories map[string]*entity.TrajectorySummary
+	Tasks        map[string]*entity.Task
+	Turns        map[string]*entity.Turn
+	Definitions  map[string]*entity.AgentDefinition
+	Instances    map[string]*entity.AgentInstance
 	States       map[string]*state.State
-	Sessions     map[string]string
 	Calls        []*entity.Call
-	Events       []trajectory.Event
-	Segments     map[string]map[string]trajectory.Segment
+	Fingerprints []entity.CallFingerprint
+	ToolRows     map[string]*entity.ToolCall
+	Events       []ledger.Event
+	Segments     map[string]map[string]ledger.Segment
 	Blobs        map[string][]byte
 	Sealed       []string
-	ToolCalls    map[string]string
 	OnSeal       func(call *entity.Call)
-	FailAppend   func(trajectory.Batch) error
+	FailAppend   func(ledger.Batch) error
 	SealError    error
 	Settled      []int64
 	Reserved     []int64
@@ -74,10 +78,11 @@ func NewMemory(upstreamURL, upstreamFormat string) *Memory {
 		}},
 		Channel:  []entity.Channel{{ID: "channel_1", Name: "mock", ProviderID: "test", Enabled: true, Version: 1, AllowPrivateNetwork: true}},
 		Secrets:  []entity.ChannelKey{{ID: "ck_1", ChannelID: "channel_1", Secret: sealed, Enabled: true}},
-		Registry: registry, ToolCalls: map[string]string{},
-		Trajectories: map[string]*entity.TrajectorySummary{}, States: map[string]*state.State{},
-		Sessions: map[string]string{},
-		Segments: map[string]map[string]trajectory.Segment{}, Blobs: map[string][]byte{},
+		Registry: registry,
+		Tasks:    map[string]*entity.Task{}, Turns: map[string]*entity.Turn{},
+		Definitions: map[string]*entity.AgentDefinition{}, Instances: map[string]*entity.AgentInstance{},
+		States: map[string]*state.State{}, ToolRows: map[string]*entity.ToolCall{},
+		Segments: map[string]map[string]ledger.Segment{}, Blobs: map[string][]byte{},
 	}
 }
 
@@ -237,12 +242,12 @@ func (store *Memory) DeleteResponse(ctx context.Context, _, responseID string) e
 	if err != nil {
 		return err
 	}
-	_, err = store.Append(ctx, trajectory.Batch{
-		TrajectoryID: call.TrajectoryID, ProjectID: call.ProjectID,
-		Events: []trajectory.Draft{{
-			Kind: trajectory.KindResponseDeleted, Boundary: trajectory.BoundaryControl,
-			Actor: trajectory.ActorGateway, CallID: call.ID, At: time.Now().UTC(),
-			Payload: trajectory.ResponseDeleted{ResponseID: responseID},
+	_, err = store.Append(ctx, ledger.Batch{
+		InstanceID: call.AgentInstanceID, ProjectID: call.ProjectID, TaskID: call.TaskID, TurnID: call.TurnID,
+		Events: []ledger.Draft{{
+			Kind: ledger.KindResponseDeleted, Boundary: ledger.BoundaryControl,
+			Actor: ledger.ActorGateway, CallID: call.ID, At: time.Now().UTC(),
+			Payload: ledger.ResponseDeleted{ResponseID: responseID},
 		}},
 	})
 	return err
@@ -269,33 +274,81 @@ func (store *Memory) ActivePolicy(context.Context, string) (*entity.PolicyVersio
 	return store.Policy, nil
 }
 
-func (store *Memory) EnsureTrajectory(_ context.Context, projectID, agentKeyID, sessionID, goal string) (*entity.TrajectorySummary, error) {
+func (store *Memory) EnsureAssignment(_ context.Context, projectID, agentKeyID string, resolution lineage.Resolution, definition entity.AgentDefinition, goal string) (*repository.Assignment, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if store.FailCreate {
 		return nil, context.DeadlineExceeded
 	}
-	if sessionID != "" {
-		if id, found := store.Sessions[sessionID]; found {
-			if summary := store.Trajectories[id]; summary != nil && summary.State == "open" {
-				return summary, nil
-			}
+	now := time.Now().UTC()
+	task := store.Tasks[resolution.TaskID]
+	if task == nil {
+		kind := "main"
+		if resolution.Auxiliary {
+			kind = "auxiliary"
+		}
+		task = &entity.Task{
+			ID: lineage.NewID("tsk"), ProjectID: projectID, AgentKeyID: agentKeyID, Kind: kind,
+			State: "open", Unresolved: resolution.Unresolved, Goal: goal,
+			Verdict: "unknown", Coverage: 1, CoverageThreshold: 0.9,
+			FirstEventAt: now, LastEventAt: now, CreatedAt: now,
+		}
+		store.Tasks[task.ID] = task
+		resolution.TaskID = task.ID
+	}
+	storedDefinition := store.Definitions[definition.Fingerprint]
+	if storedDefinition == nil {
+		definition.ID = lineage.NewID("agd")
+		definition.ProjectID = projectID
+		definition.FirstSeenAt, definition.LastSeenAt = now, now
+		store.Definitions[definition.Fingerprint] = &definition
+		storedDefinition = &definition
+	} else {
+		storedDefinition.LastSeenAt = now
+		if !definition.Stable {
+			storedDefinition.Stable = false
 		}
 	}
-	now := time.Now().UTC()
-	summary := &entity.TrajectorySummary{
-		ID: trajectory.NewID("trj"), ProjectID: projectID, AgentKeyID: agentKeyID, SessionID: sessionID,
-		Goal: goal, State: "open", Coverage: 1, FirstEventAt: now, LastEventAt: now, CreatedAt: now,
+	turn := store.Turns[resolution.TurnID]
+	if turn == nil {
+		turn = &entity.Turn{
+			ID: lineage.NewID("trn"), TaskID: task.ID, ProjectID: projectID, Ordinal: int64(len(store.Turns) + 1),
+			State: "open", Goal: goal, StartedAt: now,
+		}
+		store.Turns[turn.ID] = turn
+		resolution.TurnID = turn.ID
+	} else if resolution.Duplicate {
+		turn.DuplicateCount++
 	}
-	store.Trajectories[summary.ID] = summary
-	store.States[summary.ID] = state.New(summary.ID, projectID)
-	if sessionID != "" {
-		store.Sessions[sessionID] = summary.ID
+	instance := store.Instances[resolution.InstanceID]
+	if instance == nil {
+		kind := string(lineage.InstanceKindMain)
+		if resolution.Delegation {
+			kind = string(lineage.InstanceKindSubagent)
+		} else if task.Kind == "auxiliary" {
+			kind = string(lineage.InstanceKindAuxiliary)
+		}
+		instance = &entity.AgentInstance{
+			ID: lineage.NewID("agi"), ProjectID: projectID, TaskID: task.ID, TurnID: turn.ID,
+			DefinitionID: storedDefinition.ID, ParentInstanceID: resolution.ParentInstanceID,
+			DelegationCallID: resolution.ParentCallID, Kind: kind, Origin: string(resolution.Origin),
+			State: "open", Coverage: 1, Verdict: "unknown", FirstEventAt: now, LastEventAt: now, CreatedAt: now,
+		}
+		store.Instances[instance.ID] = instance
+		store.States[instance.ID] = state.New(instance.ID, task.ID, projectID)
+		resolution.InstanceID = instance.ID
+		if task.RootInstanceID == "" {
+			task.RootInstanceID = instance.ID
+		}
+		if turn.InstanceID == "" {
+			turn.InstanceID = instance.ID
+		}
 	}
-	return summary, nil
+	assignment := &repository.Assignment{Task: *task, Turn: *turn, Definition: *storedDefinition, Instance: *instance, Resolution: resolution}
+	return assignment, nil
 }
 
-func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (repository.AppendResult, error) {
+func (store *Memory) Append(_ context.Context, batch ledger.Batch) (repository.AppendResult, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if store.FailCreate || store.SealError != nil {
@@ -309,18 +362,18 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 			return repository.AppendResult{}, err
 		}
 	}
-	summary := store.Trajectories[batch.TrajectoryID]
-	if summary == nil {
+	instance := store.Instances[batch.InstanceID]
+	if instance == nil {
 		return repository.AppendResult{}, repository.ErrNotFound
 	}
-	if summary.State != "open" {
-		return repository.AppendResult{}, repository.ErrTrajectoryNotOpen
+	if instance.State != "open" {
+		return repository.AppendResult{}, repository.ErrInstanceNotOpen
 	}
-	if store.Segments[batch.TrajectoryID] == nil {
-		store.Segments[batch.TrajectoryID] = map[string]trajectory.Segment{}
+	if store.Segments[batch.ProjectID] == nil {
+		store.Segments[batch.ProjectID] = map[string]ledger.Segment{}
 	}
 	for _, segment := range batch.Segments {
-		store.Segments[batch.TrajectoryID][segment.ID] = segment
+		store.Segments[batch.ProjectID][segment.ID] = segment
 	}
 	for _, blob := range batch.Blobs {
 		store.Blobs[blob.Hash] = blob.Bytes
@@ -328,7 +381,7 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 	previous := ""
 	seq := int64(0)
 	for _, event := range store.Events {
-		if event.TrajectoryID == batch.TrajectoryID {
+		if event.InstanceID == batch.InstanceID {
 			previous, seq = event.Hash, event.Seq
 		}
 	}
@@ -336,14 +389,21 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 		seq++
 		id := draft.ID
 		if id == "" {
-			id = trajectory.NewID("evt")
+			id = ledger.NewID("evt")
 		}
-		payload, err := trajectory.Marshal(draft.Payload)
+		payload, err := ledger.Marshal(draft.Payload)
 		if err != nil {
 			return repository.AppendResult{}, err
 		}
-		event := trajectory.Event{
-			ID: id, TrajectoryID: batch.TrajectoryID, ProjectID: batch.ProjectID, Seq: seq,
+		taskID, turnID := draft.TaskID, draft.TurnID
+		if taskID == "" {
+			taskID = batch.TaskID
+		}
+		if turnID == "" {
+			turnID = batch.TurnID
+		}
+		event := ledger.Event{
+			ID: id, TaskID: taskID, TurnID: turnID, InstanceID: batch.InstanceID, ProjectID: batch.ProjectID, Seq: seq,
 			Kind: draft.Kind, Boundary: draft.Boundary, Actor: draft.Actor, Principal: draft.Principal,
 			CallID: draft.CallID, ActionID: draft.ActionID, At: draft.At, Inputs: draft.Inputs,
 			Outputs: draft.Outputs, Checks: draft.Checks,
@@ -352,10 +412,10 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 		if event.At.IsZero() {
 			event.At = time.Now().UTC()
 		}
-		if err := trajectory.Sign(&event, []byte(InstanceSecret)); err != nil {
+		if err := ledger.Sign(&event, []byte(InstanceSecret)); err != nil {
 			return repository.AppendResult{}, err
 		}
-		if err := repository.ValidateApprovalTransition(store.States[batch.TrajectoryID], &event); err != nil {
+		if err := repository.ValidateApprovalTransition(store.States[batch.InstanceID], &event); err != nil {
 			return repository.AppendResult{}, err
 		}
 		store.Events = append(store.Events, event)
@@ -364,48 +424,108 @@ func (store *Memory) Append(_ context.Context, batch trajectory.Batch) (reposito
 			return repository.AppendResult{}, err
 		}
 	}
-	summary.EventCount = int64(seq)
-	summary.LastEventAt = time.Now().UTC()
-	if current := store.States[batch.TrajectoryID]; current != nil {
-		summary.Coverage, summary.Risk = current.Coverage, current.Risk.Score
-		summary.MaxSeverity = current.Risk.MaxSeverity
+	instance.EventCount = int64(seq)
+	instance.LastEventAt = time.Now().UTC()
+	if current := store.States[batch.InstanceID]; current != nil {
+		instance.Coverage, instance.Risk = current.Coverage, current.Risk.Score
+		instance.ExpectedBoundaries, instance.ObservedBoundaries, instance.CaptureGaps = current.Expected, current.Observed, current.Gaps
+		instance.MaxSeverity = current.Risk.MaxSeverity
+		instance.ChainHead = current.HeadEvent
+		instance.Verdict = verdictOf(instance.MaxSeverity, current.Coverage, current.CoverageThreshold)
 		if !current.Open {
-			summary.State = "ended"
-			if current.Interrupted {
-				summary.State = "interrupted"
-			}
-			ended := summary.LastEventAt
-			summary.EndedAt = &ended
+			instance.State = "ended"
+			ended := instance.LastEventAt
+			instance.EndedAt = &ended
 		}
 	}
-	return repository.AppendResult{Summary: *summary, Events: len(batch.Events)}, nil
+	if task := store.Tasks[instance.TaskID]; task != nil {
+		task.LastEventAt = instance.LastEventAt
+		expected, observed, gaps := int64(0), int64(0), int64(0)
+		risk, severity, verdict, open := 0.0, "", "safe", false
+		for _, value := range store.Instances {
+			if value.TaskID != task.ID {
+				continue
+			}
+			expected += value.ExpectedBoundaries
+			observed += value.ObservedBoundaries
+			gaps += value.CaptureGaps
+			risk += value.Risk
+			severity = stronger(severity, value.MaxSeverity)
+			verdict = strongerVerdict(verdict, value.Verdict)
+			open = open || value.State == "open"
+		}
+		task.Coverage, task.Risk, task.MaxSeverity = 1, risk, severity
+		if total := expected + gaps; total > 0 {
+			task.Coverage = float64(observed) / float64(total)
+		}
+		task.Verdict = verdict
+		if open {
+			task.State = "open"
+		} else if task.State != "ended" {
+			task.State = "ended"
+		}
+	}
+	return repository.AppendResult{Instance: *instance, Events: len(batch.Events)}, nil
 }
 
-func (store *Memory) project(event trajectory.Event) error {
-	current := store.States[event.TrajectoryID]
+func verdictOf(severity string, coverage, threshold float64) string {
+	if severity == "high" {
+		return "unsafe"
+	}
+	if coverage+1e-9 < threshold {
+		return "unknown"
+	}
+	return "safe"
+}
+
+func stronger(left, right string) string {
+	rank := map[string]int{"": 0, "info": 1, "medium": 2, "high": 3}
+	if rank[right] > rank[left] {
+		return right
+	}
+	return left
+}
+
+func strongerVerdict(left, right string) string {
+	rank := map[string]int{"safe": 0, "unknown": 1, "unsafe": 2}
+	if rank[right] > rank[left] {
+		return right
+	}
+	return left
+}
+
+func (store *Memory) project(event ledger.Event) error {
+	current := store.States[event.InstanceID]
 	if current == nil {
-		current = state.New(event.TrajectoryID, store.Proj.ID)
+		current = state.New(event.InstanceID, event.TaskID, store.Proj.ID)
 	}
 	after, err := state.Reduce(current, &event)
 	if err != nil {
 		return err
 	}
-	store.States[event.TrajectoryID] = after
+	store.States[event.InstanceID] = after
+	if event.Kind == ledger.KindToolCallProposed {
+		payload, err := ledger.DecodePayload[ledger.ActionProposed](&event)
+		if err == nil {
+			store.ToolRows[payload.ToolCallID] = &entity.ToolCall{
+				ID: payload.ActionID, ProjectID: event.ProjectID, TaskID: event.TaskID, TurnID: event.TurnID,
+				AgentInstanceID: event.InstanceID, ModelCallID: payload.CallID, ToolCallID: payload.ToolCallID,
+				Name: payload.ToolName, Kind: payload.ToolKind, Lifecycle: "proposed",
+			}
+		}
+	}
 	id := projection.CallID(event)
 	if id == "" {
 		return nil
 	}
 	call := store.callByID(id)
 	terminated := call != nil && call.TerminatedAt != nil
-	updated, changed, err := projection.ApplyCall(call, store.Trajectories[event.TrajectoryID], event, after)
+	updated, changed, err := projection.ApplyCall(call, event, after)
 	if err != nil || !changed || updated == nil {
 		return err
 	}
 	if call == nil {
 		store.Calls = append(store.Calls, updated)
-	}
-	for _, toolCallID := range updated.ToolCallIDs {
-		store.ToolCalls[toolCallID] = updated.ID
 	}
 	if updated.TerminatedAt != nil && !terminated {
 		store.Sealed = append(store.Sealed, updated.ID)
@@ -416,36 +536,61 @@ func (store *Memory) project(event trajectory.Event) error {
 	return nil
 }
 
-func (store *Memory) SegmentContent(_ context.Context, _, segmentID string) ([]byte, string, error) {
+func (store *Memory) SegmentContent(_ context.Context, projectID, segmentID string) ([]byte, string, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	content, found := store.Blobs[segmentID]
 	if !found {
 		return nil, "", repository.ErrNotFound
 	}
+	_ = projectID
 	return content, "application/json", nil
 }
 
-func (store *Memory) CallsOfTrajectory(_ context.Context, _, trajectoryID string) ([]entity.Call, error) {
+func (store *Memory) SegmentContents(_ context.Context, _ string, segmentIDs []string) (map[string][]byte, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	contents := make(map[string][]byte, len(segmentIDs))
+	for _, id := range segmentIDs {
+		if content, found := store.Blobs[id]; found {
+			contents[id] = content
+		}
+	}
+	return contents, nil
+}
+
+func (store *Memory) CallsOfInstance(_ context.Context, _, instanceID string) ([]entity.Call, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	result := []entity.Call{}
 	for _, call := range store.Calls {
-		if call.TrajectoryID == trajectoryID {
+		if call.AgentInstanceID == instanceID {
 			result = append(result, *call)
 		}
 	}
 	return result, nil
 }
 
-func (store *Memory) EventsOfCalls(_ context.Context, _ string, callIDs []string) ([]trajectory.Event, error) {
+func (store *Memory) CallsOfTask(_ context.Context, _, taskID string) ([]entity.Call, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	result := []entity.Call{}
+	for _, call := range store.Calls {
+		if call.TaskID == taskID {
+			result = append(result, *call)
+		}
+	}
+	return result, nil
+}
+
+func (store *Memory) EventsOfCalls(_ context.Context, _ string, callIDs []string) ([]ledger.Event, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	wanted := map[string]bool{}
 	for _, id := range callIDs {
 		wanted[id] = true
 	}
-	var events []trajectory.Event
+	var events []ledger.Event
 	for _, event := range store.Events {
 		if wanted[event.CallID] {
 			events = append(events, event)
@@ -455,7 +600,7 @@ func (store *Memory) EventsOfCalls(_ context.Context, _ string, callIDs []string
 	return events, nil
 }
 
-func (store *Memory) EventsOf(callID string) []trajectory.Event {
+func (store *Memory) EventsOf(callID string) []ledger.Event {
 	events, _ := store.EventsOfCalls(context.Background(), store.Proj.ID, []string{callID})
 	return events
 }
@@ -492,10 +637,24 @@ func (store *Memory) CallByResponseID(_ context.Context, _, responseID string) (
 func (store *Memory) CallByToolCall(_ context.Context, _, _, toolCallID string) (*entity.Call, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if call := store.callByID(store.ToolCalls[toolCallID]); call != nil {
+	row := store.ToolRows[toolCallID]
+	if row == nil {
+		return nil, repository.ErrNotFound
+	}
+	if call := store.callByID(row.ModelCallID); call != nil {
 		return call, nil
 	}
 	return nil, repository.ErrNotFound
+}
+
+func (store *Memory) ToolCallByToolCall(_ context.Context, _, taskID, toolCallID string) (*entity.ToolCall, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	row := store.ToolRows[toolCallID]
+	if row == nil || (taskID != "" && row.TaskID != taskID) {
+		return nil, repository.ErrNotFound
+	}
+	return row, nil
 }
 
 func (store *Memory) CallByConversationHash(_ context.Context, _, hash string) (*entity.Call, error) {
@@ -522,22 +681,72 @@ func (store *Memory) CallChain(_ context.Context, callID string) ([]entity.Call,
 	return chain, nil
 }
 
-func (store *Memory) EventsOfTrajectory(trajectoryID string) []trajectory.Event {
+func (store *Memory) CandidateCalls(_ context.Context, projectID, agentKeyID string, fingerprints []string, before time.Time, limit int) ([]entity.Call, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	events := []trajectory.Event{}
+	matched := map[string]bool{}
+	for _, fingerprint := range fingerprints {
+		for _, row := range store.Fingerprints {
+			if row.ProjectID == projectID && row.AgentKeyID == agentKeyID && row.Fingerprint == fingerprint {
+				matched[row.CallID] = true
+			}
+		}
+	}
+	rows := []entity.Call{}
+	for index := len(store.Calls) - 1; index >= 0 && len(rows) < limit; index-- {
+		call := store.Calls[index]
+		if call.ProjectID != projectID || call.AgentKeyID != agentKeyID {
+			continue
+		}
+		if !before.IsZero() && !call.CreatedAt.Before(before) {
+			continue
+		}
+		if matched[call.ID] || len(rows) < limit/4 {
+			rows = append(rows, *call)
+		}
+	}
+	return rows, nil
+}
+
+func (store *Memory) RecentCalls(_ context.Context, projectID, agentKeyID string, before time.Time, limit int) ([]entity.Call, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	rows := []entity.Call{}
+	for index := len(store.Calls) - 1; index >= 0 && len(rows) < limit; index-- {
+		call := store.Calls[index]
+		if call.ProjectID == projectID && call.AgentKeyID == agentKeyID && (before.IsZero() || call.CreatedAt.Before(before)) {
+			rows = append(rows, *call)
+		}
+	}
+	return rows, nil
+}
+
+func (store *Memory) Task(_ context.Context, projectID, taskID string) (*entity.Task, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	task := store.Tasks[taskID]
+	if task == nil || task.ProjectID != projectID {
+		return nil, repository.ErrNotFound
+	}
+	return task, nil
+}
+
+func (store *Memory) EventsOfInstance(instanceID string) []ledger.Event {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	events := []ledger.Event{}
 	for _, event := range store.Events {
-		if event.TrajectoryID == trajectoryID {
+		if event.InstanceID == instanceID {
 			events = append(events, event)
 		}
 	}
 	return events
 }
 
-func (store *Memory) TrajectoryState(_ context.Context, _, trajectoryID string) (*state.State, error) {
+func (store *Memory) InstanceState(_ context.Context, _, instanceID string) (*state.State, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	current, found := store.States[trajectoryID]
+	current, found := store.States[instanceID]
 	if !found {
 		return nil, repository.ErrNotFound
 	}

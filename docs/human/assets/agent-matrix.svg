@@ -63,7 +63,7 @@
 <rect x="1233" y="156" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
 <text x="1282" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
 <text x="24" y="228" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">gemini</text>
-<text x="24" y="244" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.71.1 · 10/13 scenarios</text>
+<text x="24" y="244" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.71.1 · 11/13 scenarios</text>
 <rect x="193" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
 <text x="242" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <rect x="297" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
@@ -72,8 +72,8 @@
 <text x="450" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
 <rect x="505" y="210" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
 <text x="554" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
-<rect x="609" y="210" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
-<text x="658" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
+<rect x="609" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="658" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <rect x="713" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
 <text x="762" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <rect x="817" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>

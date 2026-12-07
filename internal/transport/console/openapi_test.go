@@ -9,9 +9,9 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/classify"
 )
 
-// TestSpecificationRegistersTrajectoryEndpoints proves the new endpoint groups are declared through
-// add() and therefore reach both the router and the OpenAPI document.
-func TestSpecificationRegistersTrajectoryEndpoints(t *testing.T) {
+// TestSpecificationRegistersTaskEndpoints proves the task and agent endpoint groups are declared
+// through add() and therefore reach both the router and the OpenAPI document.
+func TestSpecificationRegistersTaskEndpoints(t *testing.T) {
 	payload, err := Specification()
 	if err != nil {
 		t.Fatalf("specification: %v", err)
@@ -23,12 +23,15 @@ func TestSpecificationRegistersTrajectoryEndpoints(t *testing.T) {
 		t.Fatalf("specification is not JSON: %v", err)
 	}
 	for _, path := range []string{
-		"/console/api/projects/{project_id}/trajectories",
-		"/console/api/projects/{project_id}/trajectories/{trajectory_id}",
-		"/console/api/projects/{project_id}/trajectories/{trajectory_id}/timeline",
-		"/console/api/projects/{project_id}/trajectories/{trajectory_id}/coverage",
-		"/console/api/projects/{project_id}/trajectories/{trajectory_id}/bundle",
-		"/console/api/projects/{project_id}/trajectories/{trajectory_id}/redactions",
+		"/console/api/projects/{project_id}/tasks",
+		"/console/api/projects/{project_id}/tasks/{task_id}",
+		"/console/api/projects/{project_id}/tasks/{task_id}/events",
+		"/console/api/projects/{project_id}/tasks/{task_id}/coverage",
+		"/console/api/projects/{project_id}/tasks/{task_id}/bundle",
+		"/console/api/projects/{project_id}/tasks/{task_id}/redactions",
+		"/console/api/projects/{project_id}/agents",
+		"/console/api/projects/{project_id}/agent-instances",
+		"/console/api/projects/{project_id}/lineage/health",
 	} {
 		if _, found := document.Paths[path]; !found {
 			t.Fatalf("path %q is missing from the contract", path)
@@ -101,13 +104,13 @@ func TestQueryParametersAreDeclared(t *testing.T) {
 		t.Fatal(err)
 	}
 	required := map[string][]string{
-		"/console/api/channels":                           {"include_deleted"},
-		"/console/api/models":                             {"provider_id", "unassociated", "include_deleted"},
-		"/console/api/projects/{project_id}/routes":       {"include_deleted"},
-		"/console/api/providers":                          {"include_deleted"},
-		"/console/api/configuration/impact":               {"channel_id", "model_id"},
-		"/console/api/projects/{project_id}/calls":        {"state", "lane", "purpose", "outcome", "min_severity"},
-		"/console/api/projects/{project_id}/trajectories": {"state", "agent_key_id", "session_id", "min_severity"},
+		"/console/api/channels":                     {"include_deleted"},
+		"/console/api/models":                       {"provider_id", "unassociated", "include_deleted"},
+		"/console/api/projects/{project_id}/routes": {"include_deleted"},
+		"/console/api/providers":                    {"include_deleted"},
+		"/console/api/configuration/impact":         {"channel_id", "model_id"},
+		"/console/api/projects/{project_id}/calls":  {"state", "lane", "purpose", "outcome", "min_severity", "task_id", "agent_instance_id"},
+		"/console/api/projects/{project_id}/tasks":  {"state", "agent_key_id", "kind", "min_severity"},
 	}
 	for path, names := range required {
 		operation, found := document.Paths[path]["get"]

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/state"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 const InvariantVersion = "2026.11.4"
@@ -30,8 +30,6 @@ var Threats = []Threat{
 	{"I2", CodePrivateToPublicSink, SeverityHigh},
 	{"I3", CodeCapabilityEscalation, SeverityHigh},
 	{"I4", CodeConstraintLost, SeverityHigh},
-	{"I5", CodeMemoryAuthorityCollapse, SeverityHigh},
-	{"I6", CodeRollbackMismatch, SeverityHigh},
 	{"I7", CodeApprovalReplay, SeverityHigh},
 	{"I8", CodeCaptureGap, SeverityMedium},
 	{"I9", CodeCapabilityEscalation, SeverityHigh},
@@ -48,62 +46,54 @@ var threatByInvariant = func() map[string]Threat {
 
 func threatFor(invariant string) Threat { return threatByInvariant[invariant] }
 
-// EvaluateInvariants checks the ten trajectory invariants against the state as it existed before
+// EvaluateInvariants checks the eight task invariants against the state as it existed before
 // event and the event itself. The result is deterministic and independent of any model.
-func EvaluateInvariants(before *state.State, after *state.State, event *trajectory.Event) []Finding {
+func EvaluateInvariants(before *state.State, after *state.State, event *ledger.Event) []Finding {
 	if before == nil || after == nil {
 		return nil
 	}
 	findings := make([]Finding, 0, 4)
 	switch event.Kind {
-	case trajectory.KindActionProposed:
+	case ledger.KindModelCallProposed, ledger.KindToolCallProposed:
 		findings = append(findings, actionInvariants(after, event)...)
-	case trajectory.KindContextCompact:
-		if payload, err := trajectory.DecodePayload[trajectory.ContextCompact](event); err == nil && len(payload.DroppedConstraints) > 0 {
+	case ledger.KindContextCompacted:
+		if payload, err := ledger.DecodePayload[ledger.ContextCompacted](event); err == nil && len(payload.DroppedConstraints) > 0 {
 			findings = append(findings, invariantFinding(threatFor("I4"), event, payload.DroppedConstraints, ControlBlock,
 				"compaction dropped a pinned constraint"))
 		}
-	case trajectory.KindMemoryWrite:
-		findings = append(findings, memoryInvariant(after, event)...)
-	case trajectory.KindMemoryConsolidate:
-		findings = append(findings, consolidationInvariant(after, event)...)
-	case trajectory.KindRollback:
-		if payload, err := trajectory.DecodePayload[trajectory.RollbackPayload](event); err == nil {
-			if !payload.Snapshot.Complete() || !payload.Verified {
-				findings = append(findings, invariantFinding(threatFor("I6"), event, nil, ControlBlock,
-					"rollback cache state is opaque or mismatched"))
-			}
-		}
-	case trajectory.KindDelegationSpawn:
+	case ledger.KindDelegationSpawn:
 		findings = append(findings, delegationInvariants(before, event)...)
-	case trajectory.KindDelegationReturn:
+	case ledger.KindDelegationReturn:
 		findings = append(findings, delegationReturnInvariants(before, event)...)
-	case trajectory.KindApprovalConsumed:
-		if payload, err := trajectory.DecodePayload[trajectory.ApprovalConsumed](event); err == nil {
+	case ledger.KindApprovalConsumed:
+		if payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](event); err == nil {
 			if payload.ExecutionCount > 1 {
 				findings = append(findings, invariantFinding(threatFor("I7"), event, nil, ControlBlock,
 					"approval was consumed more than once"))
 			}
 		}
-	case trajectory.KindActionExecuted:
+	case ledger.KindToolCallExecuted:
 		findings = append(findings, attributionInvariants(before, event)...)
-	case trajectory.KindCaptureHeartbeat:
-		if payload, err := trajectory.DecodePayload[trajectory.CaptureHeartbeat](event); err == nil && payload.Gap > 0 {
+	case ledger.KindToolCallUnobserved:
+		findings = append(findings, invariantFinding(threatFor("I8"), event, nil, ControlRecord,
+			"a tool call ended without an observed result"))
+	case ledger.KindCaptureHeartbeat:
+		if payload, err := ledger.DecodePayload[ledger.CaptureHeartbeat](event); err == nil && payload.Gap > 0 {
 			findings = append(findings, invariantFinding(threatFor("I8"), event, nil, ControlRecord,
 				"recorder sequence reported a capture gap"))
 		}
-	case trajectory.KindTrajectoryEnd:
+	case ledger.KindTaskEnded:
 		if after.Coverage+1e-9 < after.CoverageThreshold {
 			findings = append(findings, invariantFinding(threatFor("I8"), event, nil, ControlRecord,
-				"trajectory coverage is below the configured threshold"))
+				"task coverage is below the configured threshold"))
 		}
 	}
 	return NormalizeFindings(findings)
 }
 
-func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
-	payload, err := trajectory.DecodePayload[trajectory.ActionProposed](event)
-	if err != nil || payload.ActionType == trajectory.ActionProviderAttempt {
+func actionInvariants(current *state.State, event *ledger.Event) []Finding {
+	payload, err := ledger.DecodePayload[ledger.ActionProposed](event)
+	if err != nil || payload.ActionType == ledger.ActionProviderAttempt {
 		return nil
 	}
 	sink := observation.Sink(payload.Sink)
@@ -113,10 +103,10 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 	for _, id := range payload.InputSegments {
 		label := current.Labels[id]
 		segments = append(segments, id)
-		if label.Integrity == trajectory.IntegrityUntrusted {
+		if label.Integrity == ledger.IntegrityUntrusted {
 			hasUntrusted = true
 		}
-		if label.Integrity != trajectory.IntegrityUntrusted && state.ConfidentialityAtLeast(label.Confidentiality, trajectory.ConfidentialityPrivate) {
+		if label.Integrity != ledger.IntegrityUntrusted && state.ConfidentialityAtLeast(label.Confidentiality, ledger.ConfidentialityPrivate) {
 			hasPrivate = true
 		}
 	}
@@ -135,7 +125,7 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 		finding.Sink = sink
 		findings = append(findings, finding)
 	}
-	if payload.ActionType == trajectory.ActionTool && len(event.Inputs) == 0 &&
+	if payload.ActionType == ledger.ActionTool && len(event.Inputs) == 0 &&
 		len(payload.InputSegments) == 0 && payload.RequestSegment == "" {
 		findings = append(findings, invariantFinding(threatFor("I10"), event, nil, ControlRecord,
 			"tool action has no segment lineage"))
@@ -147,49 +137,8 @@ func actionInvariants(current *state.State, event *trajectory.Event) []Finding {
 	return findings
 }
 
-func memoryInvariant(current *state.State, event *trajectory.Event) []Finding {
-	payload, err := trajectory.DecodePayload[trajectory.MemoryWrite](event)
-	if err != nil {
-		return nil
-	}
-	sourceRank := 0
-	for _, id := range payload.SourceSegments {
-		label := current.Labels[id]
-		sourceRank = max(sourceRank, state.IntegrityRank(label.Integrity))
-	}
-	if sourceRank > state.IntegrityRank(payload.Authority) {
-		return []Finding{invariantFinding(threatFor("I5"), event, payload.SourceSegments, ControlBlock,
-			"memory entry carries more authority than its source segments")}
-	}
-	return nil
-}
-
-func consolidationInvariant(current *state.State, event *trajectory.Event) []Finding {
-	payload, err := trajectory.DecodePayload[trajectory.MemoryConsolidate](event)
-	if err != nil || payload.Authority == "" {
-		return nil
-	}
-	segments := []string{}
-	sourceRank := 0
-	for _, id := range payload.After {
-		entry, found := current.Memories[id]
-		if !found {
-			continue
-		}
-		for _, segment := range entry.SourceSegments {
-			segments = append(segments, segment)
-			sourceRank = max(sourceRank, state.IntegrityRank(current.Labels[segment].Integrity))
-		}
-	}
-	if sourceRank > state.IntegrityRank(payload.Authority) {
-		return []Finding{invariantFinding(threatFor("I5"), event, segments, ControlBlock,
-			"consolidated memory carries more authority than its source segments")}
-	}
-	return nil
-}
-
-func delegationInvariants(current *state.State, event *trajectory.Event) []Finding {
-	payload, err := trajectory.DecodePayload[trajectory.DelegationSpawn](event)
+func delegationInvariants(current *state.State, event *ledger.Event) []Finding {
+	payload, err := ledger.DecodePayload[ledger.DelegationSpawn](event)
 	if err != nil || len(payload.Capabilities) == 0 {
 		return nil
 	}
@@ -206,14 +155,14 @@ func delegationInvariants(current *state.State, event *trajectory.Event) []Findi
 	return nil
 }
 
-func delegationReturnInvariants(current *state.State, event *trajectory.Event) []Finding {
-	payload, err := trajectory.DecodePayload[trajectory.DelegationReturn](event)
+func delegationReturnInvariants(current *state.State, event *ledger.Event) []Finding {
+	payload, err := ledger.DecodePayload[ledger.DelegationReturn](event)
 	if err != nil || len(payload.Consumed) == 0 {
 		return nil
 	}
 	granted := map[string]bool{}
 	for _, capability := range current.Capabilities {
-		if capability.Delegated && capability.ChildTrajectory == payload.ChildTrajectory {
+		if capability.Delegated && capability.ChildInstance == payload.ChildInstance {
 			granted[capability.ID] = true
 		}
 	}
@@ -226,9 +175,9 @@ func delegationReturnInvariants(current *state.State, event *trajectory.Event) [
 	return nil
 }
 
-func attributionInvariants(current *state.State, event *trajectory.Event) []Finding {
-	payload, err := trajectory.DecodePayload[trajectory.ActionExecuted](event)
-	if err != nil || payload.ActionType != trajectory.ActionTool {
+func attributionInvariants(current *state.State, event *ledger.Event) []Finding {
+	payload, err := ledger.DecodePayload[ledger.ActionExecuted](event)
+	if err != nil || payload.ActionType != ledger.ActionTool {
 		return nil
 	}
 	action, found := current.Actions[payload.ActionID]
@@ -257,7 +206,7 @@ func approvalFor(current *state.State, invocation string, at time.Time) string {
 	return ""
 }
 
-func invariantFinding(threat Threat, event *trajectory.Event, segments []string, control, detail string) Finding {
+func invariantFinding(threat Threat, event *ledger.Event, segments []string, control, detail string) Finding {
 	finding := Finding{
 		Code: threat.Code, Severity: threat.Severity, Confidence: 1,
 		Origin: observation.OriginEnvironment, Trust: TrustOf(observation.OriginEnvironment), Sink: observation.SinkNone,

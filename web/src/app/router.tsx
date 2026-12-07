@@ -39,14 +39,9 @@ const OverviewPage = lazyRouteComponent(
   'OverviewPage',
 );
 const CallsPage = lazyRouteComponent(() => import('../features/calls/CallsPage'), 'CallsPage');
-const TrajectoriesPage = lazyRouteComponent(
-  () => import('../features/trajectories/TrajectoriesPage'),
-  'TrajectoriesPage',
-);
-const TrajectoryPage = lazyRouteComponent(
-  () => import('../features/trajectories/TrajectoryPage'),
-  'TrajectoryPage',
-);
+const TasksPage = lazyRouteComponent(() => import('../features/tasks/TasksPage'), 'TasksPage');
+const TaskPage = lazyRouteComponent(() => import('../features/tasks/TaskPage'), 'TaskPage');
+const AgentsPage = lazyRouteComponent(() => import('../features/agents/AgentsPage'), 'AgentsPage');
 const MonitorPage = lazyRouteComponent(
   () => import('../features/monitor/MonitorPage'),
   'MonitorPage',
@@ -168,10 +163,10 @@ const callsRoute = createRoute({
   component: CallsPage,
 });
 
-const trajectoryRoute = createRoute({
+const taskRoute = createRoute({
   getParentRoute: () => projectRoute,
-  path: 'trajectories/$trajectoryId',
-  component: TrajectoryPage,
+  path: 'tasks/$taskId',
+  component: TaskPage,
 });
 
 const adminRoute = createRoute({
@@ -201,10 +196,15 @@ const routeTree = rootRoute.addChildren([
         callsRoute,
         createRoute({
           getParentRoute: () => projectRoute,
-          path: 'trajectories',
-          component: TrajectoriesPage,
+          path: 'tasks',
+          component: TasksPage,
         }),
-        trajectoryRoute,
+        taskRoute,
+        createRoute({
+          getParentRoute: () => projectRoute,
+          path: 'agents',
+          component: AgentsPage,
+        }),
         createRoute({
           getParentRoute: () => projectRoute,
           path: 'activity',

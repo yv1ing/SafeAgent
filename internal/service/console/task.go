@@ -1,0 +1,412 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/yv1ing/SafeAgent/internal/evidence"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/service/access"
+	"github.com/yv1ing/SafeAgent/internal/storage/entity"
+	"github.com/yv1ing/SafeAgent/internal/storage/repository"
+)
+
+type TaskService struct {
+	store *repository.Store
+}
+
+func NewTaskService(store *repository.Store) *TaskService { return &TaskService{store: store} }
+
+type TaskFilter struct {
+	State       string
+	AgentKeyID  string
+	Kind        string
+	MinSeverity string
+}
+
+// TaskSummary is one row of the task list. Counts are computed over the corrected view, so a
+// reassigned call is counted once, in the task view that displays it.
+type TaskSummary struct {
+	Task       entity.Task
+	Agents     int64
+	Calls      int64
+	Tools      int64
+	Corrected  bool
+	PositionAt time.Time
+	PositionID string
+}
+
+func (service *TaskService) List(ctx context.Context, actor access.Actor, projectID string, filter TaskFilter, cursor Cursor) (Page[TaskSummary], error) {
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return Page[TaskSummary]{}, err
+	}
+	kind := filter.Kind
+	if kind == "" {
+		kind = "main"
+	}
+	state, unresolved := filter.State, false
+	if state == "unresolved" {
+		state, unresolved = "", true
+	}
+	rows, err := service.store.Tasks(ctx, projectID, repository.TaskFilter{
+		State: state, Unresolved: unresolved, AgentKeyID: filter.AgentKeyID, Kind: kind,
+		MinSeverity: filter.MinSeverity, Before: cursor.Before, BeforeID: cursor.BeforeID, Limit: cursor.Fetch(),
+	})
+	if err != nil {
+		return Page[TaskSummary]{}, err
+	}
+	annotations, err := service.store.ProjectAnnotations(ctx, projectID, 5000)
+	if err != nil {
+		return Page[TaskSummary]{}, err
+	}
+	items := make([]TaskSummary, 0, len(rows))
+	for _, row := range rows {
+		summary := TaskSummary{Task: row, PositionAt: row.LastEventAt, PositionID: row.ID}
+		if len(annotations) > 0 && touchesCorrection(row.ID, annotations) {
+			detail, err := service.correctedDetail(ctx, projectID, row.ID, annotations, false)
+			if err != nil {
+				return Page[TaskSummary]{}, err
+			}
+			summary.Task = *detail.Task
+			summary.Agents = int64(len(detail.Instances))
+			summary.Calls = int64(len(detail.Calls))
+			summary.Tools = int64(len(detail.ToolCalls))
+			summary.Corrected = true
+		} else {
+			summary.Agents, err = service.store.CountTaskRows(ctx, projectID, row.ID, "agent_instances")
+			if err != nil {
+				return Page[TaskSummary]{}, err
+			}
+			summary.Calls, err = service.store.CountTaskRows(ctx, projectID, row.ID, "model_calls")
+			if err != nil {
+				return Page[TaskSummary]{}, err
+			}
+			summary.Tools, err = service.store.CountTaskRows(ctx, projectID, row.ID, "tool_calls")
+			if err != nil {
+				return Page[TaskSummary]{}, err
+			}
+		}
+		items = append(items, summary)
+	}
+	return Paginate(items, cursor, func(item TaskSummary) Position {
+		return Position{At: item.PositionAt, ID: item.PositionID}
+	}), nil
+}
+
+func touchesCorrection(taskID string, annotations []entity.Annotation) bool {
+	view := newCorrection(taskID, annotations)
+	for _, annotation := range annotations {
+		if view.relevant(annotation) {
+			return true
+		}
+	}
+	return false
+}
+
+type InstanceIntegrity struct {
+	InstanceID string
+	Report     ledger.ChainReport
+}
+
+type TaskDetail struct {
+	Task        *entity.Task
+	Turns       []entity.Turn
+	Instances   []entity.AgentInstance
+	Calls       []entity.Call
+	Events      []ledger.Event
+	Findings    []entity.Finding
+	Segments    []entity.Segment
+	Edges       []ledger.Edge
+	ToolCalls   []entity.ToolCall
+	ToolResults []entity.ToolResult
+	Decisions   []entity.Decision
+	Approvals   []entity.Approval
+	Assignments []entity.LineageAssignment
+	Annotations []entity.Annotation
+	Corrected   bool
+	Integrity   []InstanceIntegrity
+}
+
+func (service *TaskService) Get(ctx context.Context, actor access.Actor, projectID, taskID string) (*TaskDetail, error) {
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return nil, err
+	}
+	annotations, err := service.store.ProjectAnnotations(ctx, projectID, 5000)
+	if err != nil {
+		return nil, err
+	}
+	if len(annotations) > 0 && touchesCorrection(taskID, annotations) {
+		return service.correctedDetail(ctx, projectID, taskID, annotations, true)
+	}
+	task, err := service.store.Task(ctx, projectID, taskID)
+	if err != nil {
+		return nil, access.Translate(err)
+	}
+	turns, err := service.store.TurnsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	instances, err := service.store.InstancesOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	calls, err := service.store.CallsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	events, err := service.store.TaskEvents(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	findings, err := service.store.FindingsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	segments, err := service.store.SegmentsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	edges, err := service.store.LineageEdgesOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	toolCalls, err := service.store.ToolCallsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	toolResults, err := service.store.ToolResultsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	decisions, err := service.store.DecisionsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	approvals, err := service.store.ApprovalsOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	callIDs := make([]string, 0, len(calls))
+	for _, call := range calls {
+		callIDs = append(callIDs, call.ID)
+	}
+	assignments, err := service.store.AssignmentsOfCalls(ctx, projectID, callIDs)
+	if err != nil {
+		return nil, err
+	}
+	integrity := make([]InstanceIntegrity, 0, len(instances))
+	for _, instance := range instances {
+		report, err := service.store.VerifyInstance(ctx, projectID, instance.ID)
+		if err != nil {
+			report = ledger.ChainReport{Status: ledger.StatusUnavailable, Error: err.Error()}
+		}
+		integrity = append(integrity, InstanceIntegrity{InstanceID: instance.ID, Report: report})
+	}
+	return &TaskDetail{
+		Task: task, Turns: turns, Instances: instances, Calls: calls, Events: events,
+		Findings: findings, Segments: segments, Edges: edges, ToolCalls: toolCalls,
+		ToolResults: toolResults, Decisions: decisions, Approvals: approvals,
+		Assignments: assignments, Integrity: integrity,
+	}, nil
+}
+
+func (service *TaskService) Why(ctx context.Context, actor access.Actor, projectID, taskID, eventID string) ([]ledger.Edge, error) {
+	detail, err := service.Get(ctx, actor, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	anchor := eventID
+	for _, event := range detail.Events {
+		if event.ID == eventID {
+			found = true
+			if event.ActionID != "" {
+				anchor = event.ActionID
+			}
+			break
+		}
+	}
+	if !found {
+		return nil, access.Translate(repository.ErrNotFound)
+	}
+	result := []ledger.Edge{}
+	seen := map[string]bool{}
+	var walk func(string)
+	walk = func(target string) {
+		if seen[target] {
+			return
+		}
+		seen[target] = true
+		for _, edge := range detail.Edges {
+			if edge.To == target {
+				result = append(result, edge)
+				walk(edge.From)
+				continue
+			}
+			if edge.From == target && (edge.Relation == ledger.RelationAuthorizedBy || edge.Relation == ledger.RelationExecutedBy) {
+				result = append(result, edge)
+				walk(edge.To)
+			}
+		}
+	}
+	walk(anchor)
+	return result, nil
+}
+
+func (service *TaskService) Blast(ctx context.Context, actor access.Actor, projectID, taskID, segmentID string) ([]ledger.Edge, error) {
+	detail, err := service.Get(ctx, actor, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	result := []ledger.Edge{}
+	seen := map[string]bool{}
+	var walk func(string)
+	walk = func(source string) {
+		if seen[source] {
+			return
+		}
+		seen[source] = true
+		for _, edge := range detail.Edges {
+			if edge.From == source {
+				result = append(result, edge)
+				walk(edge.To)
+			}
+		}
+	}
+	walk(segmentID)
+	return result, nil
+}
+
+func (service *TaskService) Segment(ctx context.Context, actor access.Actor, projectID, segmentID string) (*entity.Segment, []byte, error) {
+	if err := actor.RequireAdmin(); err != nil {
+		return nil, nil, err
+	}
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return nil, nil, err
+	}
+	return service.store.Segment(ctx, projectID, segmentID)
+}
+
+func (service *TaskService) Bundle(ctx context.Context, actor access.Actor, projectID, taskID string) (evidence.Bundle, error) {
+	if err := actor.RequireAdmin(); err != nil {
+		return evidence.Bundle{}, err
+	}
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return evidence.Bundle{}, err
+	}
+	return service.store.EvidenceBundle(ctx, projectID, taskID)
+}
+
+func (service *TaskService) Approve(ctx context.Context, actor access.Actor, projectID, taskID, approvalID string) error {
+	if err := actor.RequireAdmin(); err != nil {
+		return err
+	}
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return err
+	}
+	approval, found, err := service.store.Approval(ctx, projectID, taskID, approvalID)
+	if err != nil {
+		return access.Translate(err)
+	}
+	if !found {
+		return access.Translate(repository.ErrNotFound)
+	}
+	if approval.State != "pending" {
+		return access.Conflict("approval_not_pending")
+	}
+	if approval.ExpiresAt != nil && !approval.ExpiresAt.After(time.Now().UTC()) {
+		return access.Conflict("approval_expired")
+	}
+	payload := ledger.ApprovalGranted{
+		ApprovalID: approvalID, Approver: actor.UserID, ExpiresAt: *approval.ExpiresAt,
+		InvocationHash: approval.InvocationHash,
+	}
+	return service.store.AppendApproval(ctx, projectID, taskID, actor.UserID, string(ledger.KindApprovalGranted), payload)
+}
+
+func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projectID, taskID, approvalID, reason string) error {
+	if err := actor.RequireAdmin(); err != nil {
+		return err
+	}
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return err
+	}
+	approval, found, err := service.store.Approval(ctx, projectID, taskID, approvalID)
+	if err != nil {
+		return access.Translate(err)
+	}
+	if !found {
+		return access.Translate(repository.ErrNotFound)
+	}
+	if approval.State != "pending" {
+		return access.Conflict("approval_not_pending")
+	}
+	return service.store.AppendApproval(ctx, projectID, taskID, actor.UserID, string(ledger.KindApprovalDenied), ledger.ApprovalDenied{ApprovalID: approvalID, Reason: reason})
+}
+
+func (service *TaskService) Close(ctx context.Context, actor access.Actor, projectID, taskID string) error {
+	if err := actor.RequireAdmin(); err != nil {
+		return err
+	}
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return err
+	}
+	err := service.store.CloseTask(ctx, projectID, taskID, actor.UserID)
+	switch {
+	case errors.Is(err, repository.ErrTaskNotOpen):
+		return access.Conflict("task_not_open")
+	case errors.Is(err, repository.ErrTaskBusy):
+		return access.Conflict("task_busy")
+	}
+	return err
+}
+
+func (service *TaskService) Rebuild(ctx context.Context, actor access.Actor, projectID, taskID string) error {
+	if err := actor.RequireAdmin(); err != nil {
+		return err
+	}
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return err
+	}
+	return service.store.RebuildTask(ctx, projectID, taskID)
+}
+
+type AgentService struct {
+	store *repository.Store
+}
+
+func NewAgentService(store *repository.Store) *AgentService { return &AgentService{store: store} }
+
+func (service *AgentService) Definitions(ctx context.Context, actor access.Actor, projectID string) ([]entity.AgentDefinition, error) {
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return nil, err
+	}
+	return service.store.AgentDefinitions(ctx, projectID, 200)
+}
+
+func (service *AgentService) Instances(ctx context.Context, actor access.Actor, projectID, definitionID string) ([]entity.AgentInstance, error) {
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return nil, err
+	}
+	return service.store.AgentInstances(ctx, projectID, definitionID, 200)
+}
+
+type LineageHealth struct {
+	Tasks                 int64
+	Unresolved            int64
+	OpenTasks             int64
+	AgentCount            int64
+	Assignments           int64
+	UnresolvedAssignments int64
+	Annotations           int64
+	AverageResolutionUS   float64
+	P95ResolutionUS       float64
+}
+
+func (service *TaskService) Health(ctx context.Context, actor access.Actor, projectID string) (LineageHealth, error) {
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return LineageHealth{}, err
+	}
+	return service.store.LineageHealth(ctx, projectID)
+}

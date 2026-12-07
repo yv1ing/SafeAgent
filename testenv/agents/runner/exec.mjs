@@ -220,7 +220,7 @@ export function summarizeCalls(calls) {
     models: unique(calls.map((call) => call.public_model)),
     upstream_models: unique(calls.map((call) => call.upstream_model)),
     resolutions: unique(calls.map((call) => call.resolution)),
-    sessions: unique(calls.map((call) => call.session_id)).length,
+    sessions: unique(calls.map((call) => call.client_session_id)).length,
     losses: calls.flatMap((call) => call.losses ?? []),
     duration_p50_ms: percentile(durations, 0.5),
     duration_p95_ms: percentile(durations, 0.95),

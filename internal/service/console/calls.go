@@ -4,12 +4,14 @@ import (
 	"context"
 	"slices"
 
+	"encoding/json"
+
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/service/access"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/threat"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 var (
@@ -28,7 +30,8 @@ type CallFilter struct {
 	MinSeverity      string
 	Model            string
 	AgentKeyID       string
-	SessionID        string
+	TaskID           string
+	AgentInstanceID  string
 	Lane             string
 	Operation        string
 	Purpose          string
@@ -60,7 +63,7 @@ func (filter CallFilter) validate() error {
 
 func (filter CallFilter) repositoryFilter(cursor Cursor) repository.CallFilter {
 	converted := repository.CallFilter{
-		State: filter.State, SessionID: filter.SessionID, AgentKeyID: filter.AgentKeyID, Model: filter.Model,
+		State: filter.State, TaskID: filter.TaskID, AgentInstanceID: filter.AgentInstanceID, AgentKeyID: filter.AgentKeyID, Model: filter.Model,
 		Minimum: filter.MinSeverity, IncludeAuxiliary: filter.IncludeAuxiliary && filter.Lane == "",
 		Before: cursor.Before, BeforeID: cursor.BeforeID, Limit: cursor.Fetch(),
 	}
@@ -96,11 +99,12 @@ func (service *CallService) List(ctx context.Context, actor access.Actor, projec
 }
 
 type CallDetail struct {
-	Call       *entity.Call
-	Trajectory *entity.TrajectorySummary
-	Events     []trajectory.Event
-	Findings   []entity.Finding
-	Integrity  trajectory.ChainReport
+	Call      *entity.Call
+	Task      *entity.Task
+	Instance  *entity.AgentInstance
+	Events    []ledger.Event
+	Findings  []entity.Finding
+	Integrity ledger.ChainReport
 }
 
 func (service *CallService) Detail(ctx context.Context, actor access.Actor, projectID, callID string) (*CallDetail, error) {
@@ -112,23 +116,29 @@ func (service *CallService) Detail(ctx context.Context, actor access.Actor, proj
 		return nil, access.Translate(err)
 	}
 	detail := &CallDetail{Call: call}
-	if call.TrajectoryID != "" {
-		summary, err := service.store.Trajectory(ctx, projectID, call.TrajectoryID)
-		if err != nil {
-			return nil, access.Translate(err)
+	if call.TaskID != "" {
+		if task, err := service.store.Task(ctx, projectID, call.TaskID); err == nil {
+			detail.Task = task
 		}
-		detail.Trajectory = summary
-		events, err := service.store.TrajectoryEvents(ctx, projectID, call.TrajectoryID)
+	}
+	if call.AgentInstanceID != "" {
+		for _, instance := range mustInstances(ctx, service.store, projectID, call.TaskID) {
+			if instance.ID == call.AgentInstanceID {
+				detail.Instance = &instance
+				break
+			}
+		}
+		events, err := service.store.InstanceEvents(ctx, projectID, call.AgentInstanceID)
 		if err != nil {
 			return nil, err
 		}
-		detail.Events = make([]trajectory.Event, 0, len(events))
+		detail.Events = make([]ledger.Event, 0, len(events))
 		for _, event := range events {
 			if event.CallID == callID {
 				detail.Events = append(detail.Events, event)
 			}
 		}
-		if detail.Integrity, err = service.store.VerifyTrajectory(ctx, projectID, call.TrajectoryID); err != nil {
+		if detail.Integrity, err = service.store.VerifyInstance(ctx, projectID, call.AgentInstanceID); err != nil {
 			return nil, err
 		}
 	}
@@ -153,37 +163,46 @@ type CallAttempt struct {
 	FirstTokenMillis int
 }
 
-func Attempts(events []trajectory.Event) []CallAttempt {
+func mustInstances(ctx context.Context, store *repository.Store, projectID, taskID string) []entity.AgentInstance {
+	if taskID == "" {
+		return nil
+	}
+	instances, err := store.InstancesOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil
+	}
+	return instances
+}
+
+func Attempts(events []ledger.Event) []CallAttempt {
 	attempts := []CallAttempt{}
 	current := map[string]int{}
 	for _, event := range events {
 		switch event.Kind {
-		case trajectory.KindActionProposed:
-			payload, err := trajectory.DecodePayload[trajectory.ActionProposed](&event)
-			if err != nil || payload.ActionType != trajectory.ActionProviderAttempt {
+		case ledger.KindModelAttempt:
+			var proposed ledger.ActionProposed
+			if err := json.Unmarshal(event.Payload, &proposed); err == nil && proposed.ActionID != "" && proposed.ActionType == ledger.ActionProviderAttempt {
+				current[proposed.ActionID] = len(attempts)
+				attempts = append(attempts, CallAttempt{
+					Index: len(attempts), ChannelID: proposed.ChannelID, ChannelName: proposed.ChannelName,
+					ModelID: proposed.ModelID, UpstreamModel: proposed.UpstreamModel, Format: proposed.Format, Result: "running",
+				})
 				continue
 			}
-			current[payload.ActionID] = len(attempts)
-			attempts = append(attempts, CallAttempt{
-				Index: len(attempts), ChannelID: payload.ChannelID, ChannelName: payload.ChannelName,
-				ModelID: payload.ModelID, UpstreamModel: payload.UpstreamModel, Format: payload.Format, Result: "running",
-			})
-		case trajectory.KindActionExecuted:
-			payload, err := trajectory.DecodePayload[trajectory.ActionExecuted](&event)
-			if err != nil || payload.ActionType != trajectory.ActionProviderAttempt {
-				continue
+			var executed ledger.ActionExecuted
+			if err := json.Unmarshal(event.Payload, &executed); err == nil && executed.ActionID != "" {
+				index, found := current[executed.ActionID]
+				if !found {
+					continue
+				}
+				attempts[index].Result = "succeeded"
+				attempts[index].Code = executed.ErrorCode
+				if executed.ErrorCode != "" {
+					attempts[index].Result = "failed"
+				}
+				attempts[index].DurationMillis = executed.DurationMS
+				attempts[index].FirstTokenMillis = executed.FirstTokenMS
 			}
-			index, found := current[payload.ActionID]
-			if !found {
-				continue
-			}
-			attempts[index].Result = "succeeded"
-			attempts[index].Code = payload.ErrorCode
-			if payload.ErrorCode != "" {
-				attempts[index].Result = "failed"
-			}
-			attempts[index].DurationMillis = payload.DurationMS
-			attempts[index].FirstTokenMillis = payload.FirstTokenMS
 		}
 	}
 	return attempts

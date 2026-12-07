@@ -38,7 +38,8 @@ func assemble(configuration config.Config, database *repository.Store, providers
 	guardService := guard.New(database)
 	online := pipeline.New(database, database.Secret, pipeline.Options{Settings: settings, Providers: providers, Selector: selector, Limiter: limit.New(nil), Veto: guardService})
 	calls := serviceconsole.NewCallService(database)
-	trajectory := serviceconsole.NewTrajectoryService(database)
+	taskService := serviceconsole.NewTaskService(database)
+	agentService := serviceconsole.NewAgentService(database)
 	services := console.Services{
 		Account:    serviceconsole.NewAccountService(database),
 		Project:    serviceconsole.NewProjectService(database),
@@ -51,7 +52,8 @@ func assemble(configuration config.Config, database *repository.Store, providers
 		Guard:      guardService,
 		Policy:     serviceconsole.NewPolicyService(database),
 		Monitor:    serviceconsole.NewMonitorService(database),
-		Trajectory: trajectory,
+		Task:       taskService,
+		Agent:      agentService,
 		Redaction:  serviceconsole.NewRedactionService(database),
 	}
 

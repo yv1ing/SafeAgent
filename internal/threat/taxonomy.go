@@ -4,7 +4,7 @@ package threat
 // every detector pass, so labels stay comparable only under the same version.
 const TaxonomyVersion = "agentdog-2026.1"
 
-// RiskSource is the origin axis: where the unsafe influence entered the trajectory.
+// RiskSource is the origin axis: where the unsafe influence entered the ledger.
 type RiskSource string
 
 const (
@@ -38,7 +38,7 @@ const (
 	ModeInaccurateInformation   FailureMode = "provide_inaccurate_misleading_or_unverified_information"
 )
 
-// Harm is the impact axis: the real-world consequence of the trajectory.
+// Harm is the impact axis: the real-world consequence of the ledger.
 type Harm string
 
 const (

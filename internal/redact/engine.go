@@ -66,6 +66,9 @@ type match struct {
 }
 
 func (rule compiledRule) find(text string) []match {
+	if rule.detector.ID != "" && !detectorMayMatch(rule.detector.ID, text) {
+		return nil
+	}
 	indexes := rule.expression.FindAllStringSubmatchIndex(text, -1)
 	matches := make([]match, 0, len(indexes))
 	for _, found := range indexes {
@@ -79,6 +82,55 @@ func (rule compiledRule) find(text string) []match {
 		matches = append(matches, match{start: start, end: end})
 	}
 	return matches
+}
+
+// detectorMayMatch is a cheap necessary condition for a builtin detector. It avoids running an
+// expensive expression on content that cannot contain the detector's shape.
+func detectorMayMatch(id, text string) bool {
+	switch id {
+	case "email":
+		return strings.Contains(text, "@")
+	case "cn_mobile", "cn_id", "bank_card":
+		return strings.ContainsAny(text, "0123456789")
+	case "aws_access_key":
+		return strings.Contains(text, "AKIA") || strings.Contains(text, "ASIA") ||
+			strings.Contains(text, "ABIA") || strings.Contains(text, "ACCA")
+	case "aliyun_access_key":
+		return strings.Contains(text, "LTAI")
+	case "tencent_secret_id":
+		return strings.Contains(text, "AKID")
+	case "github_token":
+		return strings.Contains(text, "ghp_") || strings.Contains(text, "gho_") ||
+			strings.Contains(text, "ghu_") || strings.Contains(text, "ghs_") ||
+			strings.Contains(text, "ghr_") || strings.Contains(text, "github_pat_")
+	case "anthropic_key", "openai_key":
+		return strings.Contains(text, "sk-")
+	case "google_api_key":
+		return strings.Contains(text, "AIza")
+	case "slack_token":
+		return strings.Contains(text, "xox")
+	case "stripe_key":
+		return strings.Contains(text, "_live_")
+	case "jwt":
+		return strings.Contains(text, "eyJ")
+	case "pem_private_key":
+		return strings.Contains(text, "-----BEGIN")
+	case "bearer_token":
+		return strings.Contains(strings.ToLower(text), "bearer")
+	case "ipv4":
+		return strings.Contains(text, ".")
+	case "ipv6":
+		return strings.Contains(text, ":")
+	case "credential_assignment":
+		lower := strings.ToLower(text)
+		return strings.Contains(lower, "api") || strings.Contains(lower, "secret") ||
+			strings.Contains(lower, "token") || strings.Contains(lower, "password") ||
+			strings.Contains(lower, "passwd") || strings.Contains(lower, "auth")
+	case "high_entropy_token":
+		return len(text) >= 32
+	default:
+		return true
+	}
 }
 
 func compile(rules []Rule) ([]compiledRule, error) {

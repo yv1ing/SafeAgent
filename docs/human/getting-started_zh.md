@@ -18,7 +18,7 @@ cp config.example.toml config.toml
 
 用 `openssl rand -base64 32` 生成并填写 32 字节的实例密钥，然后按下面的 Docker 或源码方式设置其余取值。
 
-> `instance_key` 必须是 32 字节的标准 base64，用于签名轨迹事件链并加密渠道凭据。密钥丢失后，已保存的凭据与轨迹链无法恢复，需要单独备份。
+> `instance_key` 必须是 32 字节的标准 base64，用于签名任务事件链并加密渠道凭据。密钥丢失后，已保存的凭据与任务链无法恢复，需要单独备份。
 
 仅在通过明文 HTTP 访问控制台时将 `secure_cookies` 设为 `false`；其他环境应使用 HTTPS，并保持默认的 `true`。
 
@@ -93,7 +93,7 @@ build/bin/safeagent -config config.toml serve
 | Anthropic Messages | `http://127.0.0.1:8080`    | `x-api-key: <key>`                  |
 | Gemini             | `http://127.0.0.1:8080`    | `x-goog-api-key: <key>`，或 `?key=` |
 
-多数客户端支持自定义基础地址，Claude Code、Codex、Gemini CLI 与普通 HTTP 客户端均可接入。可选的 `X-SafeAgent-Session` 请求头会把同一密钥下的调用归入一条轨迹。
+多数客户端支持自定义基础地址，Claude Code、Codex、Gemini CLI 与普通 HTTP 客户端均可接入。客户端不需要任何改造：网关从请求内容和客户端已有的原生标识中推断任务与 Agent 实例。
 
 ## 发送第一个请求
 
@@ -104,10 +104,10 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"public-model","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-请求会显示在项目的“调用记录”和“轨迹”页面，轨迹详情包含覆盖度、发现与事件时间线。发送包含邮箱地址的提示词可以验证脱敏：上游收到占位符，客户端收到原值，轨迹中记录一个脱敏值。
+请求会显示在项目的“调用记录”和“任务”页面，任务详情包含覆盖度、发现与事件时间线。发送包含邮箱地址的提示词可以验证脱敏：上游收到占位符，客户端收到原值，任务中记录一个脱敏值。
 
 ## 后续步骤
 
-- [架构设计](architecture_zh.md)：请求处理、协议转换、轨迹与证据。
+- [架构设计](architecture_zh.md)：请求处理、协议转换、任务与证据。
 - [同类研究](landscape_zh.md)：相关系统、论文与标准。
 - [测试评估](../../README_zh.md)：最近一次完整测试的范围与指标。

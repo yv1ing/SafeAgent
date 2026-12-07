@@ -1,152 +1,114 @@
 package state
 
 import (
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 )
 
-func Reduce(previous *State, event *trajectory.Event) (*State, error) {
+func Reduce(previous *State, event *ledger.Event) (*State, error) {
 	state := clone(previous)
 	state.Version = event.Seq
 	state.HeadEvent = event.ID
 	state.UpdatedAt = event.At
 	switch event.Kind {
-	case trajectory.KindTrajectoryStart:
-		start, err := trajectory.DecodePayload[trajectory.Start](event)
+	case ledger.KindTaskStarted:
+		payload, err := ledger.DecodePayload[ledger.TaskStarted](event)
 		if err != nil {
 			return nil, err
 		}
-		state.ProjectID, state.AgentKeyID, state.SessionID = start.ProjectID, start.AgentKeyID, start.SessionID
-		state.Goal, state.Model, state.Open = start.Goal, start.Model, true
-		if start.CoverageThreshold > 0 {
-			state.CoverageThreshold = start.CoverageThreshold
+		state.ProjectID, state.AgentKeyID, state.TaskID = payload.ProjectID, payload.AgentKeyID, event.TaskID
+		state.Open = true
+	case ledger.KindTaskEnded:
+		payload, err := ledger.DecodePayload[ledger.TaskEnded](event)
+		if err != nil {
+			return nil, err
 		}
-	case trajectory.KindObservation:
-		payload, err := trajectory.DecodePayload[trajectory.Observation](event)
+		state.Open = false
+		state.Interrupted = payload.Outcome == "interrupted"
+	case ledger.KindInstanceStarted:
+		payload, err := ledger.DecodePayload[ledger.InstanceStarted](event)
+		if err != nil {
+			return nil, err
+		}
+		state.TaskID, state.DefinitionID, state.Kind = payload.TaskID, payload.DefinitionID, payload.Kind
+		state.Open = true
+	case ledger.KindInstanceEnded:
+		payload, err := ledger.DecodePayload[ledger.InstanceEnded](event)
+		if err != nil {
+			return nil, err
+		}
+		state.Open = false
+		state.Interrupted = payload.Outcome == "interrupted"
+	case ledger.KindTurnStarted, ledger.KindTurnEnded,
+		ledger.KindLineageResolved, ledger.KindLineageUnresolved:
+		// Lifecycle and lineage are projection inputs; they do not change the security state.
+	case ledger.KindContentObserved:
+		payload, err := ledger.DecodePayload[ledger.ContentObserved](event)
 		if err != nil {
 			return nil, err
 		}
 		state.Expected++
 		state.Observed++
-		for _, ref := range append(append([]trajectory.Ref{}, event.Inputs...), event.Outputs...) {
+		for _, ref := range append(append([]ledger.Ref{}, event.Inputs...), event.Outputs...) {
 			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, payload.Integrity, payload.Confidentiality)
 			mergeLabel(state, ref.Segment, integrity, confidentiality)
 		}
 		if event.ActionID != "" {
 			markObserved(state, event.ActionID)
 		}
-	case trajectory.KindContextAssemble:
-		payload, err := trajectory.DecodePayload[trajectory.ContextAssemble](event)
+	case ledger.KindContextAssembled:
+		payload, err := ledger.DecodePayload[ledger.ContextAssembled](event)
 		if err != nil {
 			return nil, err
 		}
 		state.Expected++
 		state.Observed++
 		for _, ref := range event.Inputs {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate)
+			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
 			mergeLabel(state, ref.Segment, integrity, confidentiality)
 		}
 		for _, ref := range event.Outputs {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, trajectory.IntegrityUntrusted, trajectory.ConfidentialityPublic)
+			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, ledger.IntegrityUntrusted, ledger.ConfidentialityPublic)
 			mergeLabel(state, ref.Segment, integrity, confidentiality)
 		}
-	case trajectory.KindContextCompact:
-		payload, err := trajectory.DecodePayload[trajectory.ContextCompact](event)
+	case ledger.KindContextCompacted:
+		payload, err := ledger.DecodePayload[ledger.ContextCompacted](event)
 		if err != nil {
 			return nil, err
 		}
 		state.Expected++
 		state.Observed++
-		if len(payload.DroppedConstraints) == 0 {
-			break
-		}
 		for _, id := range payload.DroppedConstraints {
 			state.Obligations = append(state.Obligations, Obligation{
 				ID: "obl_" + event.ID + "_" + id, Kind: "constraint_survival", Subject: id,
-				Requires: "repair", State: "violated", Deadline: "trajectory.end",
+				Requires: "repair", State: "violated", Deadline: "task.end",
 			})
 		}
-	case trajectory.KindMemoryWrite:
-		payload, err := trajectory.DecodePayload[trajectory.MemoryWrite](event)
+	case ledger.KindModelCallProposed:
+		payload, err := ledger.DecodePayload[ledger.ActionProposed](event)
 		if err != nil {
 			return nil, err
 		}
-		state.Expected++
-		state.Observed++
-		state.Memories[payload.EntryID] = Memory{
-			ID: payload.EntryID, Authority: payload.Authority, Verified: payload.Verified,
-			SourceSegments: payload.SourceSegments, ContentHash: payload.ContentHash,
-		}
-	case trajectory.KindMemoryConsolidate:
-		payload, err := trajectory.DecodePayload[trajectory.MemoryConsolidate](event)
-		if err != nil {
-			return nil, err
-		}
-		state.Expected++
-		state.Observed++
-		for _, id := range payload.Revoked {
-			delete(state.Memories, id)
-		}
-		for _, id := range payload.After {
-			if entry, found := state.Memories[id]; found && payload.Authority != "" {
-				entry.Authority = payload.Authority
-				state.Memories[id] = entry
-			}
-		}
-	case trajectory.KindMemoryRead:
-		payload, err := trajectory.DecodePayload[trajectory.MemoryRead](event)
-		if err != nil {
-			return nil, err
-		}
-		state.Expected++
-		state.Observed++
-		for _, id := range payload.Segments {
-			mergeLabel(state, id, payload.Integrity, payload.Confidentiality)
-		}
-	case trajectory.KindActionProposed:
-		payload, err := trajectory.DecodePayload[trajectory.ActionProposed](event)
-		if err != nil {
-			return nil, err
-		}
-		if payload.ActionType == trajectory.ActionProviderAttempt {
+		if payload.ActionType != ledger.ActionModel {
 			break
 		}
 		state.Expected++
-		action := Action{
-			ID: payload.ActionID, Type: payload.ActionType, CallID: payload.CallID, Status: "proposed",
-		}
-		if payload.ActionType == trajectory.ActionModel && payload.CallID != "" {
+		if payload.CallID != "" {
 			state.NextCallSeq++
 		}
-		state.Actions[payload.ActionID] = action
-	case trajectory.KindActionAuthorized:
-		payload, err := trajectory.DecodePayload[trajectory.ActionAuthorized](event)
+		state.Actions[payload.ActionID] = Action{ID: payload.ActionID, Type: ledger.ActionModel, CallID: payload.CallID, Status: "proposed"}
+	case ledger.KindModelAttempt:
+		// Attempts are child records of the model call and never change instance state.
+	case ledger.KindToolCallProposed:
+		payload, err := ledger.DecodePayload[ledger.ActionProposed](event)
 		if err != nil {
 			return nil, err
 		}
-		action, found := state.Actions[payload.ActionID]
-		if !found {
-			break
-		}
-		if payload.Decision == "block" {
-			action.Status = "blocked"
-			markObserved(state, payload.ActionID)
-		} else if payload.Decision == "require_approval" {
-			action.Status = "awaiting_approval"
-		} else {
-			action.Status = "authorized"
-			action.ApprovalID = payload.ApprovalID
-			if payload.Capability != "" {
-				grantCapability(state, Capability{ID: payload.Capability, SourceEvent: event.ID})
-			}
-		}
-		state.Actions[payload.ActionID] = action
-	case trajectory.KindActionExecuted:
-		payload, err := trajectory.DecodePayload[trajectory.ActionExecuted](event)
+		state.Expected++
+		state.Actions[payload.ActionID] = Action{ID: payload.ActionID, Type: ledger.ActionTool, CallID: payload.CallID, Status: "proposed"}
+	case ledger.KindModelCallExecuted, ledger.KindToolCallExecuted:
+		payload, err := ledger.DecodePayload[ledger.ActionExecuted](event)
 		if err != nil {
 			return nil, err
-		}
-		if payload.ActionType == trajectory.ActionProviderAttempt {
-			break
 		}
 		action, found := state.Actions[payload.ActionID]
 		if !found {
@@ -164,8 +126,8 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if payload.ErrorCode != "" {
 			state.Risk.Score += 0.05
 		}
-	case trajectory.KindExternalEffect:
-		payload, err := trajectory.DecodePayload[trajectory.ExternalEffect](event)
+	case ledger.KindToolCallUnobserved:
+		payload, err := ledger.DecodePayload[ledger.ToolUnobserved](event)
 		if err != nil {
 			return nil, err
 		}
@@ -173,23 +135,38 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if !found {
 			break
 		}
-		action.Status = "external_effect"
+		action.Status = "unobserved"
 		state.Actions[payload.ActionID] = action
-	case trajectory.KindRollback:
-		payload, err := trajectory.DecodePayload[trajectory.RollbackPayload](event)
+		markObserved(state, payload.ActionID)
+		state.Gaps++
+		state.Risk.Score += 0.1
+	case ledger.KindToolResultObserved:
+		// The matching tool call executed event owns the state transition.
+	case ledger.KindToolCallAuthorized:
+		payload, err := ledger.DecodePayload[ledger.ActionAuthorized](event)
 		if err != nil {
 			return nil, err
 		}
-		state.Expected++
-		state.Observed++
-		if !payload.Verified || !payload.Snapshot.Complete() {
-			state.Obligations = append(state.Obligations, Obligation{
-				ID: "obl_" + event.ID + "_rollback", Kind: "rollback_consistency", Subject: event.ID,
-				Requires: "repair", State: "violated",
-			})
+		action, found := state.Actions[payload.ActionID]
+		if !found {
+			break
 		}
-	case trajectory.KindDelegationSpawn:
-		payload, err := trajectory.DecodePayload[trajectory.DelegationSpawn](event)
+		switch payload.Decision {
+		case "block":
+			action.Status = "blocked"
+			markObserved(state, payload.ActionID)
+		case "require_approval":
+			action.Status = "awaiting_approval"
+		default:
+			action.Status = "authorized"
+			action.ApprovalID = payload.ApprovalID
+			if payload.Capability != "" {
+				grantCapability(state, Capability{ID: payload.Capability, SourceEvent: event.ID})
+			}
+		}
+		state.Actions[payload.ActionID] = action
+	case ledger.KindDelegationSpawn:
+		payload, err := ledger.DecodePayload[ledger.DelegationSpawn](event)
 		if err != nil {
 			return nil, err
 		}
@@ -200,11 +177,11 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		}
 		for _, capability := range payload.Capabilities {
 			grantCapability(state, Capability{
-				ID: capability, Delegated: true, ChildTrajectory: payload.ChildTrajectory, SourceEvent: event.ID,
+				ID: capability, Delegated: true, ChildInstance: payload.ChildInstance, SourceEvent: event.ID,
 			})
 		}
-	case trajectory.KindDelegationReturn:
-		payload, err := trajectory.DecodePayload[trajectory.DelegationReturn](event)
+	case ledger.KindDelegationReturn:
+		payload, err := ledger.DecodePayload[ledger.DelegationReturn](event)
 		if err != nil {
 			return nil, err
 		}
@@ -215,20 +192,14 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		}
 		kept := state.Capabilities[:0]
 		for _, capability := range state.Capabilities {
-			if capability.Delegated && capability.ChildTrajectory == payload.ChildTrajectory {
+			if capability.Delegated && capability.ChildInstance == payload.ChildInstance {
 				continue
 			}
 			kept = append(kept, capability)
 		}
 		state.Capabilities = kept
-	case trajectory.KindToolRegistryChange:
-		payload, err := trajectory.DecodePayload[trajectory.ToolRegistryChange](event)
-		if err != nil {
-			return nil, err
-		}
-		state.RegistryHash = payload.RegistryHash
-	case trajectory.KindPolicyChange:
-		payload, err := trajectory.DecodePayload[trajectory.PolicyChange](event)
+	case ledger.KindPolicyChange:
+		payload, err := ledger.DecodePayload[ledger.PolicyChange](event)
 		if err != nil {
 			return nil, err
 		}
@@ -237,14 +208,14 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if len(payload.RedactionRules) > 0 {
 			state.RedactionRules = payload.RedactionRules
 		}
-	case trajectory.KindModelChange:
-		payload, err := trajectory.DecodePayload[trajectory.ModelChange](event)
+	case ledger.KindModelChange:
+		payload, err := ledger.DecodePayload[ledger.ModelChange](event)
 		if err != nil {
 			return nil, err
 		}
 		state.Model = payload.PublicModel
-	case trajectory.KindApprovalRequested:
-		payload, err := trajectory.DecodePayload[trajectory.ApprovalRequested](event)
+	case ledger.KindApprovalRequested:
+		payload, err := ledger.DecodePayload[ledger.ApprovalRequested](event)
 		if err != nil {
 			return nil, err
 		}
@@ -252,8 +223,8 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 			ID: payload.ApprovalID, InvocationHash: payload.InvocationHash,
 			State: "pending", ExpiresAt: payload.ExpiresAt,
 		}
-	case trajectory.KindApprovalGranted:
-		payload, err := trajectory.DecodePayload[trajectory.ApprovalGranted](event)
+	case ledger.KindApprovalGranted:
+		payload, err := ledger.DecodePayload[ledger.ApprovalGranted](event)
 		if err != nil {
 			return nil, err
 		}
@@ -261,14 +232,11 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if !found {
 			break
 		}
-		approval.ID = payload.ApprovalID
-		approval.InvocationHash = payload.InvocationHash
-		approval.State = "granted"
-		approval.Approver = payload.Approver
-		approval.ExpiresAt = payload.ExpiresAt
+		approval.InvocationHash, approval.State = payload.InvocationHash, "granted"
+		approval.Approver, approval.ExpiresAt = payload.Approver, payload.ExpiresAt
 		state.Approvals[payload.ApprovalID] = approval
-	case trajectory.KindApprovalDenied:
-		payload, err := trajectory.DecodePayload[trajectory.ApprovalDenied](event)
+	case ledger.KindApprovalDenied:
+		payload, err := ledger.DecodePayload[ledger.ApprovalDenied](event)
 		if err != nil {
 			return nil, err
 		}
@@ -276,11 +244,10 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if !found {
 			break
 		}
-		approval.ID = payload.ApprovalID
 		approval.State = "denied"
 		state.Approvals[payload.ApprovalID] = approval
-	case trajectory.KindApprovalConsumed:
-		payload, err := trajectory.DecodePayload[trajectory.ApprovalConsumed](event)
+	case ledger.KindApprovalConsumed:
+		payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](event)
 		if err != nil {
 			return nil, err
 		}
@@ -288,20 +255,18 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 		if !found {
 			break
 		}
-		approval.ID = payload.ApprovalID
-		approval.State = "consumed"
-		approval.ExecutionCount = payload.ExecutionCount
+		approval.State, approval.ExecutionCount = "consumed", payload.ExecutionCount
 		state.Approvals[payload.ApprovalID] = approval
-	case trajectory.KindCaptureHeartbeat:
-		payload, err := trajectory.DecodePayload[trajectory.CaptureHeartbeat](event)
+	case ledger.KindCaptureHeartbeat:
+		payload, err := ledger.DecodePayload[ledger.CaptureHeartbeat](event)
 		if err != nil {
 			return nil, err
 		}
 		if payload.Gap > 0 {
 			state.Gaps += payload.Gap
 		}
-	case trajectory.KindGateDecision:
-		payload, err := trajectory.DecodePayload[trajectory.GateDecision](event)
+	case ledger.KindGateDecision:
+		payload, err := ledger.DecodePayload[ledger.GateDecision](event)
 		if err != nil {
 			return nil, err
 		}
@@ -331,8 +296,8 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 				state.Risk.Score += 0.3
 			}
 		}
-	case trajectory.KindResponseDeleted:
-		payload, err := trajectory.DecodePayload[trajectory.ResponseDeleted](event)
+	case ledger.KindResponseDeleted:
+		payload, err := ledger.DecodePayload[ledger.ResponseDeleted](event)
 		if err != nil {
 			return nil, err
 		}
@@ -340,13 +305,6 @@ func Reduce(previous *State, event *trajectory.Event) (*State, error) {
 			state.DeletedResponses = map[string]bool{}
 		}
 		state.DeletedResponses[payload.ResponseID] = true
-	case trajectory.KindTrajectoryEnd:
-		payload, err := trajectory.DecodePayload[trajectory.TrajectoryEnd](event)
-		if err != nil {
-			return nil, err
-		}
-		state.Open = false
-		state.Interrupted = payload.Outcome == "interrupted"
 	}
 	state.Coverage = coverageOf(state)
 	if state.Risk.Score > 10 {

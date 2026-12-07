@@ -55,17 +55,17 @@ export function CallFilterBar({
     const timer = setTimeout(() => onChange({ ...filters, model: next }), debounceMilliseconds);
     return () => clearTimeout(timer);
   }, [model, filters, onChange]);
-  const chips = filters.session_id
+  const chips = filters.task_id
     ? [
         {
-          key: 'session',
+          key: 'task',
           label: (
             <>
-              {t.calls.session}: <span className="font-mono">{shortId(filters.session_id)}</span>
+              {t.calls.task}: <span className="font-mono">{shortId(filters.task_id)}</span>
             </>
           ),
-          removeLabel: `${t.common.clearFilters}: ${t.calls.session}`,
-          onRemove: () => onChange({ ...filters, session_id: undefined }),
+          removeLabel: `${t.common.clearFilters}: ${t.calls.task}`,
+          onRemove: () => onChange({ ...filters, task_id: undefined }),
         },
       ]
     : [];

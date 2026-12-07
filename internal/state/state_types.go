@@ -1,13 +1,13 @@
-// Package state reduces a trajectory event log into the materialised security state: labels,
-// capabilities, obligations, approvals, actions and coverage.
-
+// Package state reduces one agent instance event chain into the materialised security state:
+// labels, capabilities, obligations, approvals, actions and coverage. Task-level values are
+// aggregated from instance states by the projection, never stored here.
 package state
 
 import (
 	"encoding/json"
 	"time"
 
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 )
 
 type Label struct {
@@ -16,10 +16,10 @@ type Label struct {
 }
 
 type Capability struct {
-	ID              string `json:"id"`
-	Delegated       bool   `json:"delegated,omitempty"`
-	ChildTrajectory string `json:"child_trajectory,omitempty"`
-	SourceEvent     string `json:"source_event,omitempty"`
+	ID            string `json:"id"`
+	Delegated     bool   `json:"delegated,omitempty"`
+	ChildInstance string `json:"child_instance,omitempty"`
+	SourceEvent   string `json:"source_event,omitempty"`
 }
 
 type Obligation struct {
@@ -41,20 +41,12 @@ type Approval struct {
 }
 
 type Action struct {
-	ID         string                `json:"id"`
-	Type       trajectory.ActionType `json:"type"`
-	CallID     string                `json:"call_id,omitempty"`
-	Status     string                `json:"status"`
-	ApprovalID string                `json:"approval_id,omitempty"`
-	Observed   bool                  `json:"observed,omitempty"`
-}
-
-type Memory struct {
-	ID             string   `json:"id"`
-	Authority      string   `json:"authority"`
-	Verified       bool     `json:"verified"`
-	SourceSegments []string `json:"source_segments,omitempty"`
-	ContentHash    string   `json:"content_hash,omitempty"`
+	ID         string            `json:"id"`
+	Type       ledger.ActionType `json:"type"`
+	CallID     string            `json:"call_id,omitempty"`
+	Status     string            `json:"status"`
+	ApprovalID string            `json:"approval_id,omitempty"`
+	Observed   bool              `json:"observed,omitempty"`
 }
 
 type Risk struct {
@@ -63,11 +55,12 @@ type Risk struct {
 }
 
 type State struct {
-	TrajectoryID      string              `json:"trajectory_id"`
+	InstanceID        string              `json:"agent_instance_id"`
+	TaskID            string              `json:"task_id"`
 	ProjectID         string              `json:"project_id"`
 	AgentKeyID        string              `json:"agent_key_id"`
-	SessionID         string              `json:"session_id,omitempty"`
-	Goal              string              `json:"goal,omitempty"`
+	DefinitionID      string              `json:"definition_id,omitempty"`
+	Kind              string              `json:"kind,omitempty"`
 	Version           int64               `json:"version"`
 	HeadEvent         string              `json:"head_event"`
 	Open              bool                `json:"open"`
@@ -78,13 +71,11 @@ type State struct {
 	Obligations       []Obligation        `json:"obligations"`
 	Approvals         map[string]Approval `json:"approvals"`
 	Actions           map[string]Action   `json:"actions"`
-	Memories          map[string]Memory   `json:"memories"`
 	Risk              Risk                `json:"risk"`
 	Coverage          float64             `json:"coverage"`
 	Expected          int64               `json:"expected_boundaries"`
 	Observed          int64               `json:"observed_boundaries"`
 	Gaps              int64               `json:"capture_gaps"`
-	RegistryHash      string              `json:"registry_hash,omitempty"`
 	DeletedResponses  map[string]bool     `json:"deleted_responses,omitempty"`
 	PolicyVersion     int64               `json:"policy_version,omitempty"`
 	PolicyHash        string              `json:"policy_hash,omitempty"`
@@ -96,14 +87,11 @@ type State struct {
 	UpdatedAt         time.Time           `json:"updated_at,omitempty"`
 }
 
-func New(trajectoryID, projectID string) *State {
+func New(instanceID, taskID, projectID string) *State {
 	return &State{
-		TrajectoryID: trajectoryID, ProjectID: projectID, Open: true,
+		InstanceID: instanceID, TaskID: taskID, ProjectID: projectID, Open: true,
 		CoverageThreshold: 0.9, Coverage: 1,
 		Labels: map[string]Label{}, Approvals: map[string]Approval{},
-		Actions: map[string]Action{}, Memories: map[string]Memory{}, DeletedResponses: map[string]bool{},
+		Actions: map[string]Action{}, DeletedResponses: map[string]bool{},
 	}
 }
-
-// Reduce applies one event. The reducer is deterministic: the same range always produces the same
-// state, so rebuilding projections is safe.

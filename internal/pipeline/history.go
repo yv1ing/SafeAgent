@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 type storedExchange struct {
@@ -19,7 +19,7 @@ type storedExchange struct {
 }
 
 // conversation loads the calls of one conversation, oldest first, from the canonical request and
-// response segments referenced by their trajectory events.
+// response segments referenced by their instance events.
 func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]adapter.Ancestor, bool, error) {
 	chain, err := pipeline.repository.CallChain(ctx, callID)
 	if err != nil {
@@ -41,12 +41,12 @@ func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]ad
 	for index := range events {
 		event := &events[index]
 		switch event.Kind {
-		case trajectory.KindActionProposed:
-			proposed, err := trajectory.DecodePayload[trajectory.ActionProposed](event)
-			if err != nil || proposed.ActionType != trajectory.ActionModel || proposed.RequestSegment == "" {
+		case ledger.KindModelCallProposed:
+			proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
+			if err != nil || proposed.ActionType != ledger.ActionModel || proposed.RequestSegment == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.TrajectoryID, proposed.RequestSegment)
+			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, proposed.RequestSegment)
 			if err != nil {
 				continue
 			}
@@ -57,12 +57,12 @@ func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]ad
 			exchange := exchanges[event.CallID]
 			exchange.Request = request
 			exchanges[event.CallID] = exchange
-		case trajectory.KindActionExecuted:
-			executed, err := trajectory.DecodePayload[trajectory.ActionExecuted](event)
-			if err != nil || executed.ActionType != trajectory.ActionModel || executed.ResponseSegment == "" {
+		case ledger.KindModelCallExecuted:
+			executed, err := ledger.DecodePayload[ledger.ActionExecuted](event)
+			if err != nil || executed.ActionType != ledger.ActionModel || executed.ResponseSegment == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.TrajectoryID, executed.ResponseSegment)
+			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, executed.ResponseSegment)
 			if err != nil {
 				continue
 			}
@@ -148,14 +148,14 @@ func (pipeline *Pipeline) parentSettings(ctx context.Context, callID string) (*m
 	}
 	for index := len(events) - 1; index >= 0; index-- {
 		event := &events[index]
-		if event.Kind != trajectory.KindActionProposed {
+		if event.Kind != ledger.KindModelCallProposed {
 			continue
 		}
-		proposed, err := trajectory.DecodePayload[trajectory.ActionProposed](event)
+		proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
 		if err != nil || proposed.RequestSegment == "" {
 			continue
 		}
-		payload, _, err := pipeline.repository.SegmentContent(ctx, event.TrajectoryID, proposed.RequestSegment)
+		payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, proposed.RequestSegment)
 		if err != nil {
 			continue
 		}
@@ -168,22 +168,22 @@ func (pipeline *Pipeline) parentSettings(ctx context.Context, callID string) (*m
 	return nil, false
 }
 
-func (pipeline *Pipeline) link(ctx context.Context, identity *Identity, request *model.Request) (*entity.Call, []observation.Locator, int, string) {
+func (pipeline *Pipeline) link(ctx context.Context, identity *Identity, request *model.Request) (*entity.Call, []observation.Locator, int) {
 	if id := latestToolResult(request); id != "" {
 		if found, err := pipeline.repository.CallByToolCall(ctx, identity.Project.ID, identity.AgentKey.ID, id); err == nil {
 			if history, origins, truncated, err := pipeline.historyOf(ctx, found.ID); err == nil && !truncated && model.RepeatsPrefix(request.Items, history) {
-				return found, origins, len(history), "tool_call"
+				return found, origins, len(history)
 			}
 		}
 	}
 	if prefix := model.HistoryPrefix(pipeline.secret, request.Items); prefix != "" {
 		if found, err := pipeline.repository.CallByConversationHash(ctx, identity.AgentKey.ID, prefix); err == nil {
 			if history, origins, truncated, err := pipeline.historyOf(ctx, found.ID); err == nil && !truncated && model.RepeatsPrefix(request.Items, history) {
-				return found, origins, len(history), "conversation_prefix"
+				return found, origins, len(history)
 			}
 		}
 	}
-	return nil, nil, 0, ""
+	return nil, nil, 0
 }
 
 func latestToolResult(request *model.Request) string {
@@ -205,12 +205,12 @@ func (pipeline *Pipeline) storedExchange(ctx context.Context, identity *Identity
 	for index := range events {
 		event := &events[index]
 		switch event.Kind {
-		case trajectory.KindActionProposed:
-			proposed, err := trajectory.DecodePayload[trajectory.ActionProposed](event)
+		case ledger.KindModelCallProposed:
+			proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
 			if err != nil || proposed.RequestSegment == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.TrajectoryID, proposed.RequestSegment)
+			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, proposed.RequestSegment)
 			if err != nil {
 				continue
 			}
@@ -218,12 +218,12 @@ func (pipeline *Pipeline) storedExchange(ctx context.Context, identity *Identity
 			if err := json.Unmarshal(payload, exchange.Request); err != nil {
 				exchange.Request = nil
 			}
-		case trajectory.KindActionExecuted:
-			executed, err := trajectory.DecodePayload[trajectory.ActionExecuted](event)
+		case ledger.KindModelCallExecuted:
+			executed, err := ledger.DecodePayload[ledger.ActionExecuted](event)
 			if err != nil || executed.ResponseSegment == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.TrajectoryID, executed.ResponseSegment)
+			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, executed.ResponseSegment)
 			if err != nil {
 				continue
 			}

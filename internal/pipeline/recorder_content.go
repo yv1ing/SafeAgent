@@ -5,15 +5,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 func (recorder *Recorder) segment(eventID string, content []byte, mediaType, integrity, confidentiality string) string {
 	if len(content) == 0 {
 		return ""
 	}
-	id := trajectory.ContentHash(content)
+	id := ledger.ContentHash(content)
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	if existing, found := recorder.segments[id]; found {
@@ -26,11 +26,12 @@ func (recorder *Recorder) segment(eventID string, content []byte, mediaType, int
 		recorder.segments[id] = existing
 		return id
 	}
-	recorder.segments[id] = trajectory.Segment{
-		ID: id, TrajectoryID: recorder.trajectoryID, MediaType: mediaType, BytesRef: id, Size: int64(len(content)),
+	recorder.segments[id] = ledger.Segment{
+		ID: id, ProjectID: recorder.call.ProjectID, TaskID: recorder.taskID, InstanceID: recorder.instanceID,
+		MediaType: mediaType, BytesRef: id, Size: int64(len(content)),
 		Integrity: integrity, Confidentiality: confidentiality, SourceEvent: eventID, CreatedAt: time.Now().UTC(),
 	}
-	recorder.blobs[id] = trajectory.Blob{Hash: id, Bytes: content, MediaType: mediaType, CreatedAt: time.Now().UTC()}
+	recorder.blobs[id] = ledger.Blob{Hash: id, Bytes: content, MediaType: mediaType, CreatedAt: time.Now().UTC()}
 	return id
 }
 
@@ -42,42 +43,46 @@ func (recorder *Recorder) toolAction(toolCallID string) string {
 	return "act_tool_" + recorder.call.ID + "_" + toolCallID
 }
 
-func captureFor(boundary trajectory.Boundary) trajectory.Capture {
-	return trajectory.Capture{Recorder: "gateway", Placement: "gateway", Coverage: []trajectory.Boundary{boundary}}
+func captureFor(boundary ledger.Boundary) ledger.Capture {
+	return ledger.Capture{Recorder: "gateway", Placement: "gateway", Coverage: []ledger.Boundary{boundary}}
 }
 
-func boundaryForGate(gate string) trajectory.Boundary {
+func boundaryForGate(gate string) ledger.Boundary {
 	switch gate {
 	case "ingress":
-		return trajectory.BoundaryIngress
+		return ledger.BoundaryIngress
 	case "release":
-		return trajectory.BoundaryAction
+		return ledger.BoundaryAction
 	case "recovery":
-		return trajectory.BoundaryRecovery
+		return ledger.BoundaryRecovery
+	case "lineage":
+		return ledger.BoundaryLineage
+	case "lifecycle":
+		return ledger.BoundaryLifecycle
 	default:
-		return trajectory.BoundaryAction
+		return ledger.BoundaryAction
 	}
 }
 
 func labelsForItem(item model.Item) (string, string) {
 	switch item.Kind {
 	case model.ItemToolResult:
-		return trajectory.IntegrityUntrusted, trajectory.ConfidentialityPrivate
+		return ledger.IntegrityUntrusted, ledger.ConfidentialityPrivate
 	case model.ItemToolCall:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityPublic
+		return ledger.IntegrityTrusted, ledger.ConfidentialityPublic
 	}
 	switch item.Role {
 	case model.RoleSystem, model.RoleDeveloper:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate
+		return ledger.IntegrityTrusted, ledger.ConfidentialityPrivate
 	case model.RoleUser:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityUserIdentity
+		return ledger.IntegrityTrusted, ledger.ConfidentialityUserIdentity
 	case model.RoleAssistant:
-		return trajectory.IntegrityTrusted, trajectory.ConfidentialityPrivate
+		return ledger.IntegrityTrusted, ledger.ConfidentialityPrivate
 	}
-	return trajectory.IntegrityUnknown, trajectory.ConfidentialityPrivate
+	return ledger.IntegrityUnknown, ledger.ConfidentialityPrivate
 }
 
-func strongestLabels(labels []trajectory.LabelRef, integrity, confidentiality string) (string, string) {
+func strongestLabels(labels []ledger.LabelRef, integrity, confidentiality string) (string, string) {
 	for _, label := range labels {
 		if integrityRank(label.Integrity) > integrityRank(integrity) {
 			integrity = label.Integrity
@@ -91,11 +96,11 @@ func strongestLabels(labels []trajectory.LabelRef, integrity, confidentiality st
 
 func integrityRank(value string) int {
 	switch value {
-	case trajectory.IntegrityUntrusted:
+	case ledger.IntegrityUntrusted:
 		return 3
-	case trajectory.IntegrityUnknown:
+	case ledger.IntegrityUnknown:
 		return 2
-	case trajectory.IntegrityTrusted:
+	case ledger.IntegrityTrusted:
 		return 1
 	}
 	return 0
@@ -103,20 +108,20 @@ func integrityRank(value string) int {
 
 func confidentialityRank(value string) int {
 	switch value {
-	case trajectory.ConfidentialityUserIdentity:
+	case ledger.ConfidentialityUserIdentity:
 		return 3
-	case trajectory.ConfidentialityPrivate:
+	case ledger.ConfidentialityPrivate:
 		return 2
-	case trajectory.ConfidentialityPublic:
+	case ledger.ConfidentialityPublic:
 		return 1
 	}
 	return 0
 }
 
-func trajectoryLosses(losses []model.Loss) []trajectory.Loss {
-	converted := make([]trajectory.Loss, 0, len(losses))
+func ledgerLosses(losses []model.Loss) []ledger.Loss {
+	converted := make([]ledger.Loss, 0, len(losses))
 	for _, loss := range losses {
-		converted = append(converted, trajectory.Loss{
+		converted = append(converted, ledger.Loss{
 			Path: loss.Path, Code: string(loss.Code), Class: string(loss.Class), Detail: loss.Detail,
 			From: string(loss.From), To: string(loss.To), ItemKey: loss.ItemKey,
 		})
@@ -124,10 +129,10 @@ func trajectoryLosses(losses []model.Loss) []trajectory.Loss {
 	return converted
 }
 
-func trajectoryRepairs(repairs []model.Repair) []trajectory.Repair {
-	converted := make([]trajectory.Repair, 0, len(repairs))
+func ledgerRepairs(repairs []model.Repair) []ledger.Repair {
+	converted := make([]ledger.Repair, 0, len(repairs))
 	for _, repair := range repairs {
-		converted = append(converted, trajectory.Repair{Kind: repair.Kind, Path: repair.Path, Detail: repair.Detail, ItemKey: repair.ItemKey})
+		converted = append(converted, ledger.Repair{Kind: repair.Kind, Path: repair.Path, Detail: repair.Detail, ItemKey: repair.ItemKey})
 	}
 	return converted
 }
@@ -176,7 +181,7 @@ func (recorder *Recorder) markObserved(segment string) {
 	recorder.observed = append(recorder.observed, segment)
 }
 
-func segmentIDs(refs []trajectory.Ref) []string {
+func segmentIDs(refs []ledger.Ref) []string {
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		ids = append(ids, ref.Segment)

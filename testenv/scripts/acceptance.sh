@@ -86,7 +86,7 @@ run decision make lab-decision || exit 1
 run threat make lab-threat || exit 1
 run security make lab-security || exit 1
 run faults make lab-faults || exit 1
-run trajectory make lab-trajectory || exit 1
+run task make lab-task || exit 1
 run browser make lab-browser || exit 1
 run performance make lab-performance || exit 1
 run benchmark make lab-benchmark || exit 1

@@ -10,20 +10,19 @@ import type { EvidenceCheckpoint } from './evidenceCheckpoint.ts';
 import type { EvidenceManifest } from './evidenceManifest.ts';
 import type { EvidencePolicy } from './evidencePolicy.ts';
 import type { EvidenceSegment } from './evidenceSegment.ts';
+import type { LedgerEdge } from './ledgerEdge.ts';
+import type { LedgerEvent } from './ledgerEvent.ts';
 import type { StateState } from './stateState.ts';
-import type { TrajectoryEdge } from './trajectoryEdge.ts';
-import type { TrajectoryEvent } from './trajectoryEvent.ts';
 
 export interface EvidenceBundle {
+  agent_instance_ids?: string[];
   approvals?: EvidenceApproval[];
   checkpoints?: EvidenceCheckpoint[];
-  edges?: TrajectoryEdge[];
-  events?: TrajectoryEvent[];
-  from_seq?: number;
+  edges?: LedgerEdge[];
+  events?: LedgerEvent[];
   manifest?: EvidenceManifest;
   policy?: EvidencePolicy;
   segments?: EvidenceSegment[];
-  state?: StateState;
-  to_seq?: number;
-  trajectory_id?: string;
+  states?: StateState[];
+  task_id?: string;
 }

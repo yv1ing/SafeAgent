@@ -1,4 +1,4 @@
--- SafeAgent trajectory-native schema baseline. This is the single source of DDL truth. There is no
+-- SafeAgent task-native schema baseline. This is the single source of DDL truth. There is no
 -- migration path: an existing database with a different fingerprint is refused at startup and must
 -- be recreated. The instance key is supplied by configuration and is never stored here.
 
@@ -213,12 +213,103 @@ CREATE TABLE IF NOT EXISTS policy_versions (
 );
 CREATE INDEX IF NOT EXISTS policy_versions_project ON policy_versions (project_id, version DESC);
 
--- Ledger tables. Only trajectory_events is the write model; segments and blobs hold content,
--- while edges, trajectory_states and checkpoints are derived from the event log.
-CREATE TABLE IF NOT EXISTS trajectory_events (
+-- Task graph. tasks, turns and agent_instances are projections over agent_events and lineage
+-- evidence. Only agent_events is the write model; the rest is rebuilt from it.
+CREATE TABLE IF NOT EXISTS tasks (
     id text PRIMARY KEY,
-    trajectory_id text NOT NULL,
+    project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    agent_key_id text NOT NULL,
+    kind text NOT NULL DEFAULT 'main',
+    state text NOT NULL DEFAULT 'open',
+    unresolved boolean NOT NULL DEFAULT false,
+    root_instance_id text NOT NULL DEFAULT '',
+    goal text NOT NULL DEFAULT '',
+    verdict text NOT NULL DEFAULT 'unknown',
+    coverage double precision NOT NULL DEFAULT 1,
+    coverage_threshold double precision NOT NULL DEFAULT 0.9,
+    risk double precision NOT NULL DEFAULT 0,
+    max_severity text NOT NULL DEFAULT '',
+    first_event_at timestamptz NOT NULL,
+    last_event_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT tasks_kind CHECK (kind IN ('main','auxiliary')),
+    CONSTRAINT tasks_state CHECK (state IN ('open','ended')),
+    CONSTRAINT tasks_verdict CHECK (verdict IN ('safe','unsafe','unknown'))
+);
+CREATE INDEX IF NOT EXISTS tasks_project ON tasks (project_id, last_event_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS tasks_project_state ON tasks (project_id, state, last_event_at DESC);
+CREATE INDEX IF NOT EXISTS tasks_project_unresolved ON tasks (project_id, last_event_at DESC) WHERE unresolved;
+CREATE INDEX IF NOT EXISTS tasks_idle ON tasks (last_event_at) WHERE state = 'open' AND kind = 'main';
+
+CREATE TABLE IF NOT EXISTS turns (
+    id text PRIMARY KEY,
+    task_id text NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     project_id text NOT NULL,
+    instance_id text NOT NULL DEFAULT '',
+    ordinal bigint NOT NULL DEFAULT 0,
+    state text NOT NULL DEFAULT 'open',
+    goal text NOT NULL DEFAULT '',
+    duplicate_count bigint NOT NULL DEFAULT 0,
+    started_at timestamptz NOT NULL,
+    ended_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS turns_task ON turns (task_id, ordinal, started_at);
+CREATE INDEX IF NOT EXISTS turns_project ON turns (project_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_definitions (
+    id text PRIMARY KEY,
+    project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    fingerprint text NOT NULL,
+    client_family text NOT NULL,
+    stable boolean NOT NULL DEFAULT true,
+    first_seen_at timestamptz NOT NULL,
+    last_seen_at timestamptz NOT NULL,
+    UNIQUE (project_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS agent_definitions_project ON agent_definitions (project_id, last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_instances (
+    id text PRIMARY KEY,
+    project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    task_id text NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    turn_id text NOT NULL DEFAULT '',
+    definition_id text NOT NULL DEFAULT '',
+    parent_instance_id text NOT NULL DEFAULT '',
+    delegation_call_id text NOT NULL DEFAULT '',
+    kind text NOT NULL DEFAULT 'main',
+    origin text NOT NULL DEFAULT 'none',
+    state text NOT NULL DEFAULT 'open',
+    coverage double precision NOT NULL DEFAULT 1,
+    risk double precision NOT NULL DEFAULT 0,
+    verdict text NOT NULL DEFAULT 'unknown',
+    max_severity text NOT NULL DEFAULT '',
+    chain_head text NOT NULL DEFAULT '',
+    event_count bigint NOT NULL DEFAULT 0,
+    expected_boundaries bigint NOT NULL DEFAULT 0,
+    observed_boundaries bigint NOT NULL DEFAULT 0,
+    capture_gaps bigint NOT NULL DEFAULT 0,
+    first_event_at timestamptz NOT NULL,
+    last_event_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT agent_instances_kind CHECK (kind IN ('main','subagent','auxiliary')),
+    CONSTRAINT agent_instances_origin CHECK (origin IN ('exact','native','content','none')),
+    CONSTRAINT agent_instances_state CHECK (state IN ('open','ended','interrupted')),
+    CONSTRAINT agent_instances_verdict CHECK (verdict IN ('safe','unsafe','unknown'))
+);
+CREATE INDEX IF NOT EXISTS agent_instances_task ON agent_instances (task_id, first_event_at, id);
+CREATE INDEX IF NOT EXISTS agent_instances_parent ON agent_instances (parent_instance_id) WHERE parent_instance_id <> '';
+CREATE INDEX IF NOT EXISTS agent_instances_project ON agent_instances (project_id, last_event_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS agent_instances_definition ON agent_instances (definition_id, last_event_at DESC) WHERE definition_id <> '';
+
+-- Authoritative event chains. One chain per agent instance; cross-instance causality is an edge.
+CREATE TABLE IF NOT EXISTS agent_events (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    turn_id text NOT NULL DEFAULT '',
+    instance_id text NOT NULL,
     seq bigint NOT NULL,
     kind text NOT NULL,
     boundary text NOT NULL,
@@ -234,13 +325,15 @@ CREATE TABLE IF NOT EXISTS trajectory_events (
     payload jsonb NOT NULL,
     prev_hash text NOT NULL,
     hash text NOT NULL,
-    UNIQUE (trajectory_id, seq)
+    UNIQUE (instance_id, seq)
 );
-CREATE INDEX IF NOT EXISTS trajectory_events_kind ON trajectory_events (trajectory_id, kind, seq);
-CREATE INDEX IF NOT EXISTS trajectory_events_time ON trajectory_events (occurred_at);
-CREATE INDEX IF NOT EXISTS trajectory_events_call ON trajectory_events (call_id) WHERE call_id <> '';
-CREATE INDEX IF NOT EXISTS trajectory_events_action ON trajectory_events (action_id) WHERE action_id <> '';
-CREATE INDEX IF NOT EXISTS trajectory_events_payload ON trajectory_events USING GIN (payload);
+CREATE INDEX IF NOT EXISTS agent_events_kind ON agent_events (instance_id, kind, seq);
+CREATE INDEX IF NOT EXISTS agent_events_time ON agent_events (occurred_at);
+CREATE INDEX IF NOT EXISTS agent_events_task ON agent_events (task_id, occurred_at);
+CREATE INDEX IF NOT EXISTS agent_events_turn ON agent_events (turn_id, occurred_at) WHERE turn_id <> '';
+CREATE INDEX IF NOT EXISTS agent_events_call ON agent_events (call_id) WHERE call_id <> '';
+CREATE INDEX IF NOT EXISTS agent_events_action ON agent_events (action_id) WHERE action_id <> '';
+CREATE INDEX IF NOT EXISTS agent_events_payload ON agent_events USING GIN (payload);
 
 CREATE TABLE IF NOT EXISTS blobs (
     hash text PRIMARY KEY,
@@ -251,8 +344,10 @@ CREATE TABLE IF NOT EXISTS blobs (
 );
 
 CREATE TABLE IF NOT EXISTS segments (
+    project_id text NOT NULL,
     id text NOT NULL,
-    trajectory_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    instance_id text NOT NULL DEFAULT '',
     media_type text NOT NULL,
     bytes_ref text NOT NULL,
     size bigint NOT NULL,
@@ -260,35 +355,44 @@ CREATE TABLE IF NOT EXISTS segments (
     confidentiality text NOT NULL,
     source_event text NOT NULL,
     created_at timestamptz NOT NULL,
-    PRIMARY KEY (trajectory_id, id)
+    PRIMARY KEY (project_id, id)
 );
-CREATE INDEX IF NOT EXISTS segments_trajectory ON segments (trajectory_id, created_at);
+CREATE INDEX IF NOT EXISTS segments_task ON segments (project_id, task_id, created_at);
+CREATE INDEX IF NOT EXISTS segments_instance ON segments (project_id, instance_id, created_at);
 
-CREATE TABLE IF NOT EXISTS edges (
-    trajectory_id text NOT NULL,
-    src text NOT NULL,
-    dst text NOT NULL,
+CREATE TABLE IF NOT EXISTS lineage_edges (
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    from_node text NOT NULL,
+    to_node text NOT NULL,
     relation text NOT NULL,
-    event_id text NOT NULL,
-    confidence real NOT NULL DEFAULT 1,
-    PRIMARY KEY (trajectory_id, src, dst, relation)
+    origin text NOT NULL DEFAULT 'content',
+    confidence double precision NOT NULL DEFAULT 1,
+    event_id text NOT NULL DEFAULT '',
+    rule_version text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (project_id, from_node, to_node, relation)
 );
-CREATE INDEX IF NOT EXISTS edges_dst ON edges (trajectory_id, dst, relation);
-CREATE INDEX IF NOT EXISTS edges_src ON edges (trajectory_id, src, relation);
+CREATE INDEX IF NOT EXISTS lineage_edges_task ON lineage_edges (project_id, task_id);
+CREATE INDEX IF NOT EXISTS lineage_edges_to ON lineage_edges (project_id, to_node, relation);
+CREATE INDEX IF NOT EXISTS lineage_edges_from ON lineage_edges (project_id, from_node, relation);
 
-CREATE TABLE IF NOT EXISTS trajectory_states (
-    trajectory_id text PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS agent_instance_states (
+    instance_id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
     version bigint NOT NULL,
     state_hash text NOT NULL,
     head_event text NOT NULL,
-    project_id text NOT NULL,
     state jsonb NOT NULL,
     updated_at timestamptz NOT NULL
 );
+CREATE INDEX IF NOT EXISTS agent_instance_states_task ON agent_instance_states (project_id, task_id);
 
-CREATE TABLE IF NOT EXISTS checkpoints (
+CREATE TABLE IF NOT EXISTS instance_checkpoints (
     id text PRIMARY KEY,
-    trajectory_id text NOT NULL,
+    project_id text NOT NULL,
+    instance_id text NOT NULL,
     from_seq bigint NOT NULL,
     to_seq bigint NOT NULL,
     merkle_root text NOT NULL,
@@ -296,39 +400,21 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     prev_hash text NOT NULL,
     created_at timestamptz NOT NULL
 );
-CREATE INDEX IF NOT EXISTS checkpoints_trajectory ON checkpoints (trajectory_id, to_seq DESC);
+CREATE INDEX IF NOT EXISTS instance_checkpoints_instance ON instance_checkpoints (instance_id, to_seq DESC);
 
--- Projections. They are rebuildable from trajectory_events and are never read as the authority for
--- an authorization or audit decision.
-CREATE TABLE IF NOT EXISTS trajectory_summaries (
+CREATE TABLE IF NOT EXISTS model_calls (
     id text PRIMARY KEY,
     project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    agent_key_id text NOT NULL,
-    session_id text NOT NULL DEFAULT '',
-    goal text NOT NULL DEFAULT '',
-    state text NOT NULL DEFAULT 'open',
-    coverage double precision NOT NULL DEFAULT 1,
-    risk double precision NOT NULL DEFAULT 0,
-    max_severity text NOT NULL DEFAULT '',
-    first_event_at timestamptz NOT NULL,
-    last_event_at timestamptz NOT NULL,
-    event_count bigint NOT NULL DEFAULT 0,
-    call_count bigint NOT NULL DEFAULT 0,
-    finding_count bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL,
-    ended_at timestamptz,
-    CONSTRAINT trajectory_summaries_state CHECK (state IN ('open','ended','interrupted'))
-);
-CREATE INDEX IF NOT EXISTS trajectory_summaries_project ON trajectory_summaries (project_id, last_event_at DESC, id DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS trajectory_summaries_session ON trajectory_summaries (project_id, agent_key_id, session_id) WHERE session_id <> '' AND state = 'open';
-
-CREATE TABLE IF NOT EXISTS calls (
-    id text PRIMARY KEY,
-    trajectory_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    turn_id text NOT NULL DEFAULT '',
+    agent_instance_id text NOT NULL DEFAULT '',
     call_seq bigint NOT NULL DEFAULT 0,
-    project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     agent_key_id text NOT NULL,
     client_format text NOT NULL DEFAULT '',
+    client_family text NOT NULL DEFAULT '',
+    client_session_id text NOT NULL DEFAULT '',
+    client_agent_id text NOT NULL DEFAULT '',
+    client_parent_agent_id text NOT NULL DEFAULT '',
     operation text NOT NULL DEFAULT 'generation',
     purpose text NOT NULL DEFAULT 'unknown',
     purpose_source text NOT NULL DEFAULT 'default',
@@ -364,48 +450,182 @@ CREATE TABLE IF NOT EXISTS calls (
     response_id text NOT NULL DEFAULT '',
     response_store boolean NOT NULL DEFAULT false,
     response_deleted_at timestamptz,
-    session_id text NOT NULL DEFAULT '',
     parent_call_id text NOT NULL DEFAULT '',
+    previous_response_id text NOT NULL DEFAULT '',
     conversation_hash text NOT NULL DEFAULT '',
+    history_prefix text NOT NULL DEFAULT '',
+    definition_fingerprint text NOT NULL DEFAULT '',
+    request_segment text NOT NULL DEFAULT '',
+    response_segment text NOT NULL DEFAULT '',
     tool_call_ids jsonb NOT NULL DEFAULT '[]',
     event_count bigint NOT NULL DEFAULT 0,
     finding_count integer NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     terminated_at timestamptz,
-    CONSTRAINT calls_operation CHECK (operation IN (
+    CONSTRAINT model_calls_operation CHECK (operation IN (
         'generation','count_tokens','models','model','responses_retrieve',
         'responses_input_items','responses_cancel','responses_delete','embeddings','moderations'
     )),
-    CONSTRAINT calls_purpose CHECK (purpose IN (
+    CONSTRAINT model_calls_purpose CHECK (purpose IN (
         'chat','subagent','compaction','title','memory','count_tokens','model_list','embedding',
         'moderation','unknown'
     )),
-    CONSTRAINT calls_purpose_source CHECK (purpose_source IN ('declared','heuristic','default')),
-    CONSTRAINT calls_lane CHECK (lane IN ('main','side','auxiliary')),
-    CONSTRAINT calls_state CHECK (state IN ('running','completed','failed','cancelled','interrupted')),
-    CONSTRAINT calls_outcome CHECK (outcome IN (
-        '', 'ok','blocked','rejected','client_error','upstream_error','unsupported','not_found',
+    CONSTRAINT model_calls_purpose_source CHECK (purpose_source IN ('declared','heuristic','default')),
+    CONSTRAINT model_calls_lane CHECK (lane IN ('main','side','auxiliary')),
+    CONSTRAINT model_calls_state CHECK (state IN ('running','completed','failed','cancelled','interrupted')),
+    CONSTRAINT model_calls_outcome CHECK (outcome IN (
+        '','ok','blocked','rejected','client_error','upstream_error','unsupported','not_found',
         'rate_limited','cancelled'
     )),
-    CONSTRAINT calls_resolution CHECK (resolution IN ('','exact','alias','explicit','fallback'))
+    CONSTRAINT model_calls_resolution CHECK (resolution IN ('','exact','alias','explicit','fallback'))
 );
-CREATE INDEX IF NOT EXISTS calls_created ON calls (created_at);
-CREATE INDEX IF NOT EXISTS calls_project_created ON calls (project_id, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS calls_project_lane_created ON calls (project_id, lane, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS calls_project_operation ON calls (project_id, operation, created_at DESC);
-CREATE INDEX IF NOT EXISTS calls_agent ON calls (agent_key_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS calls_trajectory ON calls (trajectory_id, call_seq, id);
-CREATE INDEX IF NOT EXISTS calls_agent_conversation ON calls (agent_key_id, conversation_hash) WHERE conversation_hash <> '';
-CREATE INDEX IF NOT EXISTS calls_agent_response ON calls (agent_key_id, response_id) WHERE response_id <> '';
-CREATE INDEX IF NOT EXISTS calls_session ON calls (project_id, session_id, created_at, id) WHERE session_id <> '' AND state = 'open';
-CREATE INDEX IF NOT EXISTS calls_project_severity ON calls (project_id, max_severity, created_at DESC) WHERE max_severity <> '';
-CREATE INDEX IF NOT EXISTS calls_tool_calls ON calls USING GIN (tool_call_ids);
+CREATE INDEX IF NOT EXISTS model_calls_created ON model_calls (created_at);
+CREATE INDEX IF NOT EXISTS model_calls_project_created ON model_calls (project_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS model_calls_project_lane_created ON model_calls (project_id, lane, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS model_calls_project_operation ON model_calls (project_id, operation, created_at DESC);
+CREATE INDEX IF NOT EXISTS model_calls_task ON model_calls (task_id, created_at, id);
+CREATE INDEX IF NOT EXISTS model_calls_turn ON model_calls (turn_id, created_at) WHERE turn_id <> '';
+CREATE INDEX IF NOT EXISTS model_calls_instance ON model_calls (agent_instance_id, call_seq, id);
+CREATE INDEX IF NOT EXISTS model_calls_agent ON model_calls (agent_key_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS model_calls_agent_conversation ON model_calls (agent_key_id, conversation_hash) WHERE conversation_hash <> '';
+CREATE INDEX IF NOT EXISTS model_calls_agent_response ON model_calls (agent_key_id, response_id) WHERE response_id <> '';
+CREATE INDEX IF NOT EXISTS model_calls_project_severity ON model_calls (project_id, max_severity, created_at DESC) WHERE max_severity <> '';
+CREATE INDEX IF NOT EXISTS model_calls_tool_calls ON model_calls USING GIN (tool_call_ids);
+
+-- Item fingerprints of stored calls. The lineage resolver uses this inverted index to find earlier
+-- calls that share content with a new request; the candidate list stays bounded by the resolver.
+CREATE TABLE IF NOT EXISTS call_fingerprints (
+    project_id text NOT NULL,
+    agent_key_id text NOT NULL,
+    call_id text NOT NULL,
+    section text NOT NULL,
+    fingerprint text NOT NULL,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (call_id, section, fingerprint),
+    CONSTRAINT call_fingerprints_section CHECK (section IN ('request','response'))
+);
+CREATE INDEX IF NOT EXISTS call_fingerprints_lookup ON call_fingerprints (project_id, agent_key_id, fingerprint, created_at DESC);
+CREATE INDEX IF NOT EXISTS call_fingerprints_created ON call_fingerprints (project_id, created_at);
+
+CREATE TABLE IF NOT EXISTS model_attempts (
+    call_id text NOT NULL REFERENCES model_calls(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+    attempt integer NOT NULL,
+    channel_id text NOT NULL DEFAULT '',
+    channel_name text NOT NULL DEFAULT '',
+    model_id text NOT NULL DEFAULT '',
+    upstream_model text NOT NULL DEFAULT '',
+    format text NOT NULL DEFAULT '',
+    result text NOT NULL DEFAULT 'running',
+    error_code text NOT NULL DEFAULT '',
+    duration_milliseconds integer NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (call_id, attempt)
+);
+
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    turn_id text NOT NULL DEFAULT '',
+    agent_instance_id text NOT NULL DEFAULT '',
+    model_call_id text NOT NULL DEFAULT '',
+    tool_call_id text NOT NULL DEFAULT '',
+    name text NOT NULL DEFAULT '',
+    kind text NOT NULL DEFAULT '',
+    execution text NOT NULL DEFAULT 'client',
+    arguments_segment text NOT NULL DEFAULT '',
+    arguments_hash text NOT NULL DEFAULT '',
+    target text NOT NULL DEFAULT '',
+    sink text NOT NULL DEFAULT '',
+    invocation_hash text NOT NULL DEFAULT '',
+    lifecycle text NOT NULL DEFAULT 'proposed',
+    error_code text NOT NULL DEFAULT '',
+    result_id text NOT NULL DEFAULT '',
+    parent_tool_call_id text NOT NULL DEFAULT '',
+    delegation_instance_id text NOT NULL DEFAULT '',
+    required_capabilities jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    ended_at timestamptz,
+    CONSTRAINT tool_calls_execution CHECK (execution IN ('client','server','provider')),
+    CONSTRAINT tool_calls_lifecycle CHECK (lifecycle IN (
+        'proposed','authorized','blocked','awaiting_approval','executing','executed','failed',
+        'unobserved','interrupted'
+    ))
+);
+CREATE INDEX IF NOT EXISTS tool_calls_task ON tool_calls (task_id, created_at, id);
+CREATE INDEX IF NOT EXISTS tool_calls_instance ON tool_calls (agent_instance_id, created_at, id);
+CREATE INDEX IF NOT EXISTS tool_calls_model_call ON tool_calls (model_call_id);
+CREATE INDEX IF NOT EXISTS tool_calls_tool_id ON tool_calls (project_id, tool_call_id) WHERE tool_call_id <> '';
+CREATE INDEX IF NOT EXISTS tool_calls_delegation ON tool_calls (delegation_instance_id) WHERE delegation_instance_id <> '';
+
+CREATE TABLE IF NOT EXISTS tool_results (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    turn_id text NOT NULL DEFAULT '',
+    agent_instance_id text NOT NULL DEFAULT '',
+    model_call_id text NOT NULL DEFAULT '',
+    tool_call_id text NOT NULL DEFAULT '',
+    result_segment text NOT NULL DEFAULT '',
+    is_error boolean NOT NULL DEFAULT false,
+    matched_tool_call_id text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'matched',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT tool_results_status CHECK (status IN ('matched','unmatched','duplicate'))
+);
+CREATE INDEX IF NOT EXISTS tool_results_task ON tool_results (task_id, created_at, id);
+CREATE INDEX IF NOT EXISTS tool_results_instance ON tool_results (agent_instance_id, created_at, id);
+CREATE INDEX IF NOT EXISTS tool_results_tool_id ON tool_results (project_id, tool_call_id) WHERE tool_call_id <> '';
+CREATE INDEX IF NOT EXISTS tool_results_matched ON tool_results (matched_tool_call_id) WHERE matched_tool_call_id <> '';
+
+CREATE TABLE IF NOT EXISTS decisions (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    turn_id text NOT NULL DEFAULT '',
+    agent_instance_id text NOT NULL DEFAULT '',
+    action_id text NOT NULL DEFAULT '',
+    action_kind text NOT NULL DEFAULT 'model_call',
+    gate text NOT NULL DEFAULT '',
+    phase text NOT NULL DEFAULT '',
+    blocked boolean NOT NULL DEFAULT false,
+    terminal boolean NOT NULL DEFAULT false,
+    code text NOT NULL DEFAULT '',
+    severity text NOT NULL DEFAULT 'info',
+    reason text NOT NULL DEFAULT '',
+    call_id text NOT NULL DEFAULT '',
+    checks jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS decisions_task ON decisions (task_id, created_at);
+CREATE INDEX IF NOT EXISTS decisions_instance ON decisions (agent_instance_id, created_at);
+CREATE INDEX IF NOT EXISTS decisions_action ON decisions (action_id) WHERE action_id <> '';
+
+CREATE TABLE IF NOT EXISTS approvals (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    agent_instance_id text NOT NULL DEFAULT '',
+    action_id text NOT NULL DEFAULT '',
+    invocation_hash text NOT NULL DEFAULT '',
+    state text NOT NULL DEFAULT 'pending',
+    approver text NOT NULL DEFAULT '',
+    expires_at timestamptz,
+    execution_count bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT approvals_state CHECK (state IN ('pending','granted','denied','consumed','expired'))
+);
+CREATE INDEX IF NOT EXISTS approvals_task ON approvals (task_id, created_at);
+CREATE INDEX IF NOT EXISTS approvals_invocation ON approvals (task_id, invocation_hash) WHERE invocation_hash <> '';
 
 CREATE TABLE IF NOT EXISTS findings (
     id text PRIMARY KEY,
     project_id text NOT NULL,
-    trajectory_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    instance_id text NOT NULL DEFAULT '',
     event_id text NOT NULL,
     call_id text NOT NULL DEFAULT '',
     fingerprint text NOT NULL,
@@ -428,11 +648,54 @@ CREATE TABLE IF NOT EXISTS findings (
     control text NOT NULL DEFAULT '',
     segments jsonb NOT NULL DEFAULT '[]',
     created_at timestamptz NOT NULL,
-    UNIQUE (trajectory_id, event_id, fingerprint)
+    UNIQUE (instance_id, event_id, fingerprint)
 );
 CREATE INDEX IF NOT EXISTS findings_project ON findings (project_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS findings_trajectory ON findings (trajectory_id, event_id);
+CREATE INDEX IF NOT EXISTS findings_task ON findings (task_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS findings_instance ON findings (instance_id, event_id);
 CREATE INDEX IF NOT EXISTS findings_call ON findings (call_id) WHERE call_id <> '';
+
+CREATE TABLE IF NOT EXISTS lineage_assignments (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    agent_key_id text NOT NULL,
+    call_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    turn_id text NOT NULL DEFAULT '',
+    agent_instance_id text NOT NULL DEFAULT '',
+    parent_instance_id text NOT NULL DEFAULT '',
+    parent_call_id text NOT NULL DEFAULT '',
+    origin text NOT NULL DEFAULT 'none',
+    score double precision NOT NULL DEFAULT 0,
+    unresolved boolean NOT NULL DEFAULT false,
+    delegation boolean NOT NULL DEFAULT false,
+    duration_micros bigint NOT NULL DEFAULT 0,
+    candidates jsonb NOT NULL DEFAULT '[]',
+    reasons jsonb NOT NULL DEFAULT '[]',
+    rule_version text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lineage_assignments_call ON lineage_assignments (call_id);
+CREATE INDEX IF NOT EXISTS lineage_assignments_task ON lineage_assignments (task_id, created_at);
+CREATE INDEX IF NOT EXISTS lineage_assignments_project_duration ON lineage_assignments (project_id, duration_micros);
+CREATE INDEX IF NOT EXISTS lineage_assignments_project_unresolved ON lineage_assignments (project_id, created_at) WHERE unresolved;
+
+CREATE TABLE IF NOT EXISTS annotations (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
+    actor_user_id text NOT NULL,
+    kind text NOT NULL,
+    subject_type text NOT NULL,
+    subject_id text NOT NULL,
+    target_id text NOT NULL DEFAULT '',
+    reason text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT annotations_kind CHECK (kind IN ('merge','split','reassign')),
+    CONSTRAINT annotations_subject CHECK (subject_type IN ('task','turn','call','agent_instance'))
+);
+CREATE INDEX IF NOT EXISTS annotations_task ON annotations (project_id, task_id, created_at);
+CREATE INDEX IF NOT EXISTS annotations_project_created ON annotations (project_id, created_at, id);
 
 CREATE TABLE IF NOT EXISTS decision_model_configs (
     project_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,

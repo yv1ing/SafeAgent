@@ -4,9 +4,9 @@ import (
 	"context"
 	"sort"
 
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/service/access"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
-	"github.com/yv1ing/SafeAgent/internal/trajectory"
 )
 
 type RedactionValue struct {
@@ -29,20 +29,20 @@ func NewRedactionService(store *repository.Store) *RedactionService {
 
 // Index aggregates redaction hits from observation events. The hits are event data, not a separate
 // source of truth.
-func (service *RedactionService) Index(ctx context.Context, actor access.Actor, projectID, trajectoryID string) ([]RedactionValue, error) {
+func (service *RedactionService) Index(ctx context.Context, actor access.Actor, projectID, taskID string) ([]RedactionValue, error) {
 	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
 		return nil, err
 	}
-	events, err := service.store.TrajectoryEvents(ctx, projectID, trajectoryID)
+	events, err := service.store.TaskEvents(ctx, projectID, taskID)
 	if err != nil {
 		return nil, err
 	}
 	values := map[string]*RedactionValue{}
 	for index := range events {
-		if events[index].Kind != trajectory.KindObservation {
+		if events[index].Kind != ledger.KindContentObserved {
 			continue
 		}
-		payload, err := trajectory.DecodePayload[trajectory.Observation](&events[index])
+		payload, err := ledger.DecodePayload[ledger.ContentObserved](&events[index])
 		if err != nil {
 			continue
 		}

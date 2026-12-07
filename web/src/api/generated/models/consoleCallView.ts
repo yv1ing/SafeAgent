@@ -15,13 +15,16 @@ import type { ConsoleCallViewState } from './consoleCallViewState.ts';
 import type { ConsoleLossView } from './consoleLossView.ts';
 
 export interface ConsoleCallView {
+  agent_instance_id: string;
   agent_key_id: string;
   attempts: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
   call_seq: number;
   channel_id: string;
+  client_family: string;
   client_format: string;
+  client_session_id: string;
   /** @nullable */
   cost_micros: number | null;
   created_at: string;
@@ -40,6 +43,7 @@ export interface ConsoleCallView {
   outcome?: ConsoleCallViewOutcome;
   output_tokens: number;
   parent_call_id: string;
+  previous_response_id: string;
   public_model: string;
   purpose: ConsoleCallViewPurpose;
   purpose_source: ConsoleCallViewPurposeSource;
@@ -48,11 +52,11 @@ export interface ConsoleCallView {
   redaction_values: number;
   resolution?: ConsoleCallViewResolution;
   route_id: string;
-  session_id: string;
   state: ConsoleCallViewState;
   stream: boolean;
+  task_id: string;
   terminated_at: string;
-  trajectory_id: string;
+  turn_id: string;
   upstream_model: string;
   usage_known: boolean;
 }

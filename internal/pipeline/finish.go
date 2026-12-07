@@ -43,8 +43,8 @@ func (pipeline *Pipeline) refuse(state *call, kind model.Format, writer Writer, 
 	writeError(writer, pipeline.codecs, kind, failure)
 }
 
-// settle records the terminal call state and the one model action execution. The trajectory stays
-// open for a session; a standalone call ends its trajectory.
+// settle records the terminal call state and the one model action execution. A main task stays
+// open until it is closed; an auxiliary task ends with its call.
 func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *entity.Model) error {
 	record := state.recorder.Call()
 	settled := settlementFor(failure, state.lane)
@@ -89,7 +89,7 @@ func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *
 		failure != nil && failure.Class == model.ClassPolicy, state.responseSegment)
 	if err != nil {
 		metrics.AuditFailures.Inc()
-		state.pipeline.logger.Error("trajectory could not be appended", "call", record.ID, "state", settled.state, "error", err)
+		state.pipeline.logger.Error("ledger could not be appended", "call", record.ID, "state", settled.state, "error", err)
 		return err
 	}
 	return nil

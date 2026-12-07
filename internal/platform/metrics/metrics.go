@@ -44,6 +44,12 @@ var (
 	GateDecisions    = NewCounter("safeagent_gate_decisions_total")
 	AuditFailures    = NewCounter("safeagent_audit_failures_total")
 	UpstreamAttempts = NewCounter("safeagent_upstream_attempts_total")
+	// Lineage counters describe the online attribution decisions and their cost.
+	LineageAssignments     = NewCounter("safeagent_lineage_assignments_total")
+	LineageResolved        = NewCounter("safeagent_lineage_resolved_total")
+	LineageUnresolved      = NewCounter("safeagent_lineage_unresolved_total")
+	LineageCorrections     = NewCounter("safeagent_lineage_corrections_total")
+	LineageResolutionNanos = NewCounter("safeagent_lineage_resolution_nanoseconds_total")
 	// InFlight is the number of calls currently inside the pipeline.
 	InFlight = NewGauge("safeagent_in_flight")
 )

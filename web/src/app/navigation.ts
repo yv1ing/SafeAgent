@@ -7,7 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   ListTree,
-  MessagesSquare,
+  Bot,
   Route,
   ScanEye,
   Server,
@@ -22,7 +22,8 @@ import type { Messages } from '../i18n/messages';
 export type ProjectSection =
   | 'overview'
   | 'calls'
-  | 'trajectories'
+  | 'tasks'
+  | 'agents'
   | 'activity'
   | 'policies'
   | 'redaction'
@@ -106,12 +107,20 @@ export const navigation: NavSection[] = [
         label: (t) => t.nav.calls,
       },
       {
-        key: 'trajectories',
+        key: 'tasks',
         scope: 'project',
-        section: 'trajectories',
-        to: '/projects/$projectId/trajectories',
-        icon: MessagesSquare,
-        label: (t) => t.nav.trajectories,
+        section: 'tasks',
+        to: '/projects/$projectId/tasks',
+        icon: ListTree,
+        label: (t) => t.nav.tasks,
+      },
+      {
+        key: 'agents',
+        scope: 'project',
+        section: 'agents',
+        to: '/projects/$projectId/agents',
+        icon: Bot,
+        label: (t) => t.nav.agents,
       },
       {
         key: 'activity',
