@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/state"
 )
@@ -17,12 +18,13 @@ import (
 const (
 	checkpointKeyLabel = "SafeAgent/checkpoint/key/v1"
 	manifestKeyLabel   = "SafeAgent/manifest/key/v1"
-	BundleVersion      = 3
+	BundleVersion      = 4
 )
 
 type Checkpoint struct {
 	ID         string    `json:"id"`
-	InstanceID string    `json:"agent_instance_id"`
+	TaskID     string    `json:"task_id,omitempty"`
+	InstanceID string    `json:"agent_instance_id,omitempty"`
 	FromSeq    int64     `json:"from_seq"`
 	ToSeq      int64     `json:"to_seq"`
 	MerkleRoot string    `json:"merkle_root"`
@@ -61,12 +63,20 @@ func leafHash(value string) string {
 }
 
 func NewCheckpoint(instanceID string, events []ledger.Event, secret []byte, previous *Checkpoint) Checkpoint {
+	return newCheckpoint("", instanceID, events, secret, previous)
+}
+
+func NewTaskCheckpoint(taskID string, events []ledger.Event, secret []byte, previous *Checkpoint) Checkpoint {
+	return newCheckpoint(taskID, "", events, secret, previous)
+}
+
+func newCheckpoint(taskID, instanceID string, events []ledger.Event, secret []byte, previous *Checkpoint) Checkpoint {
 	hashes := make([]string, 0, len(events))
 	for _, event := range events {
 		hashes = append(hashes, event.Hash)
 	}
 	checkpoint := Checkpoint{
-		ID: ledger.NewID("ckp"), InstanceID: instanceID,
+		ID: ledger.NewID("ckp"), TaskID: taskID, InstanceID: instanceID,
 		MerkleRoot: MerkleRoot(hashes), CreatedAt: time.Now().UTC(),
 	}
 	if len(events) > 0 {
@@ -84,13 +94,14 @@ func signCheckpoint(checkpoint Checkpoint, secret []byte) string {
 	createdAt := checkpoint.CreatedAt.UTC().Truncate(time.Microsecond)
 	payload, _ := json.Marshal(struct {
 		ID         string    `json:"id"`
-		InstanceID string    `json:"agent_instance_id"`
+		TaskID     string    `json:"task_id,omitempty"`
+		InstanceID string    `json:"agent_instance_id,omitempty"`
 		FromSeq    int64     `json:"from_seq"`
 		ToSeq      int64     `json:"to_seq"`
 		MerkleRoot string    `json:"merkle_root"`
 		PrevHash   string    `json:"prev_hash"`
 		CreatedAt  time.Time `json:"created_at"`
-	}{checkpoint.ID, checkpoint.InstanceID, checkpoint.FromSeq, checkpoint.ToSeq, checkpoint.MerkleRoot, checkpoint.PrevHash, createdAt})
+	}{checkpoint.ID, checkpoint.TaskID, checkpoint.InstanceID, checkpoint.FromSeq, checkpoint.ToSeq, checkpoint.MerkleRoot, checkpoint.PrevHash, createdAt})
 	key := hmac.New(sha256.New, secret)
 	key.Write([]byte(checkpointKeyLabel))
 	mac := hmac.New(sha256.New, key.Sum(nil))
@@ -98,21 +109,14 @@ func signCheckpoint(checkpoint Checkpoint, secret []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-type Segment struct {
+type ContentRef struct {
 	ID              string `json:"id"`
+	ObjectHash      string `json:"object_hash"`
 	MediaType       string `json:"media_type"`
 	Content         []byte `json:"content,omitempty"`
 	Integrity       string `json:"integrity"`
 	Confidentiality string `json:"confidentiality"`
-}
-
-type Approval struct {
-	ID             string    `json:"id"`
-	InvocationHash string    `json:"invocation_hash"`
-	Approver       string    `json:"approver,omitempty"`
-	State          string    `json:"state"`
-	ExpiresAt      time.Time `json:"expires_at,omitempty"`
-	ExecutionCount int64     `json:"execution_count"`
+	Assurance       string `json:"assurance,omitempty"`
 }
 
 type Policy struct {
@@ -132,44 +136,49 @@ type Manifest struct {
 // Bundle is one Task's evidence: every agent instance chain, the delegation edges that connect
 // them, the content they reference, and the per-instance reduced state.
 type Bundle struct {
-	TaskID      string         `json:"task_id"`
-	InstanceIDs []string       `json:"agent_instance_ids"`
-	Events      []ledger.Event `json:"events"`
-	Segments    []Segment      `json:"segments"`
-	Edges       []ledger.Edge  `json:"edges"`
-	States      []*state.State `json:"states,omitempty"`
-	Checkpoints []Checkpoint   `json:"checkpoints"`
-	Approvals   []Approval     `json:"approvals"`
-	Policy      Policy         `json:"policy"`
-	Manifest    Manifest       `json:"manifest"`
+	TaskID          string           `json:"task_id"`
+	InstanceIDs     []string         `json:"agent_instance_ids"`
+	Events          []ledger.Event   `json:"events"`
+	Content         []ContentRef     `json:"content"`
+	Edges           []ledger.Edge    `json:"edges"`
+	States          []*state.State   `json:"states,omitempty"`
+	Checkpoints     []Checkpoint     `json:"checkpoints"`
+	TaskEvents      []ledger.Event   `json:"task_events"`
+	TaskCheckpoints []Checkpoint     `json:"task_checkpoints"`
+	Authority       *authority.State `json:"task_authority,omitempty"`
+	Policy          Policy           `json:"policy"`
+	Manifest        Manifest         `json:"manifest"`
 }
 
 type Report struct {
 	Valid     bool      `json:"valid"`
 	Status    string    `json:"status"`
 	Events    int       `json:"events"`
-	Segments  int       `json:"segments"`
+	Content   int       `json:"content"`
 	Failures  []string  `json:"failures,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
 }
 
-func Build(taskID string, instanceIDs []string, events []ledger.Event, segments []Segment, edges []ledger.Edge, states []*state.State, checkpoints []Checkpoint, approvals []Approval, policy Policy, secret []byte) Bundle {
+func Build(taskID string, instanceIDs []string, events []ledger.Event, content []ContentRef, edges []ledger.Edge, states []*state.State, checkpoints []Checkpoint, taskEvents []ledger.Event, taskCheckpoints []Checkpoint, taskAuthority *authority.State, policy Policy, secret []byte) Bundle {
 	bundle := Bundle{
-		TaskID: taskID, InstanceIDs: instanceIDs, Events: events, Segments: segments, Edges: edges,
-		States: states, Checkpoints: checkpoints, Approvals: approvals, Policy: policy,
-		Manifest: Manifest{Version: BundleVersion, Verifier: "safeagent/evidence/v2", GeneratedAt: time.Now().UTC().Truncate(time.Microsecond)},
+		TaskID: taskID, InstanceIDs: instanceIDs, Events: events, Content: content, Edges: edges,
+		States: states, Checkpoints: checkpoints, TaskEvents: taskEvents, TaskCheckpoints: taskCheckpoints,
+		Authority: taskAuthority, Policy: policy,
+		Manifest: Manifest{Version: BundleVersion, Verifier: "safeagent/evidence/v4", GeneratedAt: time.Now().UTC().Truncate(time.Microsecond)},
 	}
 	payload, _ := json.Marshal(struct {
-		TaskID      string
-		InstanceIDs []string
-		Events      []ledger.Event
-		Segments    []Segment
-		Edges       []ledger.Edge
-		Checkpoints []Checkpoint
-		Approvals   []Approval
-		Policy      Policy
-		States      []*state.State
-	}{taskID, instanceIDs, events, segments, edges, checkpoints, approvals, policy, states})
+		TaskID          string
+		InstanceIDs     []string
+		Events          []ledger.Event
+		Content         []ContentRef
+		Edges           []ledger.Edge
+		Checkpoints     []Checkpoint
+		TaskEvents      []ledger.Event
+		TaskCheckpoints []Checkpoint
+		Authority       *authority.State
+		Policy          Policy
+		States          []*state.State
+	}{taskID, instanceIDs, events, content, edges, checkpoints, taskEvents, taskCheckpoints, taskAuthority, policy, states})
 	bundle.Manifest.BundleHash = ledger.ContentHash(payload)
 	bundle.Manifest.Signature = signManifest(bundle.Manifest, secret)
 	return bundle
@@ -192,39 +201,59 @@ func signManifest(manifest Manifest, secret []byte) string {
 
 // VerifyCheckpoints verifies every instance chain and the checkpoint ranges that cover it.
 func VerifyCheckpoints(events []ledger.Event, checkpoints []Checkpoint, secret []byte) Report {
+	return verifyCheckpointRanges(events, checkpoints, secret,
+		func(event ledger.Event) string { return event.InstanceID },
+		func(checkpoint Checkpoint) string { return checkpoint.InstanceID },
+		"instance")
+}
+
+// VerifyTaskCheckpoints verifies one task authority chain and the ranges that cover it.
+func VerifyTaskCheckpoints(events []ledger.Event, checkpoints []Checkpoint, secret []byte) Report {
+	return verifyCheckpointRanges(events, checkpoints, secret,
+		func(event ledger.Event) string { return event.TaskID },
+		func(checkpoint Checkpoint) string { return checkpoint.TaskID },
+		"task")
+}
+
+func verifyCheckpointRanges(events []ledger.Event, checkpoints []Checkpoint, secret []byte, chainOf func(ledger.Event) string, scopeOf func(Checkpoint) string, label string) Report {
 	report := Report{CheckedAt: time.Now().UTC(), Status: ledger.StatusVerified, Valid: true, Events: len(events)}
 	if len(events) == 0 {
 		return fail(report, "events_missing")
 	}
-	byInstance := map[string][]ledger.Event{}
+	byChain := map[string][]ledger.Event{}
 	for _, event := range events {
-		byInstance[event.InstanceID] = append(byInstance[event.InstanceID], event)
+		key := chainOf(event)
+		byChain[key] = append(byChain[key], event)
 	}
 	byCheckpoint := map[string][]Checkpoint{}
 	for _, checkpoint := range checkpoints {
-		byCheckpoint[checkpoint.InstanceID] = append(byCheckpoint[checkpoint.InstanceID], checkpoint)
+		key := scopeOf(checkpoint)
+		if key == "" {
+			return fail(report, label+"_scope_missing")
+		}
+		byCheckpoint[key] = append(byCheckpoint[key], checkpoint)
 	}
-	if len(byInstance) != len(byCheckpoint) {
-		return fail(report, "checkpoint_instance_mismatch")
+	if len(byChain) != len(byCheckpoint) {
+		return fail(report, label+"_mismatch")
 	}
-	for instanceID, chain := range byInstance {
+	for key, chain := range byChain {
 		if chain[0].Seq != 1 {
-			return fail(report, "chain_start:"+instanceID)
+			return fail(report, "chain_start:"+key)
 		}
 		if verification := ledger.VerifyChain(chain, secret); verification.Status != ledger.StatusVerified {
-			return fail(report, "chain:"+instanceID+":"+verification.Error)
+			return fail(report, "chain:"+key+":"+verification.Error)
 		}
-		ranges := byCheckpoint[instanceID]
+		ranges := byCheckpoint[key]
 		sort.Slice(ranges, func(left, right int) bool { return ranges[left].FromSeq < ranges[right].FromSeq })
 		if len(ranges) == 0 {
-			return fail(report, "checkpoint_missing:"+instanceID)
+			return fail(report, "checkpoint_missing:"+key)
 		}
 		previous := ""
 		expectedFrom := int64(1)
 		for index := range ranges {
 			checkpoint := ranges[index]
 			if checkpoint.FromSeq != expectedFrom || checkpoint.ToSeq < checkpoint.FromSeq || checkpoint.ToSeq > int64(len(chain)) {
-				return fail(report, "checkpoint_range:"+instanceID)
+				return fail(report, "checkpoint_range:"+key)
 			}
 			rangeEvents := chain[checkpoint.FromSeq-1 : checkpoint.ToSeq]
 			hashes := make([]string, 0, len(rangeEvents))
@@ -232,23 +261,23 @@ func VerifyCheckpoints(events []ledger.Event, checkpoints []Checkpoint, secret [
 				hashes = append(hashes, event.Hash)
 			}
 			if MerkleRoot(hashes) != checkpoint.MerkleRoot {
-				return fail(report, "merkle_root:"+instanceID)
+				return fail(report, "merkle_root:"+key)
 			}
 			if expected := signCheckpoint(checkpoint, secret); !hmac.Equal([]byte(expected), []byte(checkpoint.Signature)) {
-				return fail(report, "checkpoint_signature:"+instanceID)
+				return fail(report, "checkpoint_signature:"+key)
 			}
 			expectedPrevious := previous
 			if index == 0 {
 				expectedPrevious = rangeEvents[0].Hash
 			}
 			if checkpoint.PrevHash != expectedPrevious {
-				return fail(report, "checkpoint_chain:"+instanceID)
+				return fail(report, "checkpoint_chain:"+key)
 			}
 			previous = checkpoint.Signature
 			expectedFrom = checkpoint.ToSeq + 1
 		}
 		if expectedFrom != int64(len(chain))+1 {
-			return fail(report, "checkpoint_range:"+instanceID)
+			return fail(report, "checkpoint_range:"+key)
 		}
 	}
 	return report
@@ -258,7 +287,7 @@ func VerifyCheckpoints(events []ledger.Event, checkpoints []Checkpoint, secret [
 // manifest and the per-instance reduced state.
 func Verify(bundle Bundle, secret []byte) Report {
 	report := Report{CheckedAt: time.Now().UTC(), Status: ledger.StatusVerified, Valid: true}
-	report.Events, report.Segments = len(bundle.Events), len(bundle.Segments)
+	report.Events, report.Content = len(bundle.Events), len(bundle.Content)
 	if len(bundle.Events) == 0 {
 		return fail(report, "events_missing")
 	}
@@ -269,7 +298,7 @@ func Verify(bundle Bundle, secret []byte) Report {
 		return fail(report, "manifest_signature")
 	}
 	report = VerifyCheckpoints(bundle.Events, bundle.Checkpoints, secret)
-	report.Segments = len(bundle.Segments)
+	report.Content = len(bundle.Content)
 	if !report.Valid {
 		return report
 	}
@@ -277,6 +306,40 @@ func Verify(bundle Bundle, secret []byte) Report {
 		if event.TaskID != bundle.TaskID {
 			return fail(report, "task_mismatch")
 		}
+	}
+	if len(bundle.TaskEvents) > 0 {
+		for _, event := range bundle.TaskEvents {
+			if event.TaskID != bundle.TaskID {
+				return fail(report, "task_authority_mismatch")
+			}
+		}
+		if verification := VerifyTaskCheckpoints(bundle.TaskEvents, bundle.TaskCheckpoints, secret); !verification.Valid {
+			return fail(report, verification.Failures[0])
+		}
+		derived := authority.New(bundle.TaskID, bundle.TaskEvents[0].ProjectID)
+		for index := range bundle.TaskEvents {
+			next, err := authority.Reduce(derived, &bundle.TaskEvents[index])
+			if err != nil {
+				return fail(report, "authority_reduce")
+			}
+			derived = next
+		}
+		if bundle.Authority == nil {
+			return fail(report, "authority_state_missing")
+		}
+		derivedHash, err := authority.Hash(derived)
+		if err != nil {
+			return fail(report, "authority_reduce")
+		}
+		bundledHash, err := authority.Hash(bundle.Authority)
+		if err != nil {
+			return fail(report, "authority_reduce")
+		}
+		if derivedHash != bundledHash {
+			return fail(report, "authority_state_mismatch")
+		}
+	} else if bundle.Authority != nil && (len(bundle.Authority.Approvals) > 0 || len(bundle.Authority.Capabilities) > 0 || len(bundle.Authority.Delegations) > 0) {
+		return fail(report, "authority_events_missing")
 	}
 	if len(bundle.States) > 0 {
 		states := map[string]*state.State{}
@@ -311,48 +374,50 @@ func Verify(bundle Bundle, secret []byte) Report {
 			}
 		}
 	}
-	segments := make(map[string]Segment, len(bundle.Segments))
-	for _, segment := range bundle.Segments {
-		segments[segment.ID] = segment
+	content := make(map[string]ContentRef, len(bundle.Content))
+	for _, reference := range bundle.Content {
+		content[reference.ID] = reference
 	}
 	referenced := map[string]bool{}
 	for index := range bundle.Events {
 		event := &bundle.Events[index]
 		for _, ref := range append(append([]ledger.Ref{}, event.Inputs...), event.Outputs...) {
-			referenced[ref.Segment] = true
+			referenced[ref.Content] = true
 		}
 		for _, segment := range payloadSegments(event) {
 			referenced[segment] = true
 		}
 	}
 	for id := range referenced {
-		segment, found := segments[id]
+		reference, found := content[id]
 		if !found {
-			return fail(report, "segment_missing:"+id)
+			return fail(report, "content_missing:"+id)
 		}
-		if segment.Content == nil {
-			return fail(report, "segment_content_missing:"+id)
+		if reference.Content == nil && reference.Assurance != "opaque" {
+			return fail(report, "content_bytes_missing:"+id)
 		}
 	}
-	for _, segment := range bundle.Segments {
-		if segment.Content == nil {
+	for _, reference := range bundle.Content {
+		if reference.Content == nil || reference.Assurance == "opaque" {
 			continue
 		}
-		if ledger.ContentHash(segment.Content) != segment.ID {
-			return fail(report, "segment_hash:"+segment.ID)
+		if ledger.ContentHash(reference.Content) != reference.ObjectHash {
+			return fail(report, "content_hash:"+reference.ID)
 		}
 	}
 	manifest, _ := json.Marshal(struct {
-		TaskID      string
-		InstanceIDs []string
-		Events      []ledger.Event
-		Segments    []Segment
-		Edges       []ledger.Edge
-		Checkpoints []Checkpoint
-		Approvals   []Approval
-		Policy      Policy
-		States      []*state.State
-	}{bundle.TaskID, bundle.InstanceIDs, bundle.Events, bundle.Segments, bundle.Edges, bundle.Checkpoints, bundle.Approvals, bundle.Policy, bundle.States})
+		TaskID          string
+		InstanceIDs     []string
+		Events          []ledger.Event
+		Content         []ContentRef
+		Edges           []ledger.Edge
+		Checkpoints     []Checkpoint
+		TaskEvents      []ledger.Event
+		TaskCheckpoints []Checkpoint
+		Authority       *authority.State
+		Policy          Policy
+		States          []*state.State
+	}{bundle.TaskID, bundle.InstanceIDs, bundle.Events, bundle.Content, bundle.Edges, bundle.Checkpoints, bundle.TaskEvents, bundle.TaskCheckpoints, bundle.Authority, bundle.Policy, bundle.States})
 	if ledger.ContentHash(manifest) != bundle.Manifest.BundleHash {
 		return fail(report, "manifest_hash")
 	}
@@ -374,9 +439,9 @@ func fail(report Report, reason string) Report {
 	return report
 }
 
-// ReferencedSegments returns every segment id the events name, including segment lists inside a
+// ReferencedContent returns every segment id the events name, including segment lists inside a
 // typed payload. A bundle must carry all of them, not only the segments the task itself recorded.
-func ReferencedSegments(events []ledger.Event) []string {
+func ReferencedContent(events []ledger.Event) []string {
 	seen := map[string]bool{}
 	ids := []string{}
 	add := func(id string) {
@@ -389,10 +454,10 @@ func ReferencedSegments(events []ledger.Event) []string {
 	for index := range events {
 		event := &events[index]
 		for _, ref := range event.Inputs {
-			add(ref.Segment)
+			add(ref.Content)
 		}
 		for _, ref := range event.Outputs {
-			add(ref.Segment)
+			add(ref.Content)
 		}
 		for _, id := range payloadSegments(event) {
 			add(id)
@@ -405,20 +470,20 @@ func payloadSegments(event *ledger.Event) []string {
 	switch event.Kind {
 	case ledger.KindModelCallProposed, ledger.KindToolCallProposed:
 		if payload, err := ledger.DecodePayload[ledger.ActionProposed](event); err == nil {
-			segments := append([]string{}, payload.InputSegments...)
-			if payload.RequestSegment != "" {
-				segments = append(segments, payload.RequestSegment)
+			segments := append([]string{}, payload.InputContent...)
+			if payload.RequestContent != "" {
+				segments = append(segments, payload.RequestContent)
 			}
-			if payload.ArgumentsSegment != "" {
-				segments = append(segments, payload.ArgumentsSegment)
+			if payload.ArgumentsContent != "" {
+				segments = append(segments, payload.ArgumentsContent)
 			}
 			return segments
 		}
 	case ledger.KindModelCallExecuted, ledger.KindToolCallExecuted:
 		if payload, err := ledger.DecodePayload[ledger.ActionExecuted](event); err == nil {
-			segments := append([]string{}, payload.OutputSegments...)
-			if payload.ResponseSegment != "" {
-				segments = append(segments, payload.ResponseSegment)
+			segments := append([]string{}, payload.OutputContent...)
+			if payload.ResponseContent != "" {
+				segments = append(segments, payload.ResponseContent)
 			}
 			return segments
 		}
@@ -426,19 +491,19 @@ func payloadSegments(event *ledger.Event) []string {
 		if payload, err := ledger.DecodePayload[ledger.ContentObserved](event); err == nil {
 			segments := make([]string, 0, len(payload.Labels))
 			for _, label := range payload.Labels {
-				segments = append(segments, label.Segment)
+				segments = append(segments, label.Content)
 			}
 			return segments
 		}
 	case ledger.KindContextAssembled:
 		if payload, err := ledger.DecodePayload[ledger.ContextAssembled](event); err == nil {
-			return payload.Segments
+			return payload.Content
 		}
 	case ledger.KindDelegationSpawn:
 		return nil
 	case ledger.KindDelegationReturn:
 		if payload, err := ledger.DecodePayload[ledger.DelegationReturn](event); err == nil {
-			return payload.ResultSegments
+			return payload.ResultContent
 		}
 	}
 	return nil

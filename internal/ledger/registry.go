@@ -8,13 +8,14 @@ func Kinds() []Kind {
 		KindInstanceStarted, KindInstanceEnded,
 		KindLineageResolved, KindLineageUnresolved,
 		KindDelegationSpawn, KindDelegationReturn,
-		KindContentObserved, KindContextAssembled, KindContextCompacted,
+		KindContentObserved, KindContextAssembled,
 		KindModelCallProposed, KindModelCallExecuted, KindModelAttempt,
 		KindToolCallProposed, KindToolCallAuthorized, KindToolCallExecuted, KindToolCallUnobserved,
 		KindToolResultObserved, KindGateDecision,
 		KindPolicyChange, KindModelChange,
 		KindApprovalRequested, KindApprovalGranted, KindApprovalDenied, KindApprovalConsumed,
-		KindResponseDeleted, KindCaptureHeartbeat,
+		KindCapabilityGranted, KindDelegationGranted,
+		KindResponseDeleted,
 	}
 }
 
@@ -27,4 +28,13 @@ func Boundaries() []Boundary {
 
 func Actors() []Actor {
 	return []Actor{ActorGateway, ActorModel, ActorTool, ActorHuman}
+}
+
+// TaskKinds returns the kinds that belong to the task authority chain. They are never written to
+// an agent instance chain.
+func TaskKinds() []Kind {
+	return []Kind{
+		KindApprovalRequested, KindApprovalGranted, KindApprovalDenied, KindApprovalConsumed,
+		KindCapabilityGranted, KindDelegationGranted,
+	}
 }

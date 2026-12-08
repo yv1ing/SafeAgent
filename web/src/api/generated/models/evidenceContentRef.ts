@@ -6,10 +6,12 @@
  * OpenAPI spec version: 0.2.0
  */
 
-export interface ConsoleTaskSegmentContentView {
-  confidentiality: string;
-  content: string;
-  id: string;
-  integrity: string;
-  media_type: string;
+export interface EvidenceContentRef {
+  assurance?: string;
+  confidentiality?: string;
+  content?: string;
+  id?: string;
+  integrity?: string;
+  media_type?: string;
+  object_hash?: string;
 }

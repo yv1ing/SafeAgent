@@ -5,24 +5,26 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
-import type { EvidenceApproval } from './evidenceApproval.ts';
+import type { AuthorityState } from './authorityState.ts';
 import type { EvidenceCheckpoint } from './evidenceCheckpoint.ts';
+import type { EvidenceContentRef } from './evidenceContentRef.ts';
 import type { EvidenceManifest } from './evidenceManifest.ts';
 import type { EvidencePolicy } from './evidencePolicy.ts';
-import type { EvidenceSegment } from './evidenceSegment.ts';
 import type { LedgerEdge } from './ledgerEdge.ts';
 import type { LedgerEvent } from './ledgerEvent.ts';
 import type { StateState } from './stateState.ts';
 
 export interface EvidenceBundle {
   agent_instance_ids?: string[];
-  approvals?: EvidenceApproval[];
   checkpoints?: EvidenceCheckpoint[];
+  content?: EvidenceContentRef[];
   edges?: LedgerEdge[];
   events?: LedgerEvent[];
   manifest?: EvidenceManifest;
   policy?: EvidencePolicy;
-  segments?: EvidenceSegment[];
   states?: StateState[];
+  task_authority?: AuthorityState;
+  task_checkpoints?: EvidenceCheckpoint[];
+  task_events?: LedgerEvent[];
   task_id?: string;
 }

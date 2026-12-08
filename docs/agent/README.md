@@ -45,7 +45,7 @@ A generation request is authenticated, decoded, classified, assigned to a task/t
 <!-- prettier-ignore -->
 | Constraint | Consequence |
 | ---------- | ----------- |
-| One write model | `agent_events` is authoritative; `segments` and `blobs` are the content it references. Tasks, turns, instances, edges, states, calls, tools, decisions and findings are rebuilt from events. Checkpoints are derived at append time and are not rebuilt. |
+| Two authoritative chains | `agent_events` records execution and observation; `task_events` records approvals, capability grants and delegations. `content_objects` and `content_refs` are the immutable content those events reference. Tasks, turns, instances, edges, states, calls, tools, decisions, findings and authority projections are rebuilt from the chains. Checkpoints are derived at append time and are not rebuilt. |
 | One chain per agent instance | `agent_instance_states` is a deterministic reduction of one instance chain. A task is an aggregate over its instances and is never stored in the reducer. |
 | A task is inferred | The lineage engine combines exact provider links, content fingerprints and optional native hints. Ambiguity is explicit: `lineage.unresolved` keeps candidates instead of guessing. The online decision is recorded in `lineage_assignments`, and the content index is bounded. |
 | Corrections do not rewrite evidence | Administrator annotations merge, split or reassign only the read-time task view. Signed events, online assignments and stored ownership stay unchanged. |
@@ -66,7 +66,8 @@ cmd/docsgen              renders the reference tables under docs/agent/reference
 internal/classify        call classification: operation, purpose, purpose source and lane
 internal/lineage         deterministic task, turn, agent-definition and agent-instance resolution
 internal/ledger      event types, payloads, canonical hashing and the per-instance chain
-internal/state           per-instance reducer, labels, capabilities, obligations, approvals, coverage, risk
+internal/state           per-instance reducer: labels, capability effects, obligations, actions, coverage and risk
+internal/authority       task authority reducer: approvals, grants, delegations, attenuation
 internal/threat          findings, detectors, invariants and the threat catalogue
 internal/threat/builtin  schema, content and flow detectors
 internal/policy          ordered CEL policy and phase compilation

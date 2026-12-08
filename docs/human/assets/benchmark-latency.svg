@@ -7,75 +7,75 @@
 <rect x="310" y="74" width="10" height="10" rx="2" fill="#1f6feb"/>
 <text x="326" y="83" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">gateway</text>
 <text x="24" y="116" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">text-json</text>
-<text x="24" y="132" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 12.07 req/s</text>
-<rect x="230" y="104" width="299.3859001541451" height="12" rx="3" fill="#8c959f"/>
-<text x="535.385900154145" y="114" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">805 ms</text>
-<rect x="230" y="120" width="294.56753739937756" height="12" rx="3" fill="#1f6feb"/>
-<text x="530.5675373993776" y="130" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">792 ms</text>
+<text x="24" y="132" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 7.98 req/s</text>
+<rect x="230" y="104" width="461.35282840255513" height="12" rx="3" fill="#8c959f"/>
+<text x="697.3528284025551" y="114" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">921 ms</text>
+<rect x="230" y="120" width="546.8215771595853" height="12" rx="3" fill="#1f6feb"/>
+<text x="782.8215771595853" y="130" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1091 ms</text>
 <text x="24" y="162" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">text-stream</text>
-<text x="24" y="178" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 11.44 req/s</text>
-<rect x="230" y="150" width="267.28704649748113" height="12" rx="3" fill="#8c959f"/>
-<text x="503.28704649748113" y="160" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">718 ms</text>
-<rect x="230" y="166" width="319.902079482167" height="12" rx="3" fill="#1f6feb"/>
-<text x="555.902079482167" y="176" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">860 ms</text>
+<text x="24" y="178" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.53 req/s</text>
+<rect x="230" y="150" width="540.0608557995974" height="12" rx="3" fill="#8c959f"/>
+<text x="776.0608557995974" y="160" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1078 ms</text>
+<rect x="230" y="166" width="501.7868535562857" height="12" rx="3" fill="#1f6feb"/>
+<text x="737.7868535562857" y="176" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1001 ms</text>
 <text x="24" y="208" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">long-context-json</text>
-<text x="24" y="224" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.33 req/s</text>
-<rect x="230" y="196" width="354.2743073806556" height="12" rx="3" fill="#8c959f"/>
-<text x="590.2743073806556" y="206" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">952 ms</text>
-<rect x="230" y="212" width="392.7579567803166" height="12" rx="3" fill="#1f6feb"/>
-<text x="628.7579567803166" y="222" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1056 ms</text>
+<text x="24" y="224" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 7.31 req/s</text>
+<rect x="230" y="196" width="558.8495469623808" height="12" rx="3" fill="#8c959f"/>
+<text x="794.8495469623808" y="206" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1115 ms</text>
+<rect x="230" y="212" width="576.670988886856" height="12" rx="3" fill="#1f6feb"/>
+<text x="812.670988886856" y="222" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1151 ms</text>
 <text x="24" y="254" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">tool-call-json</text>
-<text x="24" y="270" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.30 req/s</text>
-<rect x="230" y="242" width="327.7454066536342" height="12" rx="3" fill="#8c959f"/>
-<text x="563.7454066536342" y="252" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">881 ms</text>
-<rect x="230" y="258" width="414.62848672048943" height="12" rx="3" fill="#1f6feb"/>
-<text x="650.6284867204895" y="268" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1114 ms</text>
+<text x="24" y="270" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 6.87 req/s</text>
+<rect x="230" y="242" width="564.6179608136381" height="12" rx="3" fill="#8c959f"/>
+<text x="800.6179608136381" y="252" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1127 ms</text>
+<rect x="230" y="258" width="627.5743594231029" height="12" rx="3" fill="#1f6feb"/>
+<text x="863.5743594231029" y="268" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1252 ms</text>
 <text x="24" y="300" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">text-json</text>
-<text x="24" y="316" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 11.63 req/s</text>
-<rect x="230" y="288" width="259.6669639324124" height="12" rx="3" fill="#8c959f"/>
-<text x="495.6669639324124" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">698 ms</text>
-<rect x="230" y="304" width="300.79606191789554" height="12" rx="3" fill="#1f6feb"/>
-<text x="536.7960619178955" y="314" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">808 ms</text>
+<text x="24" y="316" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.35 req/s</text>
+<rect x="230" y="288" width="444.53872894906414" height="12" rx="3" fill="#8c959f"/>
+<text x="680.5387289490641" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">887 ms</text>
+<rect x="230" y="304" width="540.6121377488923" height="12" rx="3" fill="#1f6feb"/>
+<text x="776.6121377488923" y="314" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1079 ms</text>
 <text x="24" y="346" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">text-stream</text>
-<text x="24" y="362" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 11.88 req/s</text>
-<rect x="230" y="334" width="305.55489277762354" height="12" rx="3" fill="#8c959f"/>
-<text x="541.5548927776235" y="344" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">821 ms</text>
-<rect x="230" y="350" width="278.1255721381282" height="12" rx="3" fill="#1f6feb"/>
-<text x="514.1255721381282" y="360" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">748 ms</text>
+<text x="24" y="362" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.65 req/s</text>
+<rect x="230" y="334" width="470.0530598932438" height="12" rx="3" fill="#8c959f"/>
+<text x="706.0530598932438" y="344" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">938 ms</text>
+<rect x="230" y="350" width="502.3281121974115" height="12" rx="3" fill="#1f6feb"/>
+<text x="738.3281121974114" y="360" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1002 ms</text>
 <text x="24" y="392" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">long-context-json</text>
-<text x="24" y="408" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 9.59 req/s</text>
-<rect x="230" y="380" width="318.1086811440991" height="12" rx="3" fill="#8c959f"/>
-<text x="554.1086811440991" y="390" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">855 ms</text>
-<rect x="230" y="396" width="348.9089953402118" height="12" rx="3" fill="#1f6feb"/>
-<text x="584.9089953402117" y="406" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">938 ms</text>
+<text x="24" y="408" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 7.21 req/s</text>
+<rect x="230" y="380" width="525.7024668475105" height="12" rx="3" fill="#8c959f"/>
+<text x="761.7024668475105" y="390" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1049 ms</text>
+<rect x="230" y="396" width="567.1739043967322" height="12" rx="3" fill="#1f6feb"/>
+<text x="803.1739043967322" y="406" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1132 ms</text>
 <text x="24" y="438" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">tool-call-json</text>
-<text x="24" y="454" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.14 req/s</text>
-<rect x="230" y="426" width="335.1013164344647" height="12" rx="3" fill="#8c959f"/>
-<text x="571.1013164344647" y="436" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">901 ms</text>
-<rect x="230" y="442" width="430.4900160051027" height="12" rx="3" fill="#1f6feb"/>
-<text x="666.4900160051027" y="452" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1157 ms</text>
+<text x="24" y="454" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 6.69 req/s</text>
+<rect x="230" y="426" width="527.9877811100416" height="12" rx="3" fill="#8c959f"/>
+<text x="763.9877811100416" y="436" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1054 ms</text>
+<rect x="230" y="442" width="600.7770450332918" height="12" rx="3" fill="#1f6feb"/>
+<text x="836.7770450332918" y="452" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1199 ms</text>
 <text x="24" y="484" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">text-json</text>
-<text x="24" y="500" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 9.86 req/s</text>
-<rect x="230" y="472" width="335.57013010790155" height="12" rx="3" fill="#8c959f"/>
-<text x="571.5701301079016" y="482" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">902 ms</text>
-<rect x="230" y="488" width="365.80489130113807" height="12" rx="3" fill="#1f6feb"/>
-<text x="601.804891301138" y="498" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">983 ms</text>
+<text x="24" y="500" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.82 req/s</text>
+<rect x="230" y="472" width="448.42777251863464" height="12" rx="3" fill="#8c959f"/>
+<text x="684.4277725186346" y="482" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">895 ms</text>
+<rect x="230" y="488" width="499.0204205016428" height="12" rx="3" fill="#1f6feb"/>
+<text x="735.0204205016428" y="498" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">996 ms</text>
 <text x="24" y="530" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">text-stream</text>
-<text x="24" y="546" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 10.32 req/s</text>
-<rect x="230" y="518" width="328.8951163765865" height="12" rx="3" fill="#8c959f"/>
-<text x="564.8951163765864" y="528" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">884 ms</text>
-<rect x="230" y="534" width="357.48158822591404" height="12" rx="3" fill="#1f6feb"/>
-<text x="593.481588225914" y="544" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">961 ms</text>
+<text x="24" y="546" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 8.43 req/s</text>
+<rect x="230" y="518" width="430.63640051866645" height="12" rx="3" fill="#8c959f"/>
+<text x="666.6364005186665" y="528" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">859 ms</text>
+<rect x="230" y="534" width="542.2760069049457" height="12" rx="3" fill="#1f6feb"/>
+<text x="778.2760069049457" y="544" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1082 ms</text>
 <text x="24" y="576" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">long-context-json</text>
-<text x="24" y="592" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 9.09 req/s</text>
-<rect x="230" y="564" width="326.48035388404276" height="12" rx="3" fill="#8c959f"/>
-<text x="562.4803538840428" y="574" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">877 ms</text>
-<rect x="230" y="580" width="375.45277904099316" height="12" rx="3" fill="#1f6feb"/>
-<text x="611.4527790409932" y="590" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1009 ms</text>
+<text x="24" y="592" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 7.58 req/s</text>
+<rect x="230" y="564" width="517.628692117384" height="12" rx="3" fill="#8c959f"/>
+<text x="753.628692117384" y="574" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1033 ms</text>
+<rect x="230" y="580" width="561.6861431742067" height="12" rx="3" fill="#1f6feb"/>
+<text x="797.6861431742067" y="590" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1121 ms</text>
 <text x="24" y="622" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">tool-call-json</text>
-<text x="24" y="638" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 6.88 req/s</text>
-<rect x="230" y="610" width="533.3536891466505" height="12" rx="3" fill="#8c959f"/>
-<text x="769.3536891466505" y="620" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1433 ms</text>
+<text x="24" y="638" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">300 req · 7.20 req/s</text>
+<rect x="230" y="610" width="552.7553755956311" height="12" rx="3" fill="#8c959f"/>
+<text x="788.7553755956311" y="620" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1103 ms</text>
 <rect x="230" y="626" width="630" height="12" rx="3" fill="#1f6feb"/>
-<text x="866" y="636" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1693 ms</text>
+<text x="866" y="636" font-size="10" font-weight="400" fill="#0969da" text-anchor="start">1257 ms</text>
 </svg>

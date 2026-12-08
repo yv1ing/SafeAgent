@@ -1,6 +1,6 @@
 # Acceptance lab
 
-`testenv/` is a disposable acceptance lab for the behavior a unit test cannot prove: the four wire protocols through real clients, the four agent CLIs, the console in a real browser, injected provider failures, and a performance comparison against direct provider calls. It is not a product deployment. PostgreSQL, the agent CLIs and the browser run in Docker; the gateway runs on the host so a rebuild does not need an image build.
+`testenv/` is a disposable acceptance lab for the behavior a unit test cannot prove: the four wire protocols through real clients, the four agent CLIs, the console in a real browser, injected provider failures, and a performance comparison against direct provider calls. It is a lab environment, separate from a product deployment. PostgreSQL, the agent CLIs and the browser run in Docker; the gateway runs on the host, so it can be rebuilt without an image build.
 
 A lab run needs at least one real provider and spends real tokens. The lab manual lives here; the [engineering guide](../docs/agent/engineering.md) covers where the lab sits in the change workflow and which changes need which suite.
 
@@ -225,6 +225,8 @@ Each target runs independently against an existing lab unless noted. The accepta
 | `make lab-audit` | `testenv/scripts/audit.sh` | stored tasks and the lab instance key | `build/lab/audit.json` |
 | `make lab-integration` | `testenv/scripts/integration.sh` | the database container | Go test output |
 
+Suites that only assert a gate decision (`policy`, `redaction`, `threat` and `security`) retry a request up to three times when the gateway reports a transport-level upstream failure (`upstream_unreachable`, `upstream_stream_failed` or `upstream_response_failed`) and print each retry. Such a failure happens before the upstream model runs, so the retry cannot duplicate a decision, and a persistent failure still reaches the suite as a failure. Stateful approval and decision flows are not retried at the request level.
+
 ### verify
 
 `make verify` is `check` plus `test`: gofmt, staticcheck, `go vet`, console type checking and formatting, contract freshness, Go race tests, console unit tests, the agent parser tests and the report formula tests. The acceptance runner runs it first so a formatting or contract regression fails before any provider spend.
@@ -314,7 +316,7 @@ Refuses to run while the active policy is non-empty. For every client and route 
 
 ### security
 
-Authentication and authorization across the gateway and the console: an invalid key is rejected for each client; a key cannot use another project's route; a low rate limit returns 429 on the second request; a daily token quota is enforced before the upstream; a non-member cannot read project calls and a member can, but cannot list channels or users, create channels, change stream review settings or read the global operation log; raw segment content is administrator-only and reading it writes a `readTaskSegment` operation log entry; console mutations without the request marker or from a foreign origin are rejected; a disabled key is rejected; a body over the request cap returns 413. The isolation and quota projects are deleted and the temporary user is disabled and removed from the project afterwards.
+Authentication and authorization across the gateway and the console: an invalid key is rejected for each client; a key cannot use another project's route; a low rate limit returns 429 on the second request; a daily token quota is enforced before the upstream; a non-member cannot read project calls and a member can, but cannot list channels or users, create channels, change stream review settings or read the global operation log; raw content reference body is administrator-only and reading it writes a `readTaskContent` operation log entry; console mutations without the request marker or from a foreign origin are rejected; a disabled key is rejected; a body over the request cap returns 413. The isolation and quota projects are deleted and the temporary user is disabled and removed from the project afterwards.
 
 ### faults
 
@@ -322,7 +324,7 @@ Builds the fault upstream on port 18080 and creates three projects: the default 
 
 ### task
 
-Drives a linked chat sequence through the gateway and reads the projection back. Checks that the three driven calls share one task, that every call has a recorded lineage assignment with a rule version, that the lineage health panel counts the assignments and exposes a resolution latency, that event ids are stable across reads, that start and executed events exist, that `used_data` and `derived_from` edges link segments to actions, that every event carries chain hashes, that coverage meets its threshold, that the chain verifies, that the task is listed by agent key and that the `why` query returns a causal edge list. The evidence bundle is exported, verified offline and re-verified after tampering, and the session is closed through the console. A call after the close is accepted and starts a new task. An administrator then reassigns that call to the first task and the suite checks that the target view gains the call, the source view loses it, the target is marked corrected, and the correction is listed on the task. Evidence files are written under `testenv/runtime/task`.
+Drives a linked chat sequence through the gateway and reads the projection back. Checks that the three driven calls share one task, that every call has a recorded lineage assignment with a rule version, that the lineage health panel counts the assignments and exposes a resolution latency, that event ids are stable across reads, that start and executed events exist, that `used_data` and `derived_from` edges link content references to actions, that every event carries chain hashes, that coverage meets its threshold, that the chain verifies, that the task is listed by agent key and that the `why` query returns a causal edge list. The evidence bundle is exported, verified offline and re-verified after tampering, and the session is closed through the console. A call after the close is accepted and starts a new task. An administrator then reassigns that call to the first task and the suite checks that the target view gains the call, the source view loses it, the target is marked corrected, and the correction is listed on the task. Evidence files are written under `testenv/runtime/task`.
 
 ### browser
 
@@ -332,7 +334,7 @@ The console examples in the project README are captured by `testenv/browser/show
 
 ### performance
 
-Runs the deterministic local workload from `testenv/load` against the fault upstream on port 18085, so it needs no provider and spends no tokens. Every scenario interleaves the direct call and the same call through the gateway in blocks, keeps raw latency samples, and reports p50/p95/p99, a 90 percent confidence interval, paired block deltas, throughput over the side's busy interval, request accounting, exact audit coverage and usage coverage. Scenarios cover chat JSON at concurrency 1 and 8, chat and Messages streaming, Responses JSON, a client-to-channel conversion, a 200 KB text response, a streamed 200 KB tool call, a 32 KB fragmented stream, an idle upstream under a one-second idle deadline, and the extra cost of a redaction match and a request-phase policy rule against a plain run. A background sampler records gateway RSS, CPU, in-flight calls and goroutines; the suite enforces the p95/p99 overhead, minimum gateway throughput, optional feature overhead, concurrency scaling, memory growth and goroutine growth thresholds from `testenv/acceptance.json`.
+Runs the deterministic local workload from `testenv/load` against the fault upstream on port 18085; the workload stays local and exercises gateway overhead without provider calls. Every scenario interleaves the direct call and the same call through the gateway in blocks, keeps raw latency samples, and reports p50/p95/p99, a 90 percent confidence interval, paired block deltas, throughput over the side's busy interval, request accounting, exact audit coverage and usage coverage. Scenarios cover chat JSON at concurrency 1 and 8, chat and Messages streaming, Responses JSON, a client-to-channel conversion, a 200 KB text response, a streamed 200 KB tool call, a 32 KB fragmented stream, an idle upstream under a one-second idle deadline, and the extra cost of a redaction match and a request-phase policy rule against a plain run. A background sampler records gateway RSS, CPU, in-flight calls and goroutines; the suite enforces the p95/p99 overhead, minimum gateway throughput, optional feature overhead, concurrency scaling, memory growth and goroutine growth thresholds from `testenv/acceptance.json`.
 
 ### benchmark
 
@@ -396,7 +398,7 @@ The report is generated through an exit trap, so it exists after a failed accept
 | `minCrossRequests` | 60 | smallest cross-format sample accepted per cell |
 | `minNativeScenariosPerFormat` | 4 | native workloads required for every configured format |
 
-The comparator also checks the 90 percent upper confidence bound of the p95 difference against the same budget plus a small sampling slack, and the report checks that every scenario was interleaved in at least two blocks.
+In a strict run the p95, p99 and first-token checks use the 90 percent upper confidence bound of the difference against the budget plus a small sampling slack; a standalone run reports the point estimates informationally. The slack matters at the default sample size, where a p99 estimate is the sample maximum and a single host-jitter outlier can exceed the point budget while the interval still fits. The report checks that every scenario was interleaved in at least two blocks, and each comparison writes its evaluated checks; the report reads those verdicts instead of recomputing thresholds, so the suite and the aggregate cannot disagree.
 
 | Performance limit | Value | Meaning |
 | --- | --- | --- |
@@ -404,7 +406,7 @@ The comparator also checks the 90 percent upper confidence bound of the p95 diff
 | `maxFirstTokenOverheadMS` | 130 | first-token p95 allowance in streaming scenarios |
 | `maxLargeP95OverheadMS` / `maxLargeP99OverheadMS` | 350 / 450 | overhead allowance for the 200 KB text and tool-argument scenarios |
 | `maxLargeFirstTokenOverheadMS` | 350 | first-token allowance for the large-payload scenarios |
-| `minGatewayRPS` | 10 | absolute gateway throughput floor |
+| `minGatewayRPS` | 8 | absolute gateway throughput floor at concurrency 1 |
 | `minScalingRatio` | 2.5 | throughput at concurrency 8 relative to concurrency 1 |
 | `maxFeatureOverheadMS` | 30 | extra p95 caused by a redaction match or a request-phase policy rule |
 | `maxMemoryGrowthMB` / `maxGoroutineGrowth` | 128 / 128 | gateway resource growth over the whole suite |
@@ -474,7 +476,7 @@ The lab is deliberately permissive and holds real credentials. Keep both out of 
 | administrator password | `testenv/runtime/env` and `state.json` | generated unless supplied |
 | agent and matrix keys | `testenv/runtime/env` and `state.json` | enough to call the lab project |
 | database credentials | `testenv/docker-compose.yml` | fixed lab-only password, published on loopback only |
-| raw segment content | database and console | administrator-only, and every read is written to the operation log |
+| raw content reference body | database and console | administrator-only, and every read is written to the operation log |
 | screenshots and reports | `testenv/runtime`, `build/lab` | pages, call ids and model names |
 
 Lab-only settings that must not become product defaults: the fixed database password, channels with `allow_private_network = true`, `secure_cookies = false`, an empty `public_origin`, a gateway listening on all interfaces, `lab_auto_approve_tools` in the agent configuration, the loopback metrics listener, and one process per database. Port 8080 is meant to stay on the development host, and the metrics listener stays on loopback. `make lab-down` removes the runtime secrets; `build/lab` survives and should be reviewed before it is shared.

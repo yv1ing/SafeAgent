@@ -52,10 +52,13 @@ func ApplyCall(call *entity.Call, event ledger.Event, current *state.State) (*en
 				ParentCallID: proposed.ParentCallID, PreviousResponseID: proposed.PreviousResponseID,
 				DefinitionFingerprint: proposed.DefinitionFingerprint, HistoryPrefix: proposed.HistoryPrefix,
 				ClientSessionID: proposed.ClientSessionID, ClientAgentID: proposed.ClientAgentID,
-				ClientParentAgentID: proposed.ClientParentAgentID, RequestSegment: proposed.RequestSegment,
+				ClientParentAgentID: proposed.ClientParentAgentID, RequestContent: proposed.RequestContent,
 				State: "running", CreatedAt: event.At, UpdatedAt: event.At,
 				ToolCallIDs: []string{}, RedactionLabels: []string{}, RedactionValueIDs: []string{},
 				Losses: []entity.Loss{}, Repairs: []entity.Repair{},
+			}
+			if call.ParentCallID != "" {
+				call.ParentSource = "provider"
 			}
 			if call.Operation == "" {
 				call.Operation = "generation"
@@ -131,7 +134,7 @@ func ApplyCall(call *entity.Call, event ledger.Event, current *state.State) (*en
 		call.UsageKnown = executed.Usage.Known
 		call.CostMicros, call.Currency = executed.CostMicros, executed.Currency
 		call.ResponseID, call.ResponseStore = executed.ResponseID, executed.ResponseStore
-		call.ResponseSegment = executed.ResponseSegment
+		call.ResponseContent = executed.ResponseContent
 		call.ConversationHash = executed.ConversationHash
 		call.Losses, call.Repairs = convertLosses(executed.Losses), convertRepairs(executed.Repairs)
 		for _, id := range executed.ToolCallIDs {
@@ -217,13 +220,13 @@ func Edges(event ledger.Event) []ledger.Edge {
 	}
 	for _, ref := range event.Inputs {
 		edges = append(edges, ledger.Edge{
-			ProjectID: event.ProjectID, TaskID: event.TaskID, From: ref.Segment, To: anchor, Relation: ledger.RelationUsedData,
+			ProjectID: event.ProjectID, TaskID: event.TaskID, From: ref.Content, To: anchor, Relation: ledger.RelationUsedData,
 			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
 		})
 	}
 	for _, ref := range event.Outputs {
 		edges = append(edges, ledger.Edge{
-			ProjectID: event.ProjectID, TaskID: event.TaskID, From: anchor, To: ref.Segment, Relation: ledger.RelationDerivedFrom,
+			ProjectID: event.ProjectID, TaskID: event.TaskID, From: anchor, To: ref.Content, Relation: ledger.RelationDerivedFrom,
 			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
 		})
 	}

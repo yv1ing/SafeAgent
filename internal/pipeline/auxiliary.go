@@ -22,7 +22,7 @@ type auxiliaryCall struct {
 	rules           []redact.Rule
 	scope           *redact.Scope
 	started         time.Time
-	responseSegment string
+	responseContent string
 }
 
 func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity, operation classify.Operation, input Request, publicModel string) (*auxiliaryCall, *model.Error) {
@@ -51,7 +51,6 @@ func (pipeline *Pipeline) beginAuxiliary(ctx context.Context, identity *Identity
 	}
 	recorder := NewRecorder(pipeline.repository, pipeline.logger, record, assignment, identity.AgentKey.ID)
 	recorder.EndOnFinish = true
-	recorder.CoverageThreshold = identity.Project.CoverageThreshold
 	if err := recorder.Open(ctx); err != nil {
 		pipeline.logger.Error("auxiliary call could not be recorded", "operation", operation, "error", err)
 		return nil, internal("audit_unavailable", "The call could not be recorded.")
@@ -88,10 +87,10 @@ func (auxiliary *auxiliaryCall) recordRequest(items []model.Item, params model.R
 	} else {
 		payload, _ = json.Marshal(params)
 	}
-	segment := auxiliary.recorder.Segment(eventID, payload, mediaType, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	segment := auxiliary.recorder.ContentRef(eventID, "request", payload, mediaType, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
 	inputs := []ledger.Ref{}
 	if segment != "" {
-		inputs = append(inputs, ledger.Ref{Segment: segment, Role: "request"})
+		inputs = append(inputs, ledger.Ref{Content: segment, Role: "request"})
 	}
 	auxiliary.recorder.Propose(eventID, segment, inputs)
 	auxiliary.recorder.ObserveRequest(items, 0, hits)
@@ -108,13 +107,13 @@ func (pipeline *Pipeline) beginLifecycle(ctx context.Context, identity *Identity
 	return auxiliary, nil
 }
 
-// recordResponse stores the auxiliary response body as a segment so the projection has a terminal
+// recordResponse stores the auxiliary response body as a content reference so the projection has a terminal
 // content reference instead of only a request.
 func (auxiliary *auxiliaryCall) recordResponse(content []byte) {
 	if len(content) == 0 {
 		return
 	}
-	auxiliary.responseSegment = auxiliary.recorder.Segment(ledger.NewID("evt"), content, "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	auxiliary.responseContent = auxiliary.recorder.ContentRef(ledger.NewID("evt"), "response", content, "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
 }
 
 func (pipeline *Pipeline) endAuxiliary(ctx context.Context, auxiliary *auxiliaryCall, failure *model.Error) *model.Error {
@@ -131,7 +130,7 @@ func (pipeline *Pipeline) endAuxiliary(ctx context.Context, auxiliary *auxiliary
 		code = failure.Code
 		record.ErrorCode = code
 	}
-	err := auxiliary.recorder.Finish(ctx, settled.state, string(settled.outcome), code, nil, nil, "", record.DurationMilliseconds, 0, nil, nil, nil, false, false, false, failure != nil && failure.Class == model.ClassPolicy, auxiliary.responseSegment)
+	err := auxiliary.recorder.Finish(ctx, settled.state, string(settled.outcome), code, nil, nil, "", record.DurationMilliseconds, 0, nil, nil, nil, false, false, false, failure != nil && failure.Class == model.ClassPolicy, auxiliary.responseContent)
 	if err != nil {
 		pipeline.logger.Error("auxiliary call could not be recorded", "call", record.ID, "error", err)
 		return internal("audit_unavailable", "The auxiliary call could not be recorded.")

@@ -38,6 +38,9 @@ func (store *Store) Channels(ctx context.Context, includeDeleted bool) ([]Channe
 	if err := query.Scan(ctx); err != nil {
 		return nil, err
 	}
+	if err := store.openChannels(channels); err != nil {
+		return nil, err
+	}
 	return store.attachChannelRecords(ctx, channels)
 }
 
@@ -46,11 +49,60 @@ func (store *Store) Channel(ctx context.Context, id string) (*ChannelRecord, err
 	if err := store.DB.NewSelect().Model(channel).Where("id = ?", id).Scan(ctx); err != nil {
 		return nil, missing(err)
 	}
+	if err := store.openChannel(channel); err != nil {
+		return nil, err
+	}
 	records, err := store.attachChannelRecords(ctx, []entity.Channel{*channel})
 	if err != nil {
 		return nil, err
 	}
 	return &records[0], nil
+}
+
+func (store *Store) sealChannelHeaders(channel *entity.Channel) error {
+	if len(channel.Headers) == 0 {
+		channel.Headers = map[string]string{}
+		channel.HeadersSealed = ""
+		return nil
+	}
+	payload, err := json.Marshal(channel.Headers)
+	if err != nil {
+		return err
+	}
+	sealed, err := secure.SealContext(store.Secret, payload, []byte("channel-headers:"+channel.ID))
+	if err != nil {
+		return err
+	}
+	channel.HeadersSealed = sealed
+	channel.Headers = map[string]string{}
+	return nil
+}
+
+func (store *Store) openChannel(channel *entity.Channel) error {
+	if channel.HeadersSealed == "" {
+		channel.Headers = map[string]string{}
+		return nil
+	}
+	plain, err := secure.OpenContext(store.Secret, channel.HeadersSealed, []byte("channel-headers:"+channel.ID))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(plain, &channel.Headers); err != nil {
+		return err
+	}
+	if channel.Headers == nil {
+		channel.Headers = map[string]string{}
+	}
+	return nil
+}
+
+func (store *Store) openChannels(channels []entity.Channel) error {
+	for index := range channels {
+		if err := store.openChannel(&channels[index]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (store *Store) attachChannelRecords(ctx context.Context, channels []entity.Channel) ([]ChannelRecord, error) {
@@ -104,8 +156,8 @@ func (store *Store) CreateChannel(ctx context.Context, channel *entity.Channel) 
 	channel.CreatedAt = time.Now().UTC()
 	channel.UpdatedAt = channel.CreatedAt
 	channel.DeletedAt = nil
-	if channel.Headers == nil {
-		channel.Headers = map[string]string{}
+	if err := store.sealChannelHeaders(channel); err != nil {
+		return nil, err
 	}
 	if channel.ForwardHeaders == nil {
 		channel.ForwardHeaders = []string{}
@@ -117,15 +169,15 @@ func (store *Store) CreateChannel(ctx context.Context, channel *entity.Channel) 
 }
 
 func (store *Store) UpdateChannel(ctx context.Context, id string, channel entity.Channel, version int64) (*ChannelRecord, error) {
-	if channel.Headers == nil {
-		channel.Headers = map[string]string{}
+	if err := store.sealChannelHeaders(&channel); err != nil {
+		return nil, err
 	}
 	if channel.ForwardHeaders == nil {
 		channel.ForwardHeaders = []string{}
 	}
 	result, err := store.DB.NewUpdate().Model((*entity.Channel)(nil)).
-		Set("name = ?, provider_id = ?, base_url = ?, headers = ?, forward_headers = ?, default_max_output_tokens = ?, timeout_seconds = ?, first_byte_timeout_seconds = ?, allow_private_network = ?, enabled = ?, updated_at = ?, version = version + 1",
-			channel.Name, channel.ProviderID, channel.BaseURL, channel.Headers, channel.ForwardHeaders,
+		Set("name = ?, provider_id = ?, base_url = ?, headers_sealed = ?, forward_headers = ?, default_max_output_tokens = ?, timeout_seconds = ?, first_byte_timeout_seconds = ?, allow_private_network = ?, enabled = ?, updated_at = ?, version = version + 1",
+			channel.Name, channel.ProviderID, channel.BaseURL, channel.HeadersSealed, channel.ForwardHeaders,
 			channel.DefaultMaxOutputTokens, channel.TimeoutSeconds, channel.FirstByteTimeoutSeconds,
 			channel.AllowPrivateNetwork, channel.Enabled, time.Now().UTC()).
 		Where("id = ? AND deleted_at IS NULL AND version = ?", id, version).Exec(ctx)
@@ -211,8 +263,8 @@ func (store *Store) CreateChannelBundle(ctx context.Context, provider *entity.Pr
 	channel.ID = secure.Random(12)
 	channel.Version = 1
 	channel.CreatedAt, channel.UpdatedAt = now, now
-	if channel.Headers == nil {
-		channel.Headers = map[string]string{}
+	if err := store.sealChannelHeaders(channel); err != nil {
+		return err
 	}
 	if channel.ForwardHeaders == nil {
 		channel.ForwardHeaders = []string{}
@@ -223,10 +275,20 @@ func (store *Store) CreateChannelBundle(ctx context.Context, provider *entity.Pr
 		model.Version = 1
 		model.CreatedAt, model.UpdatedAt = now, now
 	}
+	secrets := make([]entity.Secret, 0, len(keys))
 	for index := range keys {
 		keys[index].ID = secure.Random(12)
 		keys[index].ChannelID = channel.ID
 		keys[index].Enabled = true
+		sealed, err := secure.SealContext(store.Secret, []byte(keys[index].Secret), []byte("channel-key:"+keys[index].ID))
+		if err != nil {
+			return err
+		}
+		secrets = append(secrets, entity.Secret{
+			ID: secure.Random(12), Kind: "channel_key", OwnerID: keys[index].ID,
+			Sealed: sealed, Version: 1, CreatedAt: now, UpdatedAt: now,
+		})
+		keys[index].Secret = ""
 	}
 	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
 		if provider != nil {
@@ -248,7 +310,10 @@ func (store *Store) CreateChannelBundle(ctx context.Context, provider *entity.Pr
 		if len(keys) == 0 {
 			return nil
 		}
-		_, err := transaction.NewInsert().Model(&keys).Exec(ctx)
+		if _, err := transaction.NewInsert().Model(&keys).Exec(ctx); err != nil {
+			return err
+		}
+		_, err := transaction.NewInsert().Model(&secrets).Exec(ctx)
 		return err
 	})
 }
@@ -279,37 +344,60 @@ func (store *Store) CapabilityOverrides(ctx context.Context, channelIDs []string
 
 func (store *Store) ChannelKeys(ctx context.Context, channelID string) ([]entity.ChannelKey, error) {
 	keys := []entity.ChannelKey{}
-	if err := store.DB.NewSelect().Model(&keys).Where("channel_id = ?", channelID).Order("id").Scan(ctx); err != nil {
-		return nil, err
-	}
-	return keys, nil
+	err := store.DB.NewRaw(`SELECT ck.*, COALESCE(sec.sealed, '') AS secret
+		FROM channel_keys ck
+		LEFT JOIN secrets sec ON sec.kind = 'channel_key' AND sec.owner_id = ck.id
+		WHERE ck.channel_id = ? ORDER BY ck.id`, channelID).Scan(ctx, &keys)
+	return keys, err
 }
 
 func (store *Store) CreateChannelKey(ctx context.Context, channelID, label, secret, visibleSuffix string) (*entity.ChannelKey, error) {
-	key := &entity.ChannelKey{ID: secure.Random(12), ChannelID: channelID, Label: label, Secret: secret, Suffix: visibleSuffix, Enabled: true}
-	if _, err := store.DB.NewInsert().Model(key).Exec(ctx); err != nil {
+	id := secure.Random(12)
+	sealed, err := secure.SealContext(store.Secret, []byte(secret), []byte("channel-key:"+id))
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	key := &entity.ChannelKey{ID: id, ChannelID: channelID, Label: label, Suffix: visibleSuffix, Enabled: true}
+	secretRow := &entity.Secret{
+		ID: secure.Random(12), Kind: "channel_key", OwnerID: id, Sealed: sealed,
+		Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	err = store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewInsert().Model(key).Exec(ctx); err != nil {
+			return err
+		}
+		_, err := tx.NewInsert().Model(secretRow).Exec(ctx)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return key, nil
 }
 
 func (store *Store) DeleteChannelKey(ctx context.Context, channelID, id string) error {
-	result, err := store.DB.NewDelete().Model((*entity.ChannelKey)(nil)).Where("id = ? AND channel_id = ?", id, channelID).Exec(ctx)
-	if err != nil {
+	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		result, err := tx.NewDelete().Model((*entity.ChannelKey)(nil)).Where("id = ? AND channel_id = ?", id, channelID).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		if affected, _ := result.RowsAffected(); affected == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.NewDelete().Model((*entity.Secret)(nil)).Where("kind = 'channel_key' AND owner_id = ?", id).Exec(ctx)
 		return err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 // EnabledChannelKeys returns every usable upstream credential; keys of a disabled or deleted
 // channel are not offered to the runtime.
 func (store *Store) EnabledChannelKeys(ctx context.Context) ([]entity.ChannelKey, error) {
 	keys := []entity.ChannelKey{}
-	err := store.DB.NewRaw(`SELECT ck.* FROM channel_keys ck
+	err := store.DB.NewRaw(`SELECT ck.*, COALESCE(sec.sealed, '') AS secret
+		FROM channel_keys ck
 		JOIN channels ch ON ch.id = ck.channel_id AND ch.enabled AND ch.deleted_at IS NULL
+		LEFT JOIN secrets sec ON sec.kind = 'channel_key' AND sec.owner_id = ck.id
 		WHERE ck.enabled ORDER BY ck.channel_id, ck.id`).Scan(ctx, &keys)
 	return keys, err
 }

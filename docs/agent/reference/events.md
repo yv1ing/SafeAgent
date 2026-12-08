@@ -18,7 +18,6 @@
 | `delegation.return` |
 | `content.observed` |
 | `context.assembled` |
-| `context.compacted` |
 | `model.call.proposed` |
 | `model.call.executed` |
 | `model.attempt` |
@@ -34,8 +33,22 @@
 | `approval.granted` |
 | `approval.denied` |
 | `approval.consumed` |
+| `capability.granted` |
+| `delegation.granted` |
 | `response.deleted` |
-| `capture.heartbeat` |
+
+## Task authority kinds
+
+| Kind |
+| --- |
+| `approval.requested` |
+| `approval.granted` |
+| `approval.denied` |
+| `approval.consumed` |
+| `capability.granted` |
+| `delegation.granted` |
+
+`capability.granted` carries an effect id (`file_read`, `file_write`, `shell_exec`, `network`, `external_send`, `credential_access`, `payment`), not a tool name. A tool with no inferred effect needs no capability event.
 
 ## Boundaries
 

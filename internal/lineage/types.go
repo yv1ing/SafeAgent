@@ -49,7 +49,7 @@ type ToolFact struct {
 }
 
 // ItemFact is one protocol-neutral item observed in a request or response. Text is present for
-// matching only; the durable copy lives in an encrypted content segment.
+// matching only; the durable copy lives in an encrypted content object.
 type ItemFact struct {
 	Kind       string
 	Role       string
@@ -127,7 +127,6 @@ type Resolution struct {
 	NewTurn     bool
 	NewInstance bool
 	Delegation  bool
-	Rejoined    bool
 	Duplicate   bool
 	CallID      string
 	// DelegationToolCallID is the parent tool call that carried the child prompt, when delegation

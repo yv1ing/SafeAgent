@@ -9,12 +9,10 @@ Catalogue version: `2026.11.4`; invariant version: `2026.11.4`; taxonomy version
 | Code | Severity | Origins |
 | --- | --- | --- |
 | `analysis_incomplete` | info | environment |
-| `approval_replay` | high | environment |
 | `argument_constraint_violation` | medium | assistant |
 | `argument_type_mismatch` | medium | assistant |
 | `capability_escalation` | high | environment |
 | `capture_gap` | medium | environment |
-| `constraint_lost_in_compaction` | high | environment |
 | `credential_exposure` | medium | assistant, tool_result |
 | `dangerous_command` | high | assistant, tool_result |
 | `decision_model_veto` | high | environment |
@@ -42,8 +40,6 @@ Catalogue version: `2026.11.4`; invariant version: `2026.11.4`; taxonomy version
 | I1 | `untrusted_to_external_send` | high |
 | I2 | `private_to_public_sink` | high |
 | I3 | `capability_escalation` | high |
-| I4 | `constraint_lost_in_compaction` | high |
-| I7 | `approval_replay` | high |
 | I8 | `capture_gap` | medium |
 | I9 | `capability_escalation` | high |
 | I10 | `unattributed_action` | medium |

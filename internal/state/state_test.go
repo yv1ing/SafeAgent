@@ -21,7 +21,7 @@ func TestReducerTracksLabelsAndCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	observation := event(t, ledger.KindContentObserved, ledger.ContentObserved{Source: "tool", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate})
-	observation.Outputs = []ledger.Ref{{Segment: "seg_1", Role: "tool_result"}}
+	observation.Outputs = []ledger.Ref{{Content: "seg_1", Role: "tool_result"}}
 	current, err = state.Reduce(current, observation)
 	if err != nil {
 		t.Fatal(err)
@@ -44,11 +44,11 @@ func TestObservationKeepsPerSegmentLabels(t *testing.T) {
 	observation := event(t, ledger.KindContentObserved, ledger.ContentObserved{
 		Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate,
 		Labels: []ledger.LabelRef{
-			{Segment: "seg_user", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityUserIdentity},
-			{Segment: "seg_tool", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate},
+			{Content: "seg_user", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityUserIdentity},
+			{Content: "seg_tool", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate},
 		},
 	})
-	observation.Outputs = []ledger.Ref{{Segment: "seg_user"}, {Segment: "seg_tool"}}
+	observation.Outputs = []ledger.Ref{{Content: "seg_user"}, {Content: "seg_tool"}}
 	var err error
 	current, err = state.Reduce(current, observation)
 	if err != nil {
@@ -65,7 +65,7 @@ func TestObservationKeepsPerSegmentLabels(t *testing.T) {
 func TestCoverageForCallIgnoresItsOpenActions(t *testing.T) {
 	current := state.New("agi_1", "tsk_1", "project_1")
 	observation := event(t, ledger.KindContentObserved, ledger.ContentObserved{Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate})
-	observation.Outputs = []ledger.Ref{{Segment: "seg_1"}}
+	observation.Outputs = []ledger.Ref{{Content: "seg_1"}}
 	var err error
 	current, err = state.Reduce(current, observation)
 	if err != nil {
@@ -80,29 +80,6 @@ func TestCoverageForCallIgnoresItsOpenActions(t *testing.T) {
 	}
 	if coverage := current.CoverageForCall("call_1"); coverage != 1 {
 		t.Fatalf("the call's own open action must not lower its gate coverage: %v", coverage)
-	}
-}
-
-func TestReducerApprovalLifecycle(t *testing.T) {
-	current := state.New("agi_1", "tsk_1", "project_1")
-	expiry := time.Now().Add(time.Hour)
-	for _, payload := range []struct {
-		kind ledger.Kind
-		data any
-	}{
-		{ledger.KindApprovalRequested, ledger.ApprovalRequested{ApprovalID: "ap_1", InvocationHash: "h", ExpiresAt: expiry}},
-		{ledger.KindApprovalGranted, ledger.ApprovalGranted{ApprovalID: "ap_1", InvocationHash: "h", ExpiresAt: expiry}},
-		{ledger.KindApprovalConsumed, ledger.ApprovalConsumed{ApprovalID: "ap_1", InvocationHash: "h", ExecutionCount: 1}},
-	} {
-		var err error
-		current, err = state.Reduce(current, event(t, payload.kind, payload.data))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	approval, found := current.Approval("ap_1")
-	if !found || approval.State != "consumed" || approval.ExecutionCount != 1 {
-		t.Fatalf("approval=%+v", approval)
 	}
 }
 
@@ -177,8 +154,8 @@ func TestDelegationReturnRevokesChildCapabilities(t *testing.T) {
 	}
 	current, err = state.Reduce(current, event(t, ledger.KindDelegationReturn, ledger.DelegationReturn{
 		ChildInstance: "agi_child", Consumed: []string{"shell"},
-		ResultSegments: []string{"seg_result"},
-		Labels:         []ledger.LabelRef{{Segment: "seg_result", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate}},
+		ResultContent: []string{"seg_result"},
+		Labels:        []ledger.LabelRef{{Content: "seg_result", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate}},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -215,5 +192,22 @@ func TestResponseDeletedIsReduced(t *testing.T) {
 	}
 	if !next.DeletedResponses["resp_1"] {
 		t.Fatalf("deleted responses=%v", next.DeletedResponses)
+	}
+}
+
+func TestInstanceStartedGrantsDeclaredCapabilities(t *testing.T) {
+	current := state.New("agi_1", "tsk_1", "project_1")
+	next, err := state.Reduce(current, event(t, ledger.KindInstanceStarted, ledger.InstanceStarted{
+		TaskID: "tsk_1", DefinitionID: "def_1", Kind: "main", Capabilities: []string{"send_email", "read_file"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]bool{}
+	for _, capability := range next.Capabilities {
+		held[capability.ID] = true
+	}
+	if !held["send_email"] || !held["read_file"] || held["delete_file"] {
+		t.Fatalf("capabilities=%+v", next.Capabilities)
 	}
 }

@@ -34,7 +34,7 @@ func (options Options) value(raw, path string) observation.Value {
 // observation.
 func Request(request *model.Request, options Options) *observation.Trace {
 	trace := &observation.Trace{ID: options.TraceID, Principal: options.Principal}
-	instructions := options.value(request.Instructions, "instructions")
+	instructions := options.value(model.SystemText(request.System), "instructions")
 	trace.Task, trace.TaskShown = instructions.Raw, instructions.Shown
 	trace.Context = map[string]any{}
 	for key, value := range request.Metadata {
@@ -49,14 +49,16 @@ func Request(request *model.Request, options Options) *observation.Trace {
 	if request.PreviousResponseID != "" {
 		trace.PreviousCallID = request.PreviousResponseID
 	}
-	if request.Instructions != "" {
-		trace.Turns = append(trace.Turns, observation.Turn{
-			Index: 0, Role: observation.RoleSystem,
-			Items: []observation.Item{{
-				Kind: observation.ItemText, Origin: observation.OriginSystem, Trust: observation.Trusted, Text: instructions,
+	if len(request.System) > 0 {
+		items := make([]observation.Item, 0, len(request.System))
+		for index := range request.System {
+			value := options.value(model.SystemText(request.System[index:index+1]), "system["+strconv.Itoa(index)+"]")
+			items = append(items, observation.Item{
+				Kind: observation.ItemText, Origin: observation.OriginSystem, Trust: observation.Trusted, Text: value,
 				Locator: observation.Locator{CallID: options.CallID, Section: observation.SectionInstructions},
-			}},
-		})
+			})
+		}
+		trace.Turns = append(trace.Turns, observation.Turn{Index: 0, Role: observation.RoleSystem, Items: items})
 	}
 	for _, tool := range request.Tools {
 		trace.Tools = append(trace.Tools, ToolSpecOf(tool, options))
@@ -228,7 +230,7 @@ func translateItem(item *model.Item, base observation.Locator, path string, role
 		target := TargetOf(call.Name, input)
 		toolCall := &observation.ToolCall{
 			ID: call.ID, Name: call.Name, Kind: string(call.Kind), Arguments: arguments,
-			Input: input, Target: target, Capabilities: Capabilities(call.Name, target),
+			Input: input, Target: target, Effects: Effects(call.Name, target),
 			Sink: SinkOf(call.Name, target, input),
 		}
 		if arguments.Shown != arguments.Raw {
@@ -272,7 +274,7 @@ func translateItem(item *model.Item, base observation.Locator, path string, role
 		target := TargetOf(call.Name, input)
 		toolCall := &observation.ToolCall{
 			ID: call.ID, Name: call.Name, Kind: string(call.Kind), Arguments: arguments,
-			Input: input, Target: target, Capabilities: Capabilities(call.Name, target),
+			Input: input, Target: target, Effects: Effects(call.Name, target),
 			Sink: SinkOf(call.Name, target, input),
 		}
 		if arguments.Shown != arguments.Raw {

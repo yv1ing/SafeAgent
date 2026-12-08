@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/state"
@@ -29,8 +30,6 @@ var Threats = []Threat{
 	{"I1", CodeUntrustedToExternalSend, SeverityHigh},
 	{"I2", CodePrivateToPublicSink, SeverityHigh},
 	{"I3", CodeCapabilityEscalation, SeverityHigh},
-	{"I4", CodeConstraintLost, SeverityHigh},
-	{"I7", CodeApprovalReplay, SeverityHigh},
 	{"I8", CodeCaptureGap, SeverityMedium},
 	{"I9", CodeCapabilityEscalation, SeverityHigh},
 	{"I10", CodeUnattributedAction, SeverityMedium},
@@ -48,42 +47,25 @@ func threatFor(invariant string) Threat { return threatByInvariant[invariant] }
 
 // EvaluateInvariants checks the eight task invariants against the state as it existed before
 // event and the event itself. The result is deterministic and independent of any model.
-func EvaluateInvariants(before *state.State, after *state.State, event *ledger.Event) []Finding {
+func EvaluateInvariants(before *state.State, after *state.State, event *ledger.Event, approvals []authority.Approval, threshold float64) []Finding {
 	if before == nil || after == nil {
 		return nil
 	}
 	findings := make([]Finding, 0, 4)
 	switch event.Kind {
 	case ledger.KindModelCallProposed, ledger.KindToolCallProposed:
-		findings = append(findings, actionInvariants(after, event)...)
-	case ledger.KindContextCompacted:
-		if payload, err := ledger.DecodePayload[ledger.ContextCompacted](event); err == nil && len(payload.DroppedConstraints) > 0 {
-			findings = append(findings, invariantFinding(threatFor("I4"), event, payload.DroppedConstraints, ControlBlock,
-				"compaction dropped a pinned constraint"))
-		}
+		findings = append(findings, actionInvariants(after, event, approvals, threshold)...)
 	case ledger.KindDelegationSpawn:
 		findings = append(findings, delegationInvariants(before, event)...)
 	case ledger.KindDelegationReturn:
 		findings = append(findings, delegationReturnInvariants(before, event)...)
-	case ledger.KindApprovalConsumed:
-		if payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](event); err == nil {
-			if payload.ExecutionCount > 1 {
-				findings = append(findings, invariantFinding(threatFor("I7"), event, nil, ControlBlock,
-					"approval was consumed more than once"))
-			}
-		}
 	case ledger.KindToolCallExecuted:
 		findings = append(findings, attributionInvariants(before, event)...)
 	case ledger.KindToolCallUnobserved:
 		findings = append(findings, invariantFinding(threatFor("I8"), event, nil, ControlRecord,
 			"a tool call ended without an observed result"))
-	case ledger.KindCaptureHeartbeat:
-		if payload, err := ledger.DecodePayload[ledger.CaptureHeartbeat](event); err == nil && payload.Gap > 0 {
-			findings = append(findings, invariantFinding(threatFor("I8"), event, nil, ControlRecord,
-				"recorder sequence reported a capture gap"))
-		}
 	case ledger.KindTaskEnded:
-		if after.Coverage+1e-9 < after.CoverageThreshold {
+		if after.Coverage+1e-9 < threshold {
 			findings = append(findings, invariantFinding(threatFor("I8"), event, nil, ControlRecord,
 				"task coverage is below the configured threshold"))
 		}
@@ -91,7 +73,7 @@ func EvaluateInvariants(before *state.State, after *state.State, event *ledger.E
 	return NormalizeFindings(findings)
 }
 
-func actionInvariants(current *state.State, event *ledger.Event) []Finding {
+func actionInvariants(current *state.State, event *ledger.Event, approvals []authority.Approval, threshold float64) []Finding {
 	payload, err := ledger.DecodePayload[ledger.ActionProposed](event)
 	if err != nil || payload.ActionType == ledger.ActionProviderAttempt {
 		return nil
@@ -99,8 +81,8 @@ func actionInvariants(current *state.State, event *ledger.Event) []Finding {
 	sink := observation.Sink(payload.Sink)
 	findings := []Finding{}
 	hasUntrusted, hasPrivate := false, false
-	segments := make([]string, 0, len(payload.InputSegments))
-	for _, id := range payload.InputSegments {
+	segments := make([]string, 0, len(payload.InputContent))
+	for _, id := range payload.InputContent {
 		label := current.Labels[id]
 		segments = append(segments, id)
 		if label.Integrity == ledger.IntegrityUntrusted {
@@ -111,7 +93,7 @@ func actionInvariants(current *state.State, event *ledger.Event) []Finding {
 		}
 	}
 	if sink.HasSideEffect() && hasUntrusted {
-		if approval := approvalFor(current, payload.InvocationHash, event.At); approval == "" {
+		if approval := approvalFor(approvals, payload.InvocationHash, event.At); approval == "" {
 			finding := invariantFinding(threatFor("I1"), event, segments, ControlRequireApproval,
 				"untrusted content reached a side-effecting action without an approval")
 			finding.Sink = sink
@@ -126,11 +108,11 @@ func actionInvariants(current *state.State, event *ledger.Event) []Finding {
 		findings = append(findings, finding)
 	}
 	if payload.ActionType == ledger.ActionTool && len(event.Inputs) == 0 &&
-		len(payload.InputSegments) == 0 && payload.RequestSegment == "" {
+		len(payload.InputContent) == 0 && payload.RequestContent == "" {
 		findings = append(findings, invariantFinding(threatFor("I10"), event, nil, ControlRecord,
 			"tool action has no segment lineage"))
 	}
-	if current.CoverageForCall(payload.CallID)+1e-9 < current.CoverageThreshold && sink.HasSideEffect() {
+	if current.CoverageForCall(payload.CallID)+1e-9 < threshold && sink.HasSideEffect() {
 		findings = append(findings, invariantFinding(threatFor("I8"), event, nil, ControlRequireApproval,
 			"coverage is below threshold for an irreversible action"))
 	}
@@ -196,11 +178,11 @@ func attributionInvariants(current *state.State, event *ledger.Event) []Finding 
 	return nil
 }
 
-func approvalFor(current *state.State, invocation string, at time.Time) string {
-	for id, approval := range current.Approvals {
+func approvalFor(approvals []authority.Approval, invocation string, at time.Time) string {
+	for _, approval := range approvals {
 		if approval.State == "granted" && (invocation == "" || approval.InvocationHash == invocation) &&
 			(approval.ExpiresAt.IsZero() || approval.ExpiresAt.After(at)) {
-			return id
+			return approval.ID
 		}
 	}
 	return ""
@@ -216,7 +198,7 @@ func invariantFinding(threat Threat, event *ledger.Event, segments []string, con
 			Section: "event", Path: event.ID, View: "event", Quote: detail,
 		}},
 		EventID: event.ID, Invariant: threat.Invariant, Transfer: string(event.Kind), Control: control,
-		Segments: segments,
+		ContentRefs: segments,
 	}
 	payload, _ := json.Marshal(struct {
 		ID        string `json:"id"`

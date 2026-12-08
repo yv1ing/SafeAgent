@@ -576,15 +576,27 @@ function performanceChecks() {
       const ttftLimit = large
         ? (limit.maxLargeFirstTokenOverheadMS ?? limit.maxFirstTokenOverheadMS)
         : limit.maxFirstTokenOverheadMS;
+      const comparison = new Map(
+        (Array.isArray(scenario.comparison) ? scenario.comparison : []).map((row) => [
+          row.name,
+          row,
+        ]),
+      );
+      const p95 = comparison.get('p95 latency');
       rows.push({
         name: `${scenario.label} p95 overhead`,
-        passed: (scenario.overhead?.p95_ms ?? Infinity) <= p95Limit,
-        detail: `${(scenario.overhead?.p95_ms ?? 0).toFixed(1)} ms (limit ${p95Limit} ms)`,
+        passed: p95 ? p95.passed : (scenario.overhead?.p95_ms ?? Infinity) <= p95Limit,
+        detail: p95
+          ? p95.detail
+          : `${(scenario.overhead?.p95_ms ?? 0).toFixed(1)} ms (limit ${p95Limit} ms)`,
       });
+      const p99 = comparison.get('p99 latency');
       rows.push({
         name: `${scenario.label} p99 overhead`,
-        passed: (scenario.overhead?.p99_ms ?? Infinity) <= p99Limit,
-        detail: `${(scenario.overhead?.p99_ms ?? 0).toFixed(1)} ms (limit ${p99Limit} ms)`,
+        passed: p99 ? p99.passed : (scenario.overhead?.p99_ms ?? Infinity) <= p99Limit,
+        detail: p99
+          ? p99.detail
+          : `${(scenario.overhead?.p99_ms ?? 0).toFixed(1)} ms (limit ${p99Limit} ms)`,
       });
       rows.push({
         name: `${scenario.label} throughput`,
@@ -593,14 +605,18 @@ function performanceChecks() {
           limit.minGatewayRPS
         }), ${((scenario.overhead?.throughput_ratio ?? 0) * 100).toFixed(0)}% of direct`,
       });
+      const firstToken = comparison.get('first token');
       rows.push({
         name: `${scenario.label} first token`,
-        passed:
-          (scenario.gateway?.first_token_p95_ms ?? 0) <=
-          (scenario.direct?.first_token_p95_ms ?? 0) + ttftLimit,
-        detail: `${(scenario.gateway?.first_token_p95_ms ?? 0).toFixed(1)} ms (direct ${(
-          scenario.direct?.first_token_p95_ms ?? 0
-        ).toFixed(1)} ms + ${ttftLimit} ms)`,
+        passed: firstToken
+          ? firstToken.passed
+          : (scenario.gateway?.first_token_p95_ms ?? 0) <=
+            (scenario.direct?.first_token_p95_ms ?? 0) + ttftLimit,
+        detail: firstToken
+          ? firstToken.detail
+          : `${(scenario.gateway?.first_token_p95_ms ?? 0).toFixed(1)} ms (direct ${(
+              scenario.direct?.first_token_p95_ms ?? 0
+            ).toFixed(1)} ms + ${ttftLimit} ms)`,
       });
       rows.push({
         name: `${scenario.label} paired samples`,

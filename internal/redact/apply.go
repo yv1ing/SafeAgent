@@ -99,7 +99,11 @@ func (applier *applier) immutables(values ...string) error {
 }
 
 func (applier *applier) request(request *model.Request) error {
-	request.Instructions = applier.text(request.Instructions, "instructions")
+	for index := range request.System {
+		if err := applier.item(&request.System[index], "system["+strconv.Itoa(index)+"]"); err != nil {
+			return err
+		}
+	}
 	request.User = applier.text(request.User, "user")
 	request.SafetyIdentifier = applier.text(request.SafetyIdentifier, "safety_identifier")
 	request.PromptCacheKey = applier.text(request.PromptCacheKey, "prompt_cache_key")
@@ -293,13 +297,24 @@ func (applier *applier) toolCall(call *model.ToolCall, path string) error {
 	if err := applier.immutables(call.ID, call.Name); err != nil {
 		return err
 	}
+	original := call.Arguments
 	if call.Kind == model.ToolCustom {
 		call.Arguments = applier.text(call.Arguments, path+".arguments")
-		return nil
+	} else {
+		arguments, err := applier.redactJSON([]byte(call.Arguments), path+".arguments")
+		call.Arguments = string(arguments)
+		if err != nil {
+			return err
+		}
 	}
-	arguments, err := applier.redactJSON([]byte(call.Arguments), path+".arguments")
-	call.Arguments = string(arguments)
-	return err
+	if !applier.dry && call.Arguments != original && call.Signature != nil {
+		call.Signature = nil
+		applier.result.Losses = append(applier.result.Losses, model.Loss{
+			Path: path + ".signature", Code: model.LossSignatureInvalidated, Class: model.LossDegraded,
+			Detail: "the tool call arguments were redacted; the original signature is invalid and was removed",
+		})
+	}
+	return nil
 }
 
 func (applier *applier) media(media *model.Media, path string) error {

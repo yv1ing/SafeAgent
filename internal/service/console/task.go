@@ -2,9 +2,11 @@ package console
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/service/access"
@@ -116,7 +118,7 @@ type TaskDetail struct {
 	Calls       []entity.Call
 	Events      []ledger.Event
 	Findings    []entity.Finding
-	Segments    []entity.Segment
+	Content     []entity.ContentRef
 	Edges       []ledger.Edge
 	ToolCalls   []entity.ToolCall
 	ToolResults []entity.ToolResult
@@ -163,7 +165,7 @@ func (service *TaskService) Get(ctx context.Context, actor access.Actor, project
 	if err != nil {
 		return nil, err
 	}
-	segments, err := service.store.SegmentsOfTask(ctx, projectID, taskID)
+	content, err := service.store.ContentRefsOfTask(ctx, projectID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +207,7 @@ func (service *TaskService) Get(ctx context.Context, actor access.Actor, project
 	}
 	return &TaskDetail{
 		Task: task, Turns: turns, Instances: instances, Calls: calls, Events: events,
-		Findings: findings, Segments: segments, Edges: edges, ToolCalls: toolCalls,
+		Findings: findings, Content: content, Edges: edges, ToolCalls: toolCalls,
 		ToolResults: toolResults, Decisions: decisions, Approvals: approvals,
 		Assignments: assignments, Integrity: integrity,
 	}, nil
@@ -244,7 +246,7 @@ func (service *TaskService) Why(ctx context.Context, actor access.Actor, project
 				walk(edge.From)
 				continue
 			}
-			if edge.From == target && (edge.Relation == ledger.RelationAuthorizedBy || edge.Relation == ledger.RelationExecutedBy) {
+			if edge.From == target && (edge.Relation == ledger.RelationAuthorizedBy) {
 				result = append(result, edge)
 				walk(edge.To)
 			}
@@ -254,7 +256,7 @@ func (service *TaskService) Why(ctx context.Context, actor access.Actor, project
 	return result, nil
 }
 
-func (service *TaskService) Blast(ctx context.Context, actor access.Actor, projectID, taskID, segmentID string) ([]ledger.Edge, error) {
+func (service *TaskService) Blast(ctx context.Context, actor access.Actor, projectID, taskID, contentID string) ([]ledger.Edge, error) {
 	detail, err := service.Get(ctx, actor, projectID, taskID)
 	if err != nil {
 		return nil, err
@@ -274,18 +276,18 @@ func (service *TaskService) Blast(ctx context.Context, actor access.Actor, proje
 			}
 		}
 	}
-	walk(segmentID)
+	walk(contentID)
 	return result, nil
 }
 
-func (service *TaskService) Segment(ctx context.Context, actor access.Actor, projectID, segmentID string) (*entity.Segment, []byte, error) {
+func (service *TaskService) Content(ctx context.Context, actor access.Actor, projectID, contentID string) (*entity.ContentRef, []byte, error) {
 	if err := actor.RequireAdmin(); err != nil {
 		return nil, nil, err
 	}
 	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
 		return nil, nil, err
 	}
-	return service.store.Segment(ctx, projectID, segmentID)
+	return service.store.ContentRef(ctx, projectID, contentID)
 }
 
 func (service *TaskService) Bundle(ctx context.Context, actor access.Actor, projectID, taskID string) (evidence.Bundle, error) {
@@ -295,7 +297,16 @@ func (service *TaskService) Bundle(ctx context.Context, actor access.Actor, proj
 	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
 		return evidence.Bundle{}, err
 	}
-	return service.store.EvidenceBundle(ctx, projectID, taskID)
+	bundle, err := service.store.EvidenceBundle(ctx, projectID, taskID)
+	if err != nil {
+		return evidence.Bundle{}, access.Translate(err)
+	}
+	detail, _ := json.Marshal(map[string]string{"task_id": taskID})
+	_ = service.store.RecordOperation(ctx, &entity.OperationLog{
+		ID: ledger.NewID("op"), UserID: actor.UserID, Action: "task.export_bundle",
+		ProjectID: projectID, Detail: detail, CreatedAt: time.Now().UTC(),
+	})
+	return bundle, nil
 }
 
 func (service *TaskService) Approve(ctx context.Context, actor access.Actor, projectID, taskID, approvalID string) error {
@@ -315,14 +326,24 @@ func (service *TaskService) Approve(ctx context.Context, actor access.Actor, pro
 	if approval.State != "pending" {
 		return access.Conflict("approval_not_pending")
 	}
-	if approval.ExpiresAt != nil && !approval.ExpiresAt.After(time.Now().UTC()) {
+	if approval.ExpiresAt == nil {
+		return access.Conflict("approval_expired")
+	}
+	if !approval.ExpiresAt.After(time.Now().UTC()) {
 		return access.Conflict("approval_expired")
 	}
 	payload := ledger.ApprovalGranted{
 		ApprovalID: approvalID, Approver: actor.UserID, ExpiresAt: *approval.ExpiresAt,
 		InvocationHash: approval.InvocationHash,
 	}
-	return service.store.AppendApproval(ctx, projectID, taskID, actor.UserID, string(ledger.KindApprovalGranted), payload)
+	err = service.store.AppendApproval(ctx, projectID, taskID, actor.UserID, string(ledger.KindApprovalGranted), payload)
+	if errors.Is(err, authority.ErrNotPending) || errors.Is(err, authority.ErrConsumed) {
+		return access.Conflict("approval_not_pending")
+	}
+	if errors.Is(err, repository.ErrTaskNotOpen) {
+		return access.Conflict("task_not_open")
+	}
+	return err
 }
 
 func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projectID, taskID, approvalID, reason string) error {
@@ -342,7 +363,14 @@ func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projec
 	if approval.State != "pending" {
 		return access.Conflict("approval_not_pending")
 	}
-	return service.store.AppendApproval(ctx, projectID, taskID, actor.UserID, string(ledger.KindApprovalDenied), ledger.ApprovalDenied{ApprovalID: approvalID, Reason: reason})
+	err = service.store.AppendApproval(ctx, projectID, taskID, actor.UserID, string(ledger.KindApprovalDenied), ledger.ApprovalDenied{ApprovalID: approvalID, Reason: reason})
+	if errors.Is(err, authority.ErrNotPending) || errors.Is(err, authority.ErrConsumed) {
+		return access.Conflict("approval_not_pending")
+	}
+	if errors.Is(err, repository.ErrTaskNotOpen) {
+		return access.Conflict("task_not_open")
+	}
+	return err
 }
 
 func (service *TaskService) Close(ctx context.Context, actor access.Actor, projectID, taskID string) error {

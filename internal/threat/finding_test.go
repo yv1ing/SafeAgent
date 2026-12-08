@@ -59,8 +59,8 @@ func TestVerdictDistinguishesMediumAndIncomplete(t *testing.T) {
 }
 
 func TestEveryCodeHasAnAxisMapping(t *testing.T) {
-	if len(threat.CodeCatalogue) != 26 {
-		t.Fatalf("expected 26 codes, got %d", len(threat.CodeCatalogue))
+	if len(threat.CodeCatalogue) != 24 {
+		t.Fatalf("expected 24 codes, got %d", len(threat.CodeCatalogue))
 	}
 	origins := []observation.Origin{
 		observation.OriginSystem, observation.OriginDeveloper, observation.OriginUser,
@@ -153,5 +153,28 @@ func evidenceRef() observation.ItemRef {
 	return observation.ItemRef{
 		Turn: 0, Position: 0,
 		Item: observation.Item{Locator: observation.Locator{CallID: "call_1", Section: observation.SectionRequest, Ordinal: 0}},
+	}
+}
+
+func TestAssessTreatsIncompleteEvidenceAsUnknown(t *testing.T) {
+	cases := []struct {
+		name  string
+		input threat.Assessment
+		want  string
+	}{
+		{"clean", threat.Assessment{MaxSeverity: threat.SeverityInfo, Coverage: 1, Threshold: 0.9}, threat.VerdictSafe},
+		{"medium", threat.Assessment{MaxSeverity: threat.SeverityMedium, Coverage: 1, Threshold: 0.9}, threat.VerdictUnknown},
+		{"high wins over incomplete", threat.Assessment{MaxSeverity: threat.SeverityHigh, Coverage: 0, Threshold: 1, AnalysisIncomplete: true}, threat.VerdictUnsafe},
+		{"threshold", threat.Assessment{MaxSeverity: threat.SeverityInfo, Coverage: 0.89, Threshold: 0.9}, threat.VerdictUnknown},
+		{"unresolved", threat.Assessment{MaxSeverity: threat.SeverityInfo, Coverage: 1, Threshold: 0.9, Unresolved: true}, threat.VerdictUnknown},
+		{"gap", threat.Assessment{MaxSeverity: threat.SeverityInfo, Coverage: 1, Threshold: 0.9, Gaps: 1}, threat.VerdictUnknown},
+		{"analysis incomplete", threat.Assessment{MaxSeverity: threat.SeverityInfo, Coverage: 1, Threshold: 0.9, AnalysisIncomplete: true}, threat.VerdictUnknown},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := threat.Assess(test.input).Value; got != test.want {
+				t.Fatalf("verdict=%s want=%s", got, test.want)
+			}
+		})
 	}
 }

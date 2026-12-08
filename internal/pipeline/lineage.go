@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
+	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
 
@@ -100,7 +102,38 @@ func toolFacts(tools []model.Tool) []lineage.ToolFact {
 }
 
 func definitionFingerprint(secret []byte, request *model.Request, family string) string {
-	return lineage.DefinitionFingerprint(secret, request.Instructions, toolFacts(request.Tools), family)
+	return lineage.DefinitionFingerprint(secret, requestSystemText(request), toolFacts(request.Tools), family)
+}
+
+// requestSystemText joins every system/developer item. All four codecs normalise their native
+// system prompt into Request.System before this point.
+func requestSystemText(request *model.Request) string {
+	parts := make([]string, 0, len(request.System))
+	for _, item := range request.System {
+		if text := item.Text(); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func declaredToolCapabilities(tools []model.Tool) []string {
+	capabilities := make([]string, 0, len(tools))
+	seen := map[string]bool{}
+	for _, tool := range tools {
+		if tool.Name == "" {
+			continue
+		}
+		for _, capability := range adapter.DeclaredEffects(tool.Name, tool.Description) {
+			if seen[capability] {
+				continue
+			}
+			seen[capability] = true
+			capabilities = append(capabilities, capability)
+		}
+	}
+	sort.Strings(capabilities)
+	return capabilities
 }
 
 func definitionRow(projectID, fingerprint, family string, stable bool) entity.AgentDefinition {
@@ -121,13 +154,13 @@ func (pipeline *Pipeline) lineageRecord(call entity.Call, taskState string, cont
 			SessionID: call.ClientSessionID, AgentID: call.ClientAgentID, ParentAgentID: call.ClientParentAgentID,
 		},
 	}
-	if payload, found := contents[call.RequestSegment]; found {
+	if payload, found := contents[call.RequestContent]; found {
 		request := new(model.Request)
 		if json.Unmarshal(payload, request) == nil {
 			record.RequestItems = requestItemFacts(request.Items)
 		}
 	}
-	if payload, found := contents[call.ResponseSegment]; found {
+	if payload, found := contents[call.ResponseContent]; found {
 		response := new(model.Response)
 		if json.Unmarshal(payload, response) == nil {
 			record.ResponseItems = requestItemFacts(response.Items)
@@ -148,15 +181,15 @@ func (pipeline *Pipeline) lineageCandidates(ctx context.Context, projectID, agen
 	if err != nil {
 		return nil, err
 	}
-	segmentIDs := make([]string, 0, len(calls)*2)
+	contentIDs := make([]string, 0, len(calls)*2)
 	for _, call := range calls {
-		for _, id := range []string{call.RequestSegment, call.ResponseSegment} {
+		for _, id := range []string{call.RequestContent, call.ResponseContent} {
 			if id != "" {
-				segmentIDs = append(segmentIDs, id)
+				contentIDs = append(contentIDs, id)
 			}
 		}
 	}
-	contents, err := pipeline.repository.SegmentContents(ctx, projectID, segmentIDs)
+	contents, err := pipeline.repository.ContentTexts(ctx, projectID, contentIDs)
 	if err != nil {
 		return nil, err
 	}

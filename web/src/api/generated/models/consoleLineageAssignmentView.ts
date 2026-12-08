@@ -17,6 +17,7 @@ export interface ConsoleLineageAssignmentView {
   origin: string;
   parent_call_id: string;
   parent_instance_id: string;
+  parent_source: string;
   reasons: unknown;
   rule_version: string;
   score: number;

@@ -14,7 +14,7 @@ export interface ConsoleToolResultView {
   is_error: boolean;
   matched_tool_call_id: string;
   model_call_id: string;
-  result_segment: string;
+  result_content: string;
   status: ConsoleToolResultViewStatus;
   task_id: string;
   tool_call_id: string;

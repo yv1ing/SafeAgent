@@ -5,12 +5,6 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
+import type { AuthorityDelegation } from './authorityDelegation.ts';
 
-export interface StateApproval {
-  approver?: string;
-  execution_count?: number;
-  expires_at?: string;
-  id?: string;
-  invocation_hash?: string;
-  state?: string;
-}
+export type AuthorityStateDelegations = { [key: string]: AuthorityDelegation };

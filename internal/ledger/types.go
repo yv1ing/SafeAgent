@@ -27,7 +27,6 @@ const (
 
 	KindContentObserved    Kind = "content.observed"
 	KindContextAssembled   Kind = "context.assembled"
-	KindContextCompacted   Kind = "context.compacted"
 	KindModelCallProposed  Kind = "model.call.proposed"
 	KindModelCallExecuted  Kind = "model.call.executed"
 	KindModelAttempt       Kind = "model.attempt"
@@ -41,10 +40,11 @@ const (
 	KindApprovalGranted    Kind = "approval.granted"
 	KindApprovalDenied     Kind = "approval.denied"
 	KindApprovalConsumed   Kind = "approval.consumed"
+	KindCapabilityGranted  Kind = "capability.granted"
+	KindDelegationGranted  Kind = "delegation.granted"
 	KindPolicyChange       Kind = "policy.change"
 	KindModelChange        Kind = "model.change"
 	KindResponseDeleted    Kind = "response.deleted"
-	KindCaptureHeartbeat   Kind = "capture.heartbeat"
 )
 
 type Boundary string
@@ -70,7 +70,7 @@ const (
 )
 
 type Ref struct {
-	Segment string `json:"segment"`
+	Content string `json:"content"`
 	Role    string `json:"role"`
 }
 
@@ -137,17 +137,33 @@ type Draft struct {
 	Payload   any
 }
 
-type Segment struct {
+// ContentObject is immutable, project-scoped content addressed by its digest. The repository seals
+// the bytes; the object carries no task or instance ownership.
+type ContentObject struct {
+	ProjectID string    `json:"project_id"`
+	Hash      string    `json:"hash"`
+	Bytes     []byte    `json:"-"`
+	MediaType string    `json:"media_type"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ContentRef is one boundary use of an object. Labels and provenance live on the reference, not on
+// the object, so the same bytes observed by two tasks keep their own integrity and confidentiality.
+type ContentRef struct {
 	ID              string    `json:"id"`
 	ProjectID       string    `json:"project_id"`
+	ObjectHash      string    `json:"object_hash"`
 	TaskID          string    `json:"task_id"`
 	InstanceID      string    `json:"agent_instance_id"`
+	EventID         string    `json:"event_id"`
+	Role            string    `json:"role"`
 	MediaType       string    `json:"media_type"`
-	BytesRef        string    `json:"bytes_ref"`
 	Size            int64     `json:"size"`
 	Integrity       string    `json:"integrity"`
 	Confidentiality string    `json:"confidentiality"`
-	SourceEvent     string    `json:"source_event"`
+	Assurance       string    `json:"assurance"`
+	RetentionClass  string    `json:"retention_class"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -160,14 +176,6 @@ const (
 	ConfidentialityPrivate      = "private"
 	ConfidentialityUserIdentity = "user_identity"
 )
-
-type Blob struct {
-	Hash      string    `json:"hash"`
-	Bytes     []byte    `json:"-"`
-	MediaType string    `json:"media_type"`
-	Encrypted bool      `json:"encrypted"`
-	CreatedAt time.Time `json:"created_at"`
-}
 
 type Edge struct {
 	ProjectID   string    `json:"project_id"`
@@ -186,24 +194,19 @@ const (
 	RelationDerivedFrom  = "derived_from"
 	RelationUsedData     = "used_data"
 	RelationAuthorizedBy = "authorized_by"
-	RelationExecutedBy   = "executed_by"
-	RelationDelegatedTo  = "delegated_to"
-	RelationReturnedTo   = "returned_to"
-	RelationSupersedes   = "supersedes"
-	RelationRevokedBy    = "revoked_by"
-	RelationCheckpointOf = "checkpoint_of"
-	RelationCandidate    = "candidate"
 )
 
-// Batch is what the request path submits. The repository assigns sequence numbers and hashes.
+// Batch is what the request path submits. Instance events and task authority events are appended
+// in one transaction; the repository assigns sequence numbers and hashes for each chain.
 type Batch struct {
 	ProjectID    string
 	TaskID       string
 	TurnID       string
 	InstanceID   string
 	Events       []Draft
-	Segments     []Segment
-	Blobs        []Blob
+	TaskEvents   []Draft
+	ContentRefs  []ContentRef
+	Objects      []ContentObject
 	Fingerprints []Fingerprint
 }
 

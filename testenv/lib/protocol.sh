@@ -53,6 +53,25 @@ gateway_send() {
   curl "${args[@]}" "$@"
 }
 
+# A transport failure never reached the upstream model, so retrying the request cannot duplicate a
+# gate decision; a failure that persists still reaches the suite as a failure.
+gateway_send_retry() {
+  local attempts=$1 file=$2
+  shift 2
+  local http attempt
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    http=$(gateway_send "$@")
+    if ! grep -Eq '"code":"(upstream_unreachable|upstream_stream_failed|upstream_response_failed)"' "$file"; then
+      break
+    fi
+    if ((attempt < attempts)); then
+      printf 'retry after a transient upstream failure (%d/%d)\n' "$attempt" "$attempts" >&2
+      sleep 2
+    fi
+  done
+  printf '%s' "$http"
+}
+
 response_text() {
   local client=$1 file=$2
   case "$client" in

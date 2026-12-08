@@ -289,13 +289,14 @@ type responseMeta struct {
 }
 
 func (state *call) recordResponse(response *model.Response, ledger model.Ledger, meta responseMeta) {
+	state.recordProviderResults(response.Items)
 	record := state.recorder.Call()
 	if meta.Identify && !meta.Blocked {
 		record.ResponseID = response.Meta.ID
 		record.ResponseStore = meta.Stored
 		record.ConversationHash = model.ConversationFingerprint(state.pipeline.secret, state.client, response)
 	}
-	state.responseSegment = state.recorder.BindResponse(response)
+	state.responseContent = state.recorder.BindResponse(response)
 	state.recorder.IndexFingerprints("response", responseFingerprints(state.pipeline.secret, response.Items), time.Now().UTC())
 	checks := checksFromFindings(state.findings)
 	action := "release"
@@ -303,6 +304,16 @@ func (state *call) recordResponse(response *model.Response, ledger model.Ledger,
 		action = "block"
 	}
 	state.recorder.GateDecision("release", action, meta.Blocked, false, "", responseCode(response), threatSeverity(meta.Blocked), "the response left the gateway", checks)
+}
+
+func (state *call) recordProviderResults(items []model.Item) {
+	for _, item := range items {
+		if item.Kind != model.ItemServerToolResult {
+			continue
+		}
+		segment, segmentRow, blob, hasContent := state.recorder.ToolResultContent(serverToolContent(item))
+		state.recordToolResult(item.CallID, segment, segmentRow, blob, hasContent, item.IsError)
+	}
 }
 
 func (state *call) responseStore() bool {

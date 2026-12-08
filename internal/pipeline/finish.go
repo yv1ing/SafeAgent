@@ -86,7 +86,7 @@ func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *
 	err := state.recorder.Finish(ctx, settled.state, string(settled.outcome), code, usage, record.CostMicros, record.Currency,
 		record.DurationMilliseconds, record.FirstTokenMilliseconds, losses, repairs, record.ToolCallIDs,
 		state.streamCommitted, failure != nil && state.streamCommitted, state.streamTruncated,
-		failure != nil && failure.Class == model.ClassPolicy, state.responseSegment)
+		failure != nil && failure.Class == model.ClassPolicy, state.responseContent)
 	if err != nil {
 		metrics.AuditFailures.Inc()
 		state.pipeline.logger.Error("ledger could not be appended", "call", record.ID, "state", settled.state, "error", err)

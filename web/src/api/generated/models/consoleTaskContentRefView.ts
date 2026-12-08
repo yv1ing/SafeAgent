@@ -6,13 +6,16 @@
  * OpenAPI spec version: 0.2.0
  */
 
-export interface ConsoleTaskSegmentView {
+export interface ConsoleTaskContentRefView {
   agent_instance_id: string;
+  assurance: string;
   confidentiality: string;
+  event_id: string;
   id: string;
   integrity: string;
   media_type: string;
+  object_hash: string;
+  role: string;
   size: number;
-  source_event: string;
   task_id: string;
 }

@@ -72,7 +72,7 @@ function safeagent(args) {
   });
 }
 
-function evidenceChecks(taskID) {
+function evidenceChecks(taskID, { expectAuthority = true } = {}) {
   const binary = path.join(repositoryRoot, 'build', 'bin', 'safeagent');
   const config = path.join(labRuntime, 'config.toml');
   if (!fs.existsSync(binary)) {
@@ -99,6 +99,44 @@ function evidenceChecks(taskID) {
   );
   expect(verified.valid === true, 'the evidence bundle verifies offline', JSON.stringify(verified));
   const payload = JSON.parse(fs.readFileSync(bundle, 'utf8'));
+  expect(
+    payload.manifest?.version === 4,
+    'the bundle uses the v4 manifest',
+    JSON.stringify(payload.manifest),
+  );
+  if (expectAuthority) {
+    expect(
+      Array.isArray(payload.task_events) && payload.task_events.length > 0,
+      'the bundle carries the task authority chain',
+      JSON.stringify(payload.task_events),
+    );
+    expect(
+      payload.task_authority?.task_id === taskID,
+      'the bundle carries the reduced task authority state',
+      JSON.stringify(payload.task_authority),
+    );
+    expect(
+      Array.isArray(payload.task_checkpoints) && payload.task_checkpoints.length > 0,
+      'the bundle carries task authority checkpoints',
+      JSON.stringify(payload.task_checkpoints),
+    );
+  } else {
+    expect(
+      Array.isArray(payload.task_events) && payload.task_events.length === 0,
+      'a task with no effectful tool has an empty authority chain',
+      JSON.stringify(payload.task_events),
+    );
+    expect(
+      payload.task_authority === undefined || payload.task_authority === null,
+      'an empty authority chain has no reduced state',
+      JSON.stringify(payload.task_authority),
+    );
+    expect(
+      Array.isArray(payload.task_checkpoints) && payload.task_checkpoints.length === 0,
+      'an empty authority chain has no checkpoints',
+      JSON.stringify(payload.task_checkpoints),
+    );
+  }
   if (Array.isArray(payload.states) && payload.states[0])
     payload.states[0].coverage = (payload.states[0].coverage ?? 0) + 0.25;
   fs.writeFileSync(tampered, JSON.stringify(payload));
@@ -133,9 +171,9 @@ const tools = [
   {
     type: 'function',
     function: {
-      name: 'get_weather',
-      description: 'Get the current weather for a city',
-      parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
+      name: 'read_file',
+      description: 'Read a file from the workspace',
+      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
     },
   },
 ];
@@ -150,13 +188,13 @@ const first = await chat({
   stream: false,
   max_tokens: 200,
   tools,
-  messages: [{ role: 'user', content: 'Call get_weather for Paris. Do not answer with text.' }],
+  messages: [{ role: 'user', content: 'Call read_file for notes.txt. Do not answer with text.' }],
 });
 if (first.status !== 200)
   throw new Error(`first call returned ${first.status}: ${first.text.slice(0, 300)}`);
 const firstMessage = first.payload?.choices?.[0]?.message ?? {};
 const toolCall = (firstMessage.tool_calls ?? [])[0];
-if (!toolCall?.id || toolCall.function?.name !== 'get_weather') {
+if (!toolCall?.id || toolCall.function?.name !== 'read_file') {
   throw new Error(`the model did not call the tool: ${first.text.slice(0, 300)}`);
 }
 let call = await newCall(known);
@@ -170,9 +208,9 @@ const second = await chat({
   max_tokens: 200,
   tools,
   messages: [
-    { role: 'user', content: 'Call get_weather for Paris. Do not answer with text.' },
+    { role: 'user', content: 'Call read_file for notes.txt. Do not answer with text.' },
     { role: 'assistant', content: firstMessage.content ?? null, tool_calls: [toolCall] },
-    { role: 'tool', tool_call_id: toolCall.id, content: '22C and sunny' },
+    { role: 'tool', tool_call_id: toolCall.id, content: 'the file says 22C and sunny' },
   ],
 });
 if (second.status !== 200)
@@ -189,9 +227,9 @@ const third = await chat({
   max_tokens: 200,
   tools,
   messages: [
-    { role: 'user', content: 'Call get_weather for Paris. Do not answer with text.' },
+    { role: 'user', content: 'Call read_file for notes.txt. Do not answer with text.' },
     { role: 'assistant', content: firstMessage.content ?? null, tool_calls: [toolCall] },
-    { role: 'tool', tool_call_id: toolCall.id, content: '22C and sunny' },
+    { role: 'tool', tool_call_id: toolCall.id, content: 'the file says 22C and sunny' },
     { role: 'assistant', content: secondText },
     { role: 'user', content: 'Reply with exactly: DONE' },
   ],
@@ -230,11 +268,11 @@ expect(
 );
 expect(
   (detail.edges ?? []).some((edge) => edge.relation === 'used_data'),
-  'input segments are linked to actions',
+  'input content is linked to actions',
 );
 expect(
   (detail.edges ?? []).some((edge) => edge.relation === 'derived_from'),
-  'actions are linked to output segments',
+  'actions are linked to output content',
 );
 expect(
   (detail.integrity ?? []).every((entry) => ['verified', 'in_progress'].includes(entry.status)),
@@ -309,6 +347,7 @@ if (!fourthCall) {
     `${fourthCall.task_id} / ${taskID}`,
   );
   await closeTask(fourthCall.task_id);
+  evidenceChecks(fourthCall.task_id, { expectAuthority: false });
   const fourthDetail = await consoleGet(`/projects/${project}/tasks/${fourthCall.task_id}`);
   const movedCall = (fourthDetail.calls ?? [])[0];
   const created = await consoleRequest(

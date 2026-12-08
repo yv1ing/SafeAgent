@@ -4,12 +4,15 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
+	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
 	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 	"github.com/yv1ing/SafeAgent/internal/policy"
 	security "github.com/yv1ing/SafeAgent/internal/state"
+	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
@@ -29,6 +32,21 @@ func (state *call) evaluateResponse(trace *observation.Trace, response policy.Re
 // evaluateToolCall runs the action gate. The tool call has not been released to the client yet, so a
 // block prevents the side effect instead of reporting it.
 func (state *call) evaluateToolCall(trace *observation.Trace, tool observation.ToolCall, tags observation.ToolTags) *model.Error {
+	capabilities, err := state.pipeline.repository.CapabilitiesOfInstance(state.ctx, state.identity.Project.ID, state.taskID, state.instanceID)
+	if err != nil {
+		return internal("capability_unavailable", "The capability state is unavailable.")
+	}
+	for _, effect := range state.toolEffects(tool) {
+		if authority.Allows(capabilities, effect) {
+			continue
+		}
+		state.recorder.GateDecision("action", "block", true, false, "capability_denied", "capability_denied", threat.SeverityHigh, "the tool effect was not granted to this agent instance", nil)
+		state.recorder.Flush(state.ctx)
+		if state.recorder.WriteFailure() != nil {
+			return internal("audit_unavailable", "The capability decision could not be recorded.")
+		}
+		return blocked("capability_denied", "The model called a tool with an effect that this agent instance was not granted.", http.StatusForbidden)
+	}
 	if refusal := state.evaluate(trace, "action", policy.PhaseToolCall, []string{"schema", "content", "flow"}, tool, tags, nil, policy.Response{}); refusal != nil {
 		return refusal
 	}
@@ -36,6 +54,29 @@ func (state *call) evaluateToolCall(trace *observation.Trace, tool observation.T
 		return refusal
 	}
 	return state.vetoToolCall(trace, tool)
+}
+
+// toolEffects unions the effects the declaration claimed with the effects of the concrete call.
+// The declaration keeps the ceiling stable when argument inspection cannot name a target; the call
+// effects catch a tool that turns out to write or send even though its name did not say so.
+func (state *call) toolEffects(call observation.ToolCall) []string {
+	effects := append([]string(nil), call.Effects...)
+	for _, declared := range state.request.Tools {
+		if declared.Name == call.Name {
+			effects = append(effects, adapter.DeclaredEffects(declared.Name, declared.Description)...)
+			break
+		}
+	}
+	seen := make(map[string]bool, len(effects))
+	unique := effects[:0]
+	for _, effect := range effects {
+		if effect == "" || seen[effect] {
+			continue
+		}
+		seen[effect] = true
+		unique = append(unique, effect)
+	}
+	return unique
 }
 
 func (state *call) evaluate(trace *observation.Trace, gate, phase string, detectors []string, tool observation.ToolCall, tags observation.ToolTags, results []policy.ToolResult, response policy.Response) *model.Error {
@@ -164,7 +205,7 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 	invocationHash := state.toolInvocationHash(tool)
 	untrusted := state.inputUntrusted(current)
 	privatePublic := state.inputPrivateToPublic(current, tool)
-	coverage := current.CoverageForCall(state.record.ID)+1e-9 < current.CoverageThreshold
+	coverage := current.CoverageForCall(state.record.ID)+1e-9 < state.assignment.Task.CoverageThreshold
 	findingCode := ""
 	for _, finding := range state.findings {
 		if finding.Severity != threat.SeverityHigh {
@@ -178,7 +219,12 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 	if !untrusted && !privatePublic && !coverage && findingCode == "" {
 		return nil
 	}
-	if approval, found := grantedApproval(current, invocationHash, time.Now().UTC()); found {
+	taskApprovals, err := state.pipeline.repository.ApprovalsOfTask(state.ctx, state.identity.Project.ID, state.taskID)
+	if err != nil {
+		state.pipeline.logger.Error("task approvals could not be read", "call", state.record.ID, "error", err)
+		return internal("approval_unavailable", "The approval state is unavailable.")
+	}
+	if approval, found := grantedTaskApproval(taskApprovals, invocationHash, time.Now().UTC()); found {
 		state.approvalID = approval.ID
 		state.approvalExecution = approval.ExecutionCount
 		return nil
@@ -209,7 +255,7 @@ func (state *call) inputPrivateToPublic(current *security.State, tool observatio
 	if tool.TargetShown.Kind != "" {
 		target = tool.TargetShown.Value
 	}
-	for _, id := range state.recorder.InputSegments(tool.Arguments.Raw, target) {
+	for _, id := range state.recorder.InputContent(tool.Arguments.Raw, target) {
 		label := current.Label(id)
 		if label.Integrity != ledger.IntegrityUntrusted && security.ConfidentialityAtLeast(label.Confidentiality, ledger.ConfidentialityPrivate) {
 			return true
@@ -219,7 +265,7 @@ func (state *call) inputPrivateToPublic(current *security.State, tool observatio
 }
 
 func (state *call) inputUntrusted(current *security.State) bool {
-	for _, id := range state.recorder.ToolResultSegments() {
+	for _, id := range state.recorder.ToolResultContents() {
 		if current.Label(id).Integrity == ledger.IntegrityUntrusted {
 			return true
 		}
@@ -228,7 +274,12 @@ func (state *call) inputUntrusted(current *security.State) bool {
 }
 
 func (state *call) requireApproval(current *security.State, invocationHash, code, reason string, checks []ledger.Check) *model.Error {
-	if _, found := pendingApproval(current, invocationHash, time.Now().UTC()); !found {
+	taskApprovals, err := state.pipeline.repository.ApprovalsOfTask(state.ctx, state.identity.Project.ID, state.taskID)
+	if err != nil {
+		return internal("approval_unavailable", "The approval state is unavailable.")
+	}
+	_, pending := pendingTaskApproval(taskApprovals, invocationHash, time.Now().UTC())
+	if !pending {
 		state.recorder.RequestApproval(state.recorder.CurrentAction(), invocationHash, reason)
 	}
 	state.recorder.Flush(state.ctx)
@@ -239,9 +290,9 @@ func (state *call) requireApproval(current *security.State, invocationHash, code
 	return blocked("approval_required", "This tool call requires approval before it can run.", http.StatusForbidden)
 }
 
-func toolCapability(tool observation.ToolCall) string {
-	if len(tool.Capabilities) > 0 {
-		return tool.Capabilities[0]
+func toolEffect(tool observation.ToolCall) string {
+	if len(tool.Effects) > 0 {
+		return tool.Effects[0]
 	}
 	return tool.Name
 }
@@ -260,22 +311,22 @@ func (state *call) toolInvocationHash(tool observation.ToolCall) string {
 	return invocationHash(state.identity.AgentKey.ID, state.taskID, tool.Name, tool.Arguments.Raw, target)
 }
 
-func grantedApproval(current *security.State, invocationHash string, now time.Time) (security.Approval, bool) {
-	for _, approval := range current.Approvals {
+func grantedTaskApproval(rows []entity.Approval, invocationHash string, now time.Time) (entity.Approval, bool) {
+	for _, approval := range rows {
 		if approval.State == "granted" && approval.InvocationHash == invocationHash &&
-			(approval.ExpiresAt.IsZero() || approval.ExpiresAt.After(now)) {
+			(approval.ExpiresAt == nil || approval.ExpiresAt.After(now)) {
 			return approval, true
 		}
 	}
-	return security.Approval{}, false
+	return entity.Approval{}, false
 }
 
-func pendingApproval(current *security.State, invocationHash string, now time.Time) (security.Approval, bool) {
-	for _, approval := range current.Approvals {
+func pendingTaskApproval(rows []entity.Approval, invocationHash string, now time.Time) (entity.Approval, bool) {
+	for _, approval := range rows {
 		if approval.State == "pending" && approval.InvocationHash == invocationHash &&
-			(approval.ExpiresAt.IsZero() || approval.ExpiresAt.After(now)) {
+			(approval.ExpiresAt == nil || approval.ExpiresAt.After(now)) {
 			return approval, true
 		}
 	}
-	return security.Approval{}, false
+	return entity.Approval{}, false
 }

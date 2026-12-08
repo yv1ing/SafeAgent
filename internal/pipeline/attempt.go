@@ -65,33 +65,39 @@ func (state *call) try(channel *entity.Channel, admission routing.Admission) out
 	selector, candidate := state.pipeline.selector, admission.Candidate
 	var last *model.Error
 	for _, key := range candidate.Keys {
-		if state.attempts >= state.pipeline.settings.MaxAttempts {
+		for state.attempts < state.pipeline.settings.MaxAttempts {
+			if state.ctx.Err() != nil {
+				selector.RecordNeutral(admission)
+				state.finish(cancelled())
+				return outcome{done: true}
+			}
+			state.attempts++
+			state.recorder.Call().Attempts = state.attempts
+			attemptAction := state.recorder.AttemptProposed(channel.ID, channel.Name, candidate.Target.ModelID, candidate.Target.UpstreamModel, candidate.Target.Format, state.attempts)
+			result, failure := state.attempt(channel, candidate, key)
+			switch result {
+			case attemptCompleted:
+				state.recorder.AttemptExecuted(attemptAction, "")
+				selector.RecordSuccess(state.stickyKey, admission)
+				return outcome{done: true}
+			case attemptEnded:
+				if failure != nil {
+					state.recorder.AttemptExecuted(attemptAction, failure.Code)
+				}
+				state.judge(admission, failure)
+				return outcome{done: true}
+			}
+			last = failure
+			state.recorder.AttemptExecuted(attemptAction, failure.Code)
+			// A connection that never produced a response is usually a pooled socket the upstream
+			// already closed; Go will not replay a POST on its own, so retrying here keeps one dead
+			// socket from opening the breaker. The attempt stays visible in the call record.
+			if failure.Code == "upstream_unreachable" && state.attempts < state.pipeline.settings.MaxAttempts {
+				continue
+			}
 			break
 		}
-		if state.ctx.Err() != nil {
-			selector.RecordNeutral(admission)
-			state.finish(cancelled())
-			return outcome{done: true}
-		}
-		state.attempts++
-		state.recorder.Call().Attempts = state.attempts
-		attemptAction := state.recorder.AttemptProposed(channel.ID, channel.Name, candidate.Target.ModelID, candidate.Target.UpstreamModel, candidate.Target.Format, state.attempts)
-		result, failure := state.attempt(channel, candidate, key)
-		switch result {
-		case attemptCompleted:
-			state.recorder.AttemptExecuted(attemptAction, "")
-			selector.RecordSuccess(state.stickyKey, admission)
-			return outcome{done: true}
-		case attemptEnded:
-			if failure != nil {
-				state.recorder.AttemptExecuted(attemptAction, failure.Code)
-			}
-			state.judge(admission, failure)
-			return outcome{done: true}
-		}
-		last = failure
-		state.recorder.AttemptExecuted(attemptAction, failure.Code)
-		if failure.Class != model.ClassAuth && failure.Class != model.ClassRateLimit {
+		if last == nil || (last.Class != model.ClassAuth && last.Class != model.ClassRateLimit) {
 			break
 		}
 	}
@@ -346,14 +352,25 @@ func (state *call) toolGate(item model.Item) *model.Error {
 	actionID := "act_tool_" + state.record.ID + "_" + item.ToolCall.ID
 	state.recorder.SetAction(actionID)
 	defer state.recorder.ResetAction()
-	state.recorder.ToolCall(item.ToolCall.ID, string(item.ToolCall.Kind), item.ToolCall.Name, item.ToolCall.Arguments, target, string(translated.ToolCall.Sink), translated.ToolCall.Capabilities, state.recorder.ObservedSegments())
+	execution := "client"
+	if item.Kind == model.ItemServerToolCall {
+		execution = "provider"
+	}
+	state.recorder.ToolCall(item.ToolCall.ID, string(item.ToolCall.Kind), item.ToolCall.Name, item.ToolCall.Arguments, execution, target, string(translated.ToolCall.Sink), translated.ToolCall.Effects, state.recorder.ObservedSegments())
+	if execution == "provider" {
+		state.recorder.Flush(state.ctx)
+		if state.recorder.WriteFailure() != nil {
+			return internal("audit_unavailable", "The provider tool call could not be recorded.")
+		}
+		return nil
+	}
 	state.approvalID, state.approvalExecution = "", 0
 	refusal := state.evaluateToolCall(trace, *translated.ToolCall, tags)
 	if refusal == nil {
 		if state.approvalID != "" {
 			state.recorder.ConsumeApproval(state.approvalID, state.toolInvocationHash(*translated.ToolCall), state.approvalExecution+1)
 		}
-		state.recorder.Authorize(actionID, toolCapability(*translated.ToolCall), state.approvalID, state.toolInvocationHash(*translated.ToolCall))
+		state.recorder.Authorize(actionID, toolEffect(*translated.ToolCall), state.approvalID, state.toolInvocationHash(*translated.ToolCall))
 	}
 	state.recorder.Flush(state.ctx)
 	if state.recorder.WriteFailure() != nil {

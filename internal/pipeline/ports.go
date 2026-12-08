@@ -18,12 +18,15 @@ import (
 type Repository interface {
 	EnsureAssignment(ctx context.Context, projectID, agentKeyID string, resolution lineage.Resolution, definition entity.AgentDefinition, goal string) (*repository.Assignment, error)
 	Append(ctx context.Context, batch ledger.Batch) (repository.AppendResult, error)
-	SegmentContent(ctx context.Context, projectID, segmentID string) ([]byte, string, error)
-	SegmentContents(ctx context.Context, projectID string, segmentIDs []string) (map[string][]byte, error)
+	ContentText(ctx context.Context, projectID, contentID string) ([]byte, string, error)
+	ContentTexts(ctx context.Context, projectID string, contentIDs []string) (map[string][]byte, error)
 	InstanceState(ctx context.Context, projectID, instanceID string) (*state.State, error)
 	CandidateCalls(ctx context.Context, projectID, agentKeyID string, fingerprints []string, before time.Time, limit int) ([]entity.Call, error)
 	Task(ctx context.Context, projectID, taskID string) (*entity.Task, error)
+	ApprovalsOfTask(ctx context.Context, projectID, taskID string) ([]entity.Approval, error)
+	CapabilitiesOfInstance(ctx context.Context, projectID, taskID, instanceID string) ([]string, error)
 	ToolCallByToolCall(ctx context.Context, projectID, taskID, toolCallID string) (*entity.ToolCall, error)
+	OpenToolCallByToolCall(ctx context.Context, projectID, taskID, toolCallID string) (*entity.ToolCall, error)
 
 	AgentKeyByHash(ctx context.Context, hash string) (*entity.AgentKey, error)
 	TouchAgentKey(ctx context.Context, id string)

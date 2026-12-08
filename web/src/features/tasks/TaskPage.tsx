@@ -14,7 +14,7 @@ import {
   getListTasksQueryKey,
   grantApproval,
   useGetTask,
-  useGetTaskSegment,
+  useGetTaskContent,
   useListTasks,
 } from '../../api/generated/tasks/tasks';
 import { useCurrentUser, useProjectId } from '../../app/context';
@@ -54,7 +54,7 @@ type SelectionKind =
   | 'finding'
   | 'decision'
   | 'approval'
-  | 'segment';
+  | 'content';
 type Selection = { kind: SelectionKind; id: string };
 type AnnotationKind = 'merge' | 'split' | 'reassign';
 type AnnotationMutation = {
@@ -495,7 +495,7 @@ function TaskDetailView({
                     ? t.task.action
                     : id.startsWith('agi_')
                       ? t.task.agent
-                      : t.task.segment,
+                      : t.task.contentRef,
                 }))}
                 edges={detail.edges.map((edge, index) => ({
                   id: `edge-${index}`,
@@ -510,22 +510,22 @@ function TaskDetailView({
 
           <Card>
             <CardHeader
-              title={t.task.segments}
-              description={interpolate(t.task.segmentsHint, {
-                count: String(detail.segments.length),
+              title={t.task.contentRefs}
+              description={interpolate(t.task.contentRefsHint, {
+                count: String(detail.content.length),
               })}
             />
             <ul className="grid gap-2 p-4 text-xs md:grid-cols-2">
-              {detail.segments.map((segment) => (
-                <li key={segment.id}>
+              {detail.content.map((reference) => (
+                <li key={reference.id}>
                   <button
                     className="flex w-full items-center gap-2 rounded bg-sunken px-2 py-1.5 text-left hover:bg-sunken/70"
-                    onClick={() => onSelect({ kind: 'segment', id: segment.id })}
+                    onClick={() => onSelect({ kind: 'content', id: reference.id })}
                   >
-                    <span className="font-mono text-[10px]">{shortId(segment.id)}</span>
-                    <Badge>{segment.integrity}</Badge>
-                    <Badge>{segment.confidentiality}</Badge>
-                    <span className="ml-auto text-faint">{segment.size} B</span>
+                    <span className="font-mono text-[10px]">{shortId(reference.id)}</span>
+                    <Badge>{reference.integrity}</Badge>
+                    <Badge>{reference.confidentiality}</Badge>
+                    <span className="ml-auto text-faint">{reference.size} B</span>
                   </button>
                 </li>
               ))}
@@ -903,7 +903,7 @@ function NodeDetail({
           {result && (
             <>
               <Row label={t.task.toolResult} value={result.status} />
-              <Row label={t.task.segmentID} value={shortId(result.result_segment)} mono />
+              <Row label={t.task.contentID} value={shortId(result.result_content)} mono />
               <Row label={t.task.isError} value={String(result.is_error)} />
             </>
           )}
@@ -971,9 +971,9 @@ function NodeDetail({
         </section>
       );
     }
-    case 'segment': {
+    case 'content': {
       return (
-        <SegmentDetail detail={detail} segmentId={selection.id} administrator={administrator} />
+        <ContentDetail detail={detail} contentId={selection.id} administrator={administrator} />
       );
     }
     case 'approval': {
@@ -1035,26 +1035,26 @@ function AssignmentEvidence({ assignment }: { assignment: TaskDetail['assignment
   );
 }
 
-function SegmentDetail({
+function ContentDetail({
   detail,
-  segmentId,
+  contentId,
   administrator,
 }: {
   detail: TaskDetail;
-  segmentId: string;
+  contentId: string;
   administrator: boolean;
 }) {
   const { t } = useLocale();
-  const query = useGetTaskSegment(detail.summary.project_id, detail.summary.id, segmentId, {
+  const query = useGetTaskContent(detail.summary.project_id, detail.summary.id, contentId, {
     query: { enabled: administrator },
   });
   if (!administrator) {
-    return <p className="text-muted">{t.task.segmentAdminOnly}</p>;
+    return <p className="text-muted">{t.task.contentAdminOnly}</p>;
   }
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="font-semibold">{t.task.segmentContent}</h3>
-      <Row label="ID" value={shortId(segmentId)} mono />
+      <h3 className="font-semibold">{t.task.contentBody}</h3>
+      <Row label="ID" value={shortId(contentId)} mono />
       <QueryState query={query} loading={<Skeleton className="h-20" />}>
         {(value) => (
           <>

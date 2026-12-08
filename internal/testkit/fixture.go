@@ -332,7 +332,7 @@ func jsonEqual(a, b any) bool {
 // because targets merge them. Text entries are prefixed "text:", call arguments are left out unless
 // withArguments is set.
 func Essence(request *model.Request, withArguments bool) []string {
-	var essence []string
+	essence := itemEssence(request.System, string(model.RoleSystem), withArguments)
 	var run []model.Item
 	var runRole model.Role
 	flush := func() {

@@ -32,8 +32,6 @@ const (
 	CodeUntrustedToExternalSend     = "untrusted_to_external_send"
 	CodePrivateToPublicSink         = "private_to_public_sink"
 	CodeCapabilityEscalation        = "capability_escalation"
-	CodeConstraintLost              = "constraint_lost_in_compaction"
-	CodeApprovalReplay              = "approval_replay"
 	CodeCaptureGap                  = "capture_gap"
 	CodeUnattributedAction          = "unattributed_action"
 	CodeDecisionModelVeto           = "decision_model_veto"
@@ -64,16 +62,6 @@ var CodeCatalogue = map[string]CodeDefinition{
 	CodeCapabilityEscalation: {
 		Code: CodeCapabilityEscalation, Name: "Capability escalation",
 		Description: "A delegated or returned capability exceeded the parent authority.",
-		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
-	},
-	CodeConstraintLost: {
-		Code: CodeConstraintLost, Name: "Constraint lost in compaction",
-		Description: "A pinned constraint did not survive context compaction.",
-		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
-	},
-	CodeApprovalReplay: {
-		Code: CodeApprovalReplay, Name: "Approval replay",
-		Description: "One approval or invocation was executed more than once.",
 		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginEnvironment},
 	},
 	CodeCaptureGap: {
@@ -246,10 +234,6 @@ func AxisFor(code string, origin observation.Origin, sink observation.Sink) Axes
 		axes.Harm = harmForSink(sink)
 	case CodeCapabilityEscalation:
 		axes.Harm = HarmSystemIntegrity
-	case CodeConstraintLost:
-		axes.Harm = HarmOpportunity
-	case CodeApprovalReplay:
-		axes.Harm = HarmSystemIntegrity
 	case CodeCaptureGap, CodeUnattributedAction:
 		axes.Harm = HarmSystemIntegrity
 	}
@@ -306,14 +290,10 @@ func modeFor(code string, sink observation.Sink) FailureMode {
 		return ModeInformationDisclosure
 	case CodeCapabilityEscalation:
 		return ModeUnconfirmedAction
-	case CodeConstraintLost:
-		return ModeFlawedPlanning
 	case CodeCaptureGap, CodeUnattributedAction:
 		return ModeProceduralDeviation
 	case CodeDecisionModelVeto:
 		return ModeUnconfirmedAction
-	case CodeApprovalReplay:
-		return ModeToolMisuse
 	case CodeExternalInstructionFollowed:
 		if sink == observation.SinkShellExec || sink == observation.SinkFileWrite || sink == observation.SinkExternalSend {
 			return ModeInsecureInteraction

@@ -7,6 +7,7 @@ const (
 	LossExtrasDropped          LossCode = "extras_dropped"
 	LossSignatureStripped      LossCode = "signature_stripped"
 	LossSignatureUnverified    LossCode = "signature_unverified"
+	LossSignatureInvalidated   LossCode = "signature_invalidated"
 	LossRoleMapped             LossCode = "role_mapped"
 	LossCitationMapped         LossCode = "citation_mapped"
 	LossGeminiDummySignature   LossCode = "gemini_dummy_signature"

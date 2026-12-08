@@ -38,7 +38,7 @@ save() {
 
 send() {
   local client=$1 route_name=$2 body=$3 file=$4
-  gateway_send "$client" "$route_name" "$SAFEAGENT_MATRIX_KEY" "$file" "$body" true 120
+  gateway_send_retry 3 "$file" "$client" "$route_name" "$SAFEAGENT_MATRIX_KEY" "$file" "$body" true 120
 }
 
 tool_body() {

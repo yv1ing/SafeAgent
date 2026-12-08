@@ -51,6 +51,7 @@ type CallView struct {
 	Losses                 []LossView `json:"losses" required:"true"`
 	Attempts               int        `json:"attempts" required:"true"`
 	ParentCallID           string     `json:"parent_call_id" required:"true"`
+	ParentSource           string     `json:"parent_source" required:"true"`
 	PreviousResponseID     string     `json:"previous_response_id" required:"true"`
 	CreatedAt              string     `json:"created_at" required:"true"`
 	TerminatedAt           string     `json:"terminated_at" required:"true"`
@@ -136,7 +137,7 @@ type FindingView struct {
 	EventID          string           `json:"event_id" required:"true"`
 	CallID           string           `json:"call_id" required:"true"`
 	Evidence         json.RawMessage  `json:"evidence" required:"true"`
-	Segments         json.RawMessage  `json:"segments" required:"true"`
+	ContentRefs      json.RawMessage  `json:"content_refs" required:"true"`
 	Flow             *FindingFlowView `json:"flow,omitempty"`
 	DetectorVersion  string           `json:"detector_version" required:"true"`
 	CatalogueVersion string           `json:"catalogue_version" required:"true"`
@@ -199,7 +200,7 @@ func callView(call entity.Call) CallView {
 		CacheWriteTokens: call.CacheWriteTokens, ReasoningTokens: call.ReasoningTokens, UsageKnown: call.UsageKnown,
 		CostMicros: call.CostMicros, Currency: call.Currency, RedactionValues: call.RedactionValues,
 		RedactionLabels: nonNil(call.RedactionLabels), FindingCount: call.FindingCount, MaxSeverity: call.MaxSeverity,
-		Losses: losses, Attempts: call.Attempts, ParentCallID: call.ParentCallID,
+		Losses: losses, Attempts: call.Attempts, ParentCallID: call.ParentCallID, ParentSource: call.ParentSource,
 		PreviousResponseID: call.PreviousResponseID,
 		CreatedAt:          stamp(call.CreatedAt), TerminatedAt: stampOptional(call.TerminatedAt),
 	}
@@ -219,7 +220,7 @@ func storedFindingView(f entity.Finding) FindingView {
 		ID: f.ID, Fingerprint: f.Fingerprint, Code: f.Code, Origin: f.Origin, Trust: f.Trust, Sink: f.Sink,
 		Axes: findingAxesView(axes), Severity: f.Severity, Confidence: f.Confidence, Invariant: f.Invariant,
 		Transfer: f.Transfer, Control: f.Control, EventID: f.EventID, CallID: f.CallID,
-		Evidence: f.Evidence, Segments: f.Segments, Flow: findingFlowView(flow),
+		Evidence: f.Evidence, ContentRefs: f.ContentRefs, Flow: findingFlowView(flow),
 		DetectorVersion: f.DetectorVersion, CatalogueVersion: f.CatalogueVersion, TaxonomyVersion: f.TaxonomyVersion,
 		CreatedAt: stamp(f.CreatedAt),
 	}
@@ -256,7 +257,7 @@ func eventView(event ledger.Event, administrator bool) CallEventView {
 func refIDs(refs []ledger.Ref) []string {
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
-		ids = append(ids, ref.Segment)
+		ids = append(ids, ref.Content)
 	}
 	return ids
 }

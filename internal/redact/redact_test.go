@@ -366,7 +366,7 @@ func TestApplyRequestCoversEveryTextPosition(t *testing.T) {
 	address := "ops@example.com"
 	mediaData := base64.StdEncoding.EncodeToString([]byte("note: " + address))
 	request := &model.Request{
-		Instructions:   "instructions " + address,
+		System:         []model.Item{model.MessageItem(model.RoleSystem, "instructions "+address)},
 		User:           address,
 		PromptCacheKey: "cache-" + address,
 		Metadata:       map[string]string{"owner-" + address: "value " + address, "plain": "p"},
@@ -584,5 +584,30 @@ func TestStructuralRequestFieldsAreChecked(t *testing.T) {
 	request.Stop = []string{"me@example.com"}
 	if _, err := compiled.NewScope().ApplyRequest(request); !errors.Is(err, redact.ErrImmutablePosition) {
 		t.Fatalf("a matched stop sequence must be refused, got %v", err)
+	}
+}
+
+func TestToolSignatureIsInvalidatedWhenArgumentsAreRedacted(t *testing.T) {
+	compiled := engine(t, builtin("email", "EMAIL"))
+	build := func(arguments string) *model.Request {
+		return &model.Request{Items: []model.Item{{
+			Kind: model.ItemToolCall, Role: model.RoleAssistant,
+			ToolCall: &model.ToolCall{
+				Kind: model.ToolFunction, ID: "call_1", Name: "send", Arguments: arguments,
+				Signature: &model.Signature{Blob: "opaque"},
+			},
+		}}}
+	}
+	changed := build(`{"to":"a@example.com"}`)
+	result, err := compiled.NewScope().ApplyRequest(changed)
+	if err != nil || changed.Items[0].ToolCall.Signature != nil {
+		t.Fatalf("a rewritten tool call must lose its signature: %v %+v", err, changed.Items[0].ToolCall)
+	}
+	if len(result.Losses) != 1 || result.Losses[0].Code != model.LossSignatureInvalidated {
+		t.Fatalf("the invalidated signature must be recorded: %+v", result.Losses)
+	}
+	unchanged := build(`{"to":"nobody"}`)
+	if _, err := compiled.NewScope().ApplyRequest(unchanged); err != nil || unchanged.Items[0].ToolCall.Signature == nil {
+		t.Fatalf("an untouched tool call keeps its signature: %v", err)
 	}
 }

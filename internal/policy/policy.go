@@ -80,13 +80,13 @@ type Principal struct {
 }
 
 type Tool struct {
-	Name         string   `cel:"name"`
-	Kind         string   `cel:"kind"`
-	Sink         string   `cel:"sink"`
-	Capabilities []string `cel:"capabilities"`
-	Boundary     string   `cel:"boundary"`
-	Sensitivity  string   `cel:"sensitivity"`
-	Integrity    string   `cel:"integrity"`
+	Name        string   `cel:"name"`
+	Kind        string   `cel:"kind"`
+	Sink        string   `cel:"sink"`
+	Effects     []string `cel:"effects"`
+	Boundary    string   `cel:"boundary"`
+	Sensitivity string   `cel:"sensitivity"`
+	Integrity   string   `cel:"integrity"`
 }
 
 type Target struct {
@@ -360,7 +360,7 @@ func principalValue(principal observation.Principal) Principal {
 
 func toolValue(tool observation.ToolCall, tags observation.ToolTags) Tool {
 	return Tool{
-		Name: tool.Name, Kind: tool.Kind, Sink: string(tool.Sink), Capabilities: append([]string{}, tool.Capabilities...),
+		Name: tool.Name, Kind: tool.Kind, Sink: string(tool.Sink), Effects: append([]string{}, tool.Effects...),
 		Boundary: tags.Boundary, Sensitivity: tags.Sensitivity, Integrity: tags.Integrity,
 	}
 }

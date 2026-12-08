@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -152,6 +153,110 @@ func TestEvaluateRejectsLatencyAndThroughputRegression(t *testing.T) {
 	}
 }
 
+func TestEvaluateUsesTheP99UpperBoundAtSmallSamples(t *testing.T) {
+	baselineSamples := make([]float64, 80)
+	candidateSamples := make([]float64, 80)
+	for index := range baselineSamples {
+		baselineSamples[index] = 0.8
+		candidateSamples[index] = 100
+	}
+	candidateSamples[78] = 168
+	candidateSamples[79] = 168.5
+	baseline := loadReport{
+		Requests: 80, Concurrency: 8, SuccessRate: 1,
+		LatencyMS: latency{P50: 0.8, P95: 0.9, P99: 1.1}, ThroughputRPS: 5000,
+		LatencySamplesMS: baselineSamples, ErrorCounts: map[string]int{},
+	}
+	candidate := loadReport{
+		Requests: 80, Concurrency: 8, SuccessRate: 1,
+		LatencyMS: latency{P50: 100, P95: 115.8, P99: 168.5}, ThroughputRPS: 34,
+		LatencySamplesMS: candidateSamples, ErrorCounts: map[string]int{},
+	}
+	checks := checksByName(evaluate(baseline, candidate, thresholds{
+		maxP95Ratio: 1, maxP95AddMS: 130, maxP99Ratio: 1, maxP99AddMS: 150,
+		ciSlack: 50, requireCI: true, maxErrorDeltaPct: 0,
+	}))
+	item, found := checks["p99 latency"]
+	if !found {
+		t.Fatal("p99 latency was not evaluated")
+	}
+	if !item.pass {
+		t.Fatalf("two host-jitter outliers must fit the p99 interval budget: %s", item.detail)
+	}
+	if !strings.Contains(item.detail, "upper bound") {
+		t.Fatalf("detail = %q, want the interval bound", item.detail)
+	}
+}
+
+func TestEvaluateUsesTheP95UpperBoundAtSmallSamples(t *testing.T) {
+	baselineSamples := make([]float64, 80)
+	candidateSamples := make([]float64, 80)
+	for index := range baselineSamples {
+		baselineSamples[index] = 0.8
+		candidateSamples[index] = 100
+	}
+	for index := 75; index < 80; index++ {
+		candidateSamples[index] = 131
+	}
+	baseline := loadReport{
+		Requests: 80, Concurrency: 8, SuccessRate: 1,
+		LatencyMS: latency{P50: 0.8, P95: 0.9, P99: 1.1}, ThroughputRPS: 5000,
+		LatencySamplesMS: baselineSamples, ErrorCounts: map[string]int{},
+	}
+	candidate := loadReport{
+		Requests: 80, Concurrency: 8, SuccessRate: 1,
+		LatencyMS: latency{P50: 100, P95: 131, P99: 131}, ThroughputRPS: 34,
+		LatencySamplesMS: candidateSamples, ErrorCounts: map[string]int{},
+	}
+	checks := checksByName(evaluate(baseline, candidate, thresholds{
+		maxP95Ratio: 1, maxP95AddMS: 130, maxP99Ratio: 1, maxP99AddMS: 150,
+		ciSlack: 50, requireCI: true, maxErrorDeltaPct: 0,
+	}))
+	item, found := checks["p95 latency"]
+	if !found {
+		t.Fatal("p95 latency was not evaluated")
+	}
+	if !item.pass {
+		t.Fatalf("a point estimate inside the interval budget must pass: %s", item.detail)
+	}
+	if !strings.Contains(item.detail, "upper bound") {
+		t.Fatalf("detail = %q, want the interval bound", item.detail)
+	}
+}
+
+func TestEvaluateRejectsAP99RegressionUnderStrictSampling(t *testing.T) {
+	baselineSamples := make([]float64, 80)
+	candidateSamples := make([]float64, 80)
+	for index := range baselineSamples {
+		baselineSamples[index] = 0.8
+		candidateSamples[index] = 100
+	}
+	for index := 40; index < 80; index++ {
+		candidateSamples[index] = 300
+	}
+	baseline := loadReport{
+		Requests: 80, Concurrency: 8, SuccessRate: 1,
+		LatencyMS: latency{P50: 0.8, P95: 0.9, P99: 1.1}, ThroughputRPS: 5000,
+		LatencySamplesMS: baselineSamples, ErrorCounts: map[string]int{},
+	}
+	candidate := loadReport{
+		Requests: 80, Concurrency: 8, SuccessRate: 1,
+		LatencyMS: latency{P50: 100, P95: 300, P99: 300}, ThroughputRPS: 34,
+		LatencySamplesMS: candidateSamples, ErrorCounts: map[string]int{},
+	}
+	checks := checksByName(evaluate(baseline, candidate, thresholds{
+		maxP95Ratio: 1, maxP95AddMS: 130, maxP99Ratio: 1, maxP99AddMS: 150,
+		ciSlack: 50, requireCI: true, maxErrorDeltaPct: 0,
+	}))
+	item, found := checks["p99 latency"]
+	if !found {
+		t.Fatal("p99 latency was not evaluated")
+	}
+	if item.pass {
+		t.Fatalf("a sustained tail regression must fail: %s", item.detail)
+	}
+}
+
 func TestEvaluateRejectsInvalidBaseline(t *testing.T) {
 	baseline := loadReport{
 		Stream: false, Requests: 120, Concurrency: 4, SuccessRate: 0.95,
@@ -219,6 +324,45 @@ func TestMeasurePairedInterleavesBothTargets(t *testing.T) {
 	}
 }
 
+func TestMeasurePairedRetriesATransportFailureDuringWarmUp(t *testing.T) {
+	server := func(content string, dropFirst bool) (*httptest.Server, *atomic.Int64) {
+		calls := &atomic.Int64{}
+		return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			count := calls.Add(1)
+			if dropFirst && count == 1 {
+				if hijacker, ok := writer.(http.Hijacker); ok {
+					connection, _, err := hijacker.Hijack()
+					if err == nil {
+						_ = connection.Close()
+						return
+					}
+				}
+			}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"` + content + `"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`))
+		})), calls
+	}
+	primaryServer, _ := server("primary", false)
+	defer primaryServer.Close()
+	peerServer, peerCalls := server("peer", true)
+	defer peerServer.Close()
+	config := runConfig{
+		label: "paired", endpoint: primaryServer.URL, model: "route", protocol: "chat", auth: "bearer",
+		prompt: defaultPrompt, requests: 4, concurrency: 2, warmup: 1, maxTokens: 8, pairBlock: 2,
+		timeout: 5 * time.Second, peer: targetConfig{endpoint: peerServer.URL, model: "direct", protocol: "chat", auth: "bearer", key: "peer"},
+	}
+	primary, peer, err := measurePaired(config, "key")
+	if err != nil {
+		t.Fatalf("a dropped warm-up connection must be retried: %v", err)
+	}
+	if peerCalls.Load() < 2 {
+		t.Fatalf("peer warm-up attempts = %d, want a retry", peerCalls.Load())
+	}
+	if primary.Succeeded != 4 || peer.Succeeded != 4 {
+		t.Fatalf("succeeded = %d/%d, want 4/4", primary.Succeeded, peer.Succeeded)
+	}
+}
+
 func TestIntervalForBracketsThePoint(t *testing.T) {
 	values := []float64{10, 12, 14, 16, 18, 20}
 	got := intervalFor(values, func(sample []float64) float64 { return percentile(sample, 95) })
@@ -236,9 +380,9 @@ func TestEvaluateRequiresConfidenceSamplesWhenRequested(t *testing.T) {
 	checks := checksByName(evaluate(baseline, candidate, thresholds{
 		maxP95Ratio: 1.2, maxP95AddMS: 100, minThroughput: 0.9, maxErrorDeltaPct: 0.5, minRequests: 20, requireCI: true,
 	}))
-	item, found := checks["p95 confidence"]
+	item, found := checks["p95 latency"]
 	if !found || item.pass {
-		t.Fatalf("missing confidence samples must fail the p95 confidence check: %+v", item)
+		t.Fatalf("missing confidence samples must fail the p95 latency check: %+v", item)
 	}
 }
 

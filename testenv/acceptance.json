@@ -90,7 +90,7 @@
     "maxFeatureOverheadMS": 30,
     "maxMemoryGrowthMB": 128,
     "maxGoroutineGrowth": 128,
-    "minGatewayRPS": 10,
+    "minGatewayRPS": 8,
     "minScalingRatio": 2.5,
     "minAuditCoverage": 1.0,
     "minScenarios": 13

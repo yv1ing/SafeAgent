@@ -19,7 +19,7 @@ type storedExchange struct {
 }
 
 // conversation loads the calls of one conversation, oldest first, from the canonical request and
-// response segments referenced by their instance events.
+// response content references named by their instance events.
 func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]adapter.Ancestor, bool, error) {
 	chain, err := pipeline.repository.CallChain(ctx, callID)
 	if err != nil {
@@ -43,10 +43,10 @@ func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]ad
 		switch event.Kind {
 		case ledger.KindModelCallProposed:
 			proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
-			if err != nil || proposed.ActionType != ledger.ActionModel || proposed.RequestSegment == "" {
+			if err != nil || proposed.ActionType != ledger.ActionModel || proposed.RequestContent == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, proposed.RequestSegment)
+			payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, proposed.RequestContent)
 			if err != nil {
 				continue
 			}
@@ -59,10 +59,10 @@ func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]ad
 			exchanges[event.CallID] = exchange
 		case ledger.KindModelCallExecuted:
 			executed, err := ledger.DecodePayload[ledger.ActionExecuted](event)
-			if err != nil || executed.ActionType != ledger.ActionModel || executed.ResponseSegment == "" {
+			if err != nil || executed.ActionType != ledger.ActionModel || executed.ResponseContent == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, executed.ResponseSegment)
+			payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, executed.ResponseContent)
 			if err != nil {
 				continue
 			}
@@ -130,8 +130,8 @@ func (pipeline *Pipeline) attachHistory(ctx context.Context, agentKeyID string, 
 		if len(request.Tools) == 0 {
 			request.Tools = settings.Tools
 		}
-		if request.Instructions == "" {
-			request.Instructions = settings.Instructions
+		if len(request.System) == 0 {
+			request.System = append([]model.Item(nil), settings.System...)
 		}
 	}
 	return parent, offset, origins, nil
@@ -152,10 +152,10 @@ func (pipeline *Pipeline) parentSettings(ctx context.Context, callID string) (*m
 			continue
 		}
 		proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
-		if err != nil || proposed.RequestSegment == "" {
+		if err != nil || proposed.RequestContent == "" {
 			continue
 		}
-		payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, proposed.RequestSegment)
+		payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, proposed.RequestContent)
 		if err != nil {
 			continue
 		}
@@ -207,10 +207,10 @@ func (pipeline *Pipeline) storedExchange(ctx context.Context, identity *Identity
 		switch event.Kind {
 		case ledger.KindModelCallProposed:
 			proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
-			if err != nil || proposed.RequestSegment == "" {
+			if err != nil || proposed.RequestContent == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, proposed.RequestSegment)
+			payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, proposed.RequestContent)
 			if err != nil {
 				continue
 			}
@@ -220,10 +220,10 @@ func (pipeline *Pipeline) storedExchange(ctx context.Context, identity *Identity
 			}
 		case ledger.KindModelCallExecuted:
 			executed, err := ledger.DecodePayload[ledger.ActionExecuted](event)
-			if err != nil || executed.ResponseSegment == "" {
+			if err != nil || executed.ResponseContent == "" {
 				continue
 			}
-			payload, _, err := pipeline.repository.SegmentContent(ctx, event.ProjectID, executed.ResponseSegment)
+			payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, executed.ResponseContent)
 			if err != nil {
 				continue
 			}

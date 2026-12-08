@@ -7,7 +7,6 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
-	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/service/access"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
@@ -240,15 +239,11 @@ func (service *Service) AddChannelKey(ctx context.Context, actor access.Actor, c
 		return nil, access.Translate(err)
 	}
 	plain := strings.TrimSpace(secret)
-	sealed, err := secure.Seal(service.store.Secret, []byte(plain))
-	if err != nil {
-		return nil, err
-	}
 	suffix := "****"
 	if len(plain) > 4 {
 		suffix = plain[len(plain)-4:]
 	}
-	key, err := service.store.CreateChannelKey(ctx, channelID, label, sealed, suffix)
+	key, err := service.store.CreateChannelKey(ctx, channelID, label, plain, suffix)
 	return key, access.Translate(err)
 }
 

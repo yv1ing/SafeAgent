@@ -193,8 +193,8 @@ func TestSystemMessagesInsideTheArrayStayAtTheHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(request.Items) != 3 || request.Items[1].Role != model.RoleSystem || request.Items[1].Text() != "environment" {
-		t.Fatalf("the system message must keep its position: %+v", request.Items)
+	if len(request.System) != 1 || len(request.Items) != 2 || request.System[0].Text() != "environment" {
+		t.Fatalf("the system message must be normalised: %+v %+v", request.System, request.Items)
 	}
 }
 

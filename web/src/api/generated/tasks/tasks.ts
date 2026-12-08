@@ -28,10 +28,10 @@ import type {
   ConsoleEdgePage,
   ConsoleInstanceIntegrityView,
   ConsoleRedactionIndexView,
+  ConsoleTaskContentRefContentView,
   ConsoleTaskDetailView,
   ConsoleTaskEventView,
   ConsoleTaskPage,
-  ConsoleTaskSegmentContentView,
   DenyApprovalParams,
   EvidenceBundle,
   ListTasksParams,
@@ -737,24 +737,24 @@ export const useGrantApproval = <TError = ConsoleAPIError, TContext = unknown>(
 > => {
   return useMutation(getGrantApprovalMutationOptions(options), queryClient);
 };
-export const getGetTaskBlastUrl = (projectId: string, taskId: string, segmentId: string) => {
-  return `/console/api/projects/${projectId}/tasks/${taskId}/blast/${segmentId}`;
+export const getGetTaskBlastUrl = (projectId: string, taskId: string, contentId: string) => {
+  return `/console/api/projects/${projectId}/tasks/${taskId}/blast/${contentId}`;
 };
 
 export const getTaskBlast = async (
   projectId: string,
   taskId: string,
-  segmentId: string,
+  contentId: string,
   options?: Parameters<typeof request>[1],
 ): Promise<ConsoleEdgePage> => {
-  return request<ConsoleEdgePage>(getGetTaskBlastUrl(projectId, taskId, segmentId), {
+  return request<ConsoleEdgePage>(getGetTaskBlastUrl(projectId, taskId, contentId), {
     ...options,
     method: 'GET',
   });
 };
 
-export const getGetTaskBlastQueryKey = (projectId: string, taskId: string, segmentId: string) => {
-  return [`/console/api/projects/${projectId}/tasks/${taskId}/blast/${segmentId}`] as const;
+export const getGetTaskBlastQueryKey = (projectId: string, taskId: string, contentId: string) => {
+  return [`/console/api/projects/${projectId}/tasks/${taskId}/blast/${contentId}`] as const;
 };
 
 export const getGetTaskBlastQueryOptions = <
@@ -763,7 +763,7 @@ export const getGetTaskBlastQueryOptions = <
 >(
   projectId: string,
   taskId: string,
-  segmentId: string,
+  contentId: string,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskBlast>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
@@ -771,10 +771,10 @@ export const getGetTaskBlastQueryOptions = <
 ) => {
   const { query: queryOptions, request: requestOptions } = options ?? {};
 
-  const queryKey = queryOptions?.queryKey ?? getGetTaskBlastQueryKey(projectId, taskId, segmentId);
+  const queryKey = queryOptions?.queryKey ?? getGetTaskBlastQueryKey(projectId, taskId, contentId);
 
   const queryFn: QueryFunction<Awaited<ReturnType<typeof getTaskBlast>>> = ({ signal }) =>
-    getTaskBlast(projectId, taskId, segmentId, { signal, ...requestOptions });
+    getTaskBlast(projectId, taskId, contentId, { signal, ...requestOptions });
 
   return {
     queryKey,
@@ -784,8 +784,8 @@ export const getGetTaskBlastQueryOptions = <
       projectId !== undefined &&
       taskId !== null &&
       taskId !== undefined &&
-      segmentId !== null &&
-      segmentId !== undefined,
+      contentId !== null &&
+      contentId !== undefined,
     ...queryOptions,
   } as UseQueryOptions<Awaited<ReturnType<typeof getTaskBlast>>, TError, TData> & {
     queryKey: DataTag<QueryKey, TData, TError>;
@@ -801,7 +801,7 @@ export function useGetTaskBlast<
 >(
   projectId: string,
   taskId: string,
-  segmentId: string,
+  contentId: string,
   options: {
     query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskBlast>>, TError, TData>> &
       Pick<
@@ -822,7 +822,7 @@ export function useGetTaskBlast<
 >(
   projectId: string,
   taskId: string,
-  segmentId: string,
+  contentId: string,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskBlast>>, TError, TData>> &
       Pick<
@@ -843,7 +843,7 @@ export function useGetTaskBlast<
 >(
   projectId: string,
   taskId: string,
-  segmentId: string,
+  contentId: string,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskBlast>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
@@ -856,14 +856,14 @@ export function useGetTaskBlast<
 >(
   projectId: string,
   taskId: string,
-  segmentId: string,
+  contentId: string,
   options?: {
     query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskBlast>>, TError, TData>>;
     request?: SecondParameter<typeof request>;
   },
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-  const queryOptions = getGetTaskBlastQueryOptions(projectId, taskId, segmentId, options);
+  const queryOptions = getGetTaskBlastQueryOptions(projectId, taskId, contentId, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;
@@ -1073,6 +1073,145 @@ export const useCloseTask = <TError = ConsoleAPIError, TContext = unknown>(
 > => {
   return useMutation(getCloseTaskMutationOptions(options), queryClient);
 };
+export const getGetTaskContentUrl = (projectId: string, taskId: string, contentId: string) => {
+  return `/console/api/projects/${projectId}/tasks/${taskId}/content/${contentId}`;
+};
+
+export const getTaskContent = async (
+  projectId: string,
+  taskId: string,
+  contentId: string,
+  options?: Parameters<typeof request>[1],
+): Promise<ConsoleTaskContentRefContentView> => {
+  return request<ConsoleTaskContentRefContentView>(
+    getGetTaskContentUrl(projectId, taskId, contentId),
+    {
+      ...options,
+      method: 'GET',
+    },
+  );
+};
+
+export const getGetTaskContentQueryKey = (projectId: string, taskId: string, contentId: string) => {
+  return [`/console/api/projects/${projectId}/tasks/${taskId}/content/${contentId}`] as const;
+};
+
+export const getGetTaskContentQueryOptions = <
+  TData = Awaited<ReturnType<typeof getTaskContent>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  contentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskContent>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetTaskContentQueryKey(projectId, taskId, contentId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getTaskContent>>> = ({ signal }) =>
+    getTaskContent(projectId, taskId, contentId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      projectId !== null &&
+      projectId !== undefined &&
+      taskId !== null &&
+      taskId !== undefined &&
+      contentId !== null &&
+      contentId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getTaskContent>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetTaskContentQueryResult = NonNullable<Awaited<ReturnType<typeof getTaskContent>>>;
+export type GetTaskContentQueryError = ConsoleAPIError;
+
+export function useGetTaskContent<
+  TData = Awaited<ReturnType<typeof getTaskContent>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  contentId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskContent>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaskContent>>,
+          TError,
+          Awaited<ReturnType<typeof getTaskContent>>
+        >,
+        'initialData'
+      >;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetTaskContent<
+  TData = Awaited<ReturnType<typeof getTaskContent>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  contentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskContent>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaskContent>>,
+          TError,
+          Awaited<ReturnType<typeof getTaskContent>>
+        >,
+        'initialData'
+      >;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetTaskContent<
+  TData = Awaited<ReturnType<typeof getTaskContent>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  contentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskContent>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetTaskContent<
+  TData = Awaited<ReturnType<typeof getTaskContent>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  contentId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskContent>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetTaskContentQueryOptions(projectId, taskId, contentId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
 export const getGetTaskCoverageUrl = (projectId: string, taskId: string) => {
   return `/console/api/projects/${projectId}/tasks/${taskId}/coverage`;
 };
@@ -1516,145 +1655,6 @@ export function useGetTaskRedactions<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
   const queryOptions = getGetTaskRedactionsQueryOptions(projectId, taskId, options);
-
-  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
-    queryKey: DataTag<QueryKey, TData, TError>;
-  };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-export const getGetTaskSegmentUrl = (projectId: string, taskId: string, segmentId: string) => {
-  return `/console/api/projects/${projectId}/tasks/${taskId}/segments/${segmentId}`;
-};
-
-export const getTaskSegment = async (
-  projectId: string,
-  taskId: string,
-  segmentId: string,
-  options?: Parameters<typeof request>[1],
-): Promise<ConsoleTaskSegmentContentView> => {
-  return request<ConsoleTaskSegmentContentView>(
-    getGetTaskSegmentUrl(projectId, taskId, segmentId),
-    {
-      ...options,
-      method: 'GET',
-    },
-  );
-};
-
-export const getGetTaskSegmentQueryKey = (projectId: string, taskId: string, segmentId: string) => {
-  return [`/console/api/projects/${projectId}/tasks/${taskId}/segments/${segmentId}`] as const;
-};
-
-export const getGetTaskSegmentQueryOptions = <
-  TData = Awaited<ReturnType<typeof getTaskSegment>>,
-  TError = ConsoleAPIError,
->(
-  projectId: string,
-  taskId: string,
-  segmentId: string,
-  options?: {
-    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskSegment>>, TError, TData>>;
-    request?: SecondParameter<typeof request>;
-  },
-) => {
-  const { query: queryOptions, request: requestOptions } = options ?? {};
-
-  const queryKey =
-    queryOptions?.queryKey ?? getGetTaskSegmentQueryKey(projectId, taskId, segmentId);
-
-  const queryFn: QueryFunction<Awaited<ReturnType<typeof getTaskSegment>>> = ({ signal }) =>
-    getTaskSegment(projectId, taskId, segmentId, { signal, ...requestOptions });
-
-  return {
-    queryKey,
-    queryFn,
-    enabled:
-      projectId !== null &&
-      projectId !== undefined &&
-      taskId !== null &&
-      taskId !== undefined &&
-      segmentId !== null &&
-      segmentId !== undefined,
-    ...queryOptions,
-  } as UseQueryOptions<Awaited<ReturnType<typeof getTaskSegment>>, TError, TData> & {
-    queryKey: DataTag<QueryKey, TData, TError>;
-  };
-};
-
-export type GetTaskSegmentQueryResult = NonNullable<Awaited<ReturnType<typeof getTaskSegment>>>;
-export type GetTaskSegmentQueryError = ConsoleAPIError;
-
-export function useGetTaskSegment<
-  TData = Awaited<ReturnType<typeof getTaskSegment>>,
-  TError = ConsoleAPIError,
->(
-  projectId: string,
-  taskId: string,
-  segmentId: string,
-  options: {
-    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskSegment>>, TError, TData>> &
-      Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getTaskSegment>>,
-          TError,
-          Awaited<ReturnType<typeof getTaskSegment>>
-        >,
-        'initialData'
-      >;
-    request?: SecondParameter<typeof request>;
-  },
-  queryClient?: QueryClient,
-): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-export function useGetTaskSegment<
-  TData = Awaited<ReturnType<typeof getTaskSegment>>,
-  TError = ConsoleAPIError,
->(
-  projectId: string,
-  taskId: string,
-  segmentId: string,
-  options?: {
-    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskSegment>>, TError, TData>> &
-      Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getTaskSegment>>,
-          TError,
-          Awaited<ReturnType<typeof getTaskSegment>>
-        >,
-        'initialData'
-      >;
-    request?: SecondParameter<typeof request>;
-  },
-  queryClient?: QueryClient,
-): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-export function useGetTaskSegment<
-  TData = Awaited<ReturnType<typeof getTaskSegment>>,
-  TError = ConsoleAPIError,
->(
-  projectId: string,
-  taskId: string,
-  segmentId: string,
-  options?: {
-    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskSegment>>, TError, TData>>;
-    request?: SecondParameter<typeof request>;
-  },
-  queryClient?: QueryClient,
-): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-export function useGetTaskSegment<
-  TData = Awaited<ReturnType<typeof getTaskSegment>>,
-  TError = ConsoleAPIError,
->(
-  projectId: string,
-  taskId: string,
-  segmentId: string,
-  options?: {
-    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskSegment>>, TError, TData>>;
-    request?: SecondParameter<typeof request>;
-  },
-  queryClient?: QueryClient,
-): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-  const queryOptions = getGetTaskSegmentQueryOptions(projectId, taskId, segmentId, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;

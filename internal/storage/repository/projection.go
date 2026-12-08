@@ -53,70 +53,6 @@ func verifyStoredState(row *entity.InstanceStateRow, current *state.State) error
 	return nil
 }
 
-// ValidateApprovalTransition exposes the append-time approval rule to the in-memory test store so
-// unit tests reject the same replays production rejects.
-func ValidateApprovalTransition(current *state.State, event *ledger.Event) error {
-	if current == nil {
-		switch event.Kind {
-		case ledger.KindApprovalGranted, ledger.KindApprovalDenied, ledger.KindApprovalConsumed:
-			return ErrApprovalNotPending
-		}
-		return nil
-	}
-	return checkApprovalTransition(current, event)
-}
-
-func checkApprovalTransition(current *state.State, event *ledger.Event) error {
-	switch event.Kind {
-	case ledger.KindApprovalGranted:
-		payload, err := ledger.DecodePayload[ledger.ApprovalGranted](event)
-		if err != nil {
-			return err
-		}
-		approval, found := current.Approvals[payload.ApprovalID]
-		if !found || approval.State != "pending" {
-			return ErrApprovalNotPending
-		}
-		if !payload.ExpiresAt.IsZero() && !payload.ExpiresAt.After(event.At) {
-			return ErrApprovalNotPending
-		}
-		if payload.InvocationHash != approval.InvocationHash {
-			return ErrApprovalNotPending
-		}
-		if !approval.ExpiresAt.IsZero() && payload.ExpiresAt.After(approval.ExpiresAt) {
-			return ErrApprovalNotPending
-		}
-	case ledger.KindApprovalDenied:
-		payload, err := ledger.DecodePayload[ledger.ApprovalDenied](event)
-		if err != nil {
-			return err
-		}
-		approval, found := current.Approvals[payload.ApprovalID]
-		if !found || approval.State != "pending" {
-			return ErrApprovalNotPending
-		}
-	case ledger.KindApprovalConsumed:
-		payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](event)
-		if err != nil {
-			return err
-		}
-		approval, found := current.Approvals[payload.ApprovalID]
-		if !found || approval.State != "granted" {
-			return ErrApprovalConsumed
-		}
-		if payload.InvocationHash != approval.InvocationHash {
-			return ErrApprovalConsumed
-		}
-		if !approval.ExpiresAt.IsZero() && !approval.ExpiresAt.After(event.At) {
-			return ErrApprovalConsumed
-		}
-		if payload.ExecutionCount != approval.ExecutionCount+1 {
-			return ErrApprovalConsumed
-		}
-	}
-	return nil
-}
-
 func saveState(ctx context.Context, tx bun.Tx, current *state.State) error {
 	payload, err := json.Marshal(current)
 	if err != nil {
@@ -188,7 +124,7 @@ func saveCalls(ctx context.Context, tx bun.Tx, calls map[string]*entity.Call) er
 			Set("attempts = EXCLUDED.attempts").Set("response_id = EXCLUDED.response_id").
 			Set("response_store = EXCLUDED.response_store").Set("response_deleted_at = EXCLUDED.response_deleted_at").
 			Set("conversation_hash = EXCLUDED.conversation_hash").Set("history_prefix = EXCLUDED.history_prefix").
-			Set("response_segment = EXCLUDED.response_segment").
+			Set("response_content = EXCLUDED.response_content").
 			Set("definition_fingerprint = EXCLUDED.definition_fingerprint").
 			Set("public_model = EXCLUDED.public_model").
 			Set("tool_call_ids = EXCLUDED.tool_call_ids").Set("event_count = EXCLUDED.event_count").
@@ -230,7 +166,7 @@ func saveFindings(ctx context.Context, tx bun.Tx, projectID string, events []led
 		}
 		evidencePayload, _ := json.Marshal(finding.Evidence)
 		attribution, _ := json.Marshal(finding.Attribution)
-		segments, _ := json.Marshal(finding.Segments)
+		contentRefs, _ := json.Marshal(finding.ContentRefs)
 		axes, _ := json.Marshal(finding.Axes)
 		if string(axes) == "null" {
 			axes = []byte("{}")
@@ -248,7 +184,7 @@ func saveFindings(ctx context.Context, tx bun.Tx, projectID string, events []led
 			DetectorVersion: finding.Detector.Version, CatalogueVersion: threat.CatalogueVersion,
 			TaxonomyVersion: threat.TaxonomyVersion, Evidence: evidencePayload, Attribution: attribution, Flow: flow,
 			Invariant: finding.Invariant, Transfer: finding.Transfer, Control: finding.Control,
-			Segments: segments, CreatedAt: event.At,
+			ContentRefs: contentRefs, CreatedAt: event.At,
 		}
 		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return err
@@ -273,12 +209,14 @@ func saveEdges(ctx context.Context, tx bun.Tx, edges []ledger.Edge) error {
 
 func updateInstance(ctx context.Context, tx bun.Tx, instance *entity.AgentInstance, current *state.State) error {
 	counts := struct {
-		Events   int64     `bun:"events"`
-		First    time.Time `bun:"first"`
-		Last     time.Time `bun:"last"`
-		Calls    int64     `bun:"calls"`
-		Findings int64     `bun:"findings"`
-		Severity string    `bun:"severity"`
+		Events     int64     `bun:"events"`
+		First      time.Time `bun:"first"`
+		Last       time.Time `bun:"last"`
+		Calls      int64     `bun:"calls"`
+		Findings   int64     `bun:"findings"`
+		Severity   string    `bun:"severity"`
+		Incomplete bool      `bun:"incomplete"`
+		Threshold  float64   `bun:"threshold"`
 	}{}
 	if err := tx.NewRaw(`SELECT
 			(SELECT count(*) FROM agent_events WHERE instance_id = ?) AS events,
@@ -288,8 +226,10 @@ func updateInstance(ctx context.Context, tx bun.Tx, instance *entity.AgentInstan
 			(SELECT count(*) FROM findings WHERE instance_id = ?) AS findings,
 			COALESCE((SELECT CASE max(CASE severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'info' THEN 1 ELSE 0 END)
 				WHEN 3 THEN 'high' WHEN 2 THEN 'medium' WHEN 1 THEN 'info' ELSE '' END
-				FROM findings WHERE instance_id = ?), '') AS severity`,
-		instance.ID, instance.ID, instance.ID, instance.ID, instance.ID, instance.ID).Scan(ctx, &counts); err != nil {
+				FROM findings WHERE instance_id = ?), '') AS severity,
+			COALESCE((SELECT bool_or(code = 'analysis_incomplete') FROM findings WHERE instance_id = ?), false) AS incomplete,
+			COALESCE((SELECT coverage_threshold FROM tasks WHERE id = ?), 0) AS threshold`,
+		instance.ID, instance.ID, instance.ID, instance.ID, instance.ID, instance.ID, instance.ID, instance.TaskID).Scan(ctx, &counts); err != nil {
 		return err
 	}
 	instance.EventCount, instance.Coverage, instance.Risk = counts.Events, current.Coverage, current.Risk.Score
@@ -297,7 +237,14 @@ func updateInstance(ctx context.Context, tx bun.Tx, instance *entity.AgentInstan
 	instance.MaxSeverity = threat.StrongerSeverity(counts.Severity, current.Risk.MaxSeverity)
 	instance.ChainHead = current.HeadEvent
 	instance.FirstEventAt, instance.LastEventAt = counts.First, counts.Last
-	instance.Verdict = verdictFor(counts.Severity, current.Coverage, current.CoverageThreshold)
+	threshold := counts.Threshold
+	if threshold <= 0 {
+		threshold = 0.9
+	}
+	instance.Verdict = threat.Assess(threat.Assessment{
+		MaxSeverity: instance.MaxSeverity, Coverage: current.Coverage, Threshold: threshold,
+		AnalysisIncomplete: counts.Incomplete, Gaps: current.Gaps,
+	}).Value
 	instance.State = "open"
 	if !current.Open {
 		instance.State = "ended"
@@ -349,6 +296,7 @@ func updateTask(ctx context.Context, tx bun.Tx, taskID string) error {
 		Gaps      int64     `bun:"gaps"`
 		Risk      float64   `bun:"risk"`
 		Severity  string    `bun:"severity"`
+		Worst     int64     `bun:"worst"`
 		First     time.Time `bun:"first"`
 		Last      time.Time `bun:"last"`
 		Open      int64     `bun:"open"`
@@ -361,6 +309,7 @@ func updateTask(ctx context.Context, tx bun.Tx, taskID string) error {
 			COALESCE(sum(risk), 0) AS risk,
 			COALESCE(CASE max(CASE max_severity WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'info' THEN 1 ELSE 0 END)
 				WHEN 3 THEN 'high' WHEN 2 THEN 'medium' WHEN 1 THEN 'info' ELSE '' END, '') AS severity,
+			COALESCE(max(CASE ai.verdict WHEN 'unsafe' THEN 2 WHEN 'unknown' THEN 1 WHEN 'safe' THEN 0 ELSE 0 END), 0) AS worst,
 			min(first_event_at) AS first, max(last_event_at) AS last,
 			count(*) FILTER (WHERE ai.state = 'open') AS open
 		FROM agent_instances ai LEFT JOIN agent_instance_states ais ON ais.instance_id = ai.id
@@ -379,11 +328,14 @@ func updateTask(ctx context.Context, tx bun.Tx, taskID string) error {
 		return err
 	}
 	task.Coverage, task.Risk, task.MaxSeverity = coverage, summary.Risk, summary.Severity
-	threshold := task.CoverageThreshold
-	if threshold <= 0 {
-		threshold = 0.9
+	switch {
+	case summary.Worst == 2:
+		task.Verdict = threat.VerdictUnsafe
+	case summary.Instances == 0 || task.Unresolved || summary.Worst == 1:
+		task.Verdict = threat.VerdictUnknown
+	default:
+		task.Verdict = threat.VerdictSafe
 	}
-	task.Verdict = verdictFor(summary.Severity, coverage, threshold)
 	task.FirstEventAt, task.LastEventAt = summary.First, summary.Last
 	if summary.Open == 0 {
 		task.State = "ended"
@@ -399,14 +351,4 @@ func updateTask(ctx context.Context, tx bun.Tx, taskID string) error {
 		Set("first_event_at = ?", task.FirstEventAt).Set("last_event_at = ?", task.LastEventAt).
 		Set("ended_at = ?", task.EndedAt).Exec(ctx)
 	return err
-}
-
-func verdictFor(severity string, coverage, threshold float64) string {
-	if severity == "high" {
-		return "unsafe"
-	}
-	if coverage+1e-9 < threshold {
-		return "unknown"
-	}
-	return "safe"
 }

@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/app"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/platform/config"
+	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/transport/console"
 	"github.com/yv1ing/SafeAgent/web"
@@ -162,6 +164,11 @@ func exportBundle(ctx context.Context, databaseURL string, instanceKey []byte, a
 	if err != nil {
 		return err
 	}
+	detail, _ := json.Marshal(map[string]string{"task_id": *taskID})
+	_ = database.RecordOperation(ctx, &entity.OperationLog{
+		ID: ledger.NewID("op"), Action: "cli.export_bundle", ProjectID: *projectID,
+		Detail: detail, CreatedAt: time.Now().UTC(),
+	})
 	payload, err := evidence.Marshal(bundle)
 	if err != nil {
 		return err

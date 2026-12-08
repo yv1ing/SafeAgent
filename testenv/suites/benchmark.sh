@@ -173,7 +173,7 @@ retryable_compare() {
   if grep -Eq '^FAIL (same scenario|sample size|baseline valid|gateway errors|error delta|throughput|usage coverage|token comparability)' <<<"$failures"; then
     return 1
   fi
-  ! grep -Evq '^FAIL (p95 latency|p95 confidence|p99 latency|first token|baseline drift)' <<<"$failures"
+  ! grep -Evq '^FAIL (p95 latency|p99 latency|first token|baseline drift)' <<<"$failures"
 }
 
 # Reads the report pair from the caller's dynamic scope so the initial check and the final budget

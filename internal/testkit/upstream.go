@@ -39,6 +39,8 @@ type Reply struct {
 	Body string
 	// CutAfter closes the connection after that many frames without finishing the stream.
 	CutAfter int
+	// Close drops the connection before any response byte, simulating a stale pooled socket.
+	Close bool
 }
 
 // NewUpstream starts the server and registers cleanup. A nil Script answers with an empty 200 stream.
@@ -57,6 +59,15 @@ func NewUpstream(t *testing.T, script func(Received) Reply) *Upstream {
 		}
 		if reply.Status == 0 {
 			reply.Status = 200
+		}
+		if reply.Close {
+			if hijacker, ok := writer.(http.Hijacker); ok {
+				connection, _, err := hijacker.Hijack()
+				if err == nil {
+					_ = connection.Close()
+					return
+				}
+			}
 		}
 		if reply.Frames == nil {
 			writer.WriteHeader(reply.Status)

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -12,6 +13,7 @@ import (
 const (
 	pruneBatch         = 1000
 	quotaRetentionDays = 7
+	expiredTaskWhere   = `t.state <> 'open' AND t.last_event_at < now() - make_interval(days => CASE WHEN t.kind = 'auxiliary' AND p.auxiliary_retention_days > 0 THEN p.auxiliary_retention_days ELSE p.retention_days::int END)`
 )
 
 func (store *Store) VisibleProjects(ctx context.Context, userID string, administrator bool) ([]entity.Project, error) {
@@ -91,7 +93,12 @@ func (store *Store) DeleteProject(ctx context.Context, id string) error {
 		for _, statement := range []string{
 			`DELETE FROM findings WHERE project_id = ?`,
 			`DELETE FROM lineage_edges WHERE project_id = ?`,
-			`DELETE FROM segments WHERE project_id = ?`,
+			`DELETE FROM content_refs WHERE project_id = ?`,
+			`DELETE FROM task_events WHERE project_id = ?`,
+			`DELETE FROM task_authority_states WHERE project_id = ?`,
+			`DELETE FROM task_checkpoints WHERE project_id = ?`,
+			`DELETE FROM capability_grants WHERE project_id = ?`,
+			`DELETE FROM delegations WHERE project_id = ?`,
 			`DELETE FROM agent_events WHERE project_id = ?`,
 			`DELETE FROM instance_checkpoints WHERE project_id = ?`,
 			`DELETE FROM agent_instance_states WHERE project_id = ?`,
@@ -100,6 +107,7 @@ func (store *Store) DeleteProject(ctx context.Context, id string) error {
 			`DELETE FROM tool_results WHERE project_id = ?`,
 			`DELETE FROM decisions WHERE project_id = ?`,
 			`DELETE FROM approvals WHERE project_id = ?`,
+			`DELETE FROM secrets WHERE project_id = ?`,
 			`DELETE FROM lineage_assignments WHERE project_id = ?`,
 			`DELETE FROM annotations WHERE project_id = ?`,
 			`DELETE FROM call_fingerprints WHERE project_id = ?`,
@@ -111,7 +119,8 @@ func (store *Store) DeleteProject(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		if _, err := tx.NewRaw(`DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM segments s WHERE s.bytes_ref = blobs.hash)`).Exec(ctx); err != nil {
+		if _, err := tx.NewRaw(`DELETE FROM content_objects WHERE project_id = ? AND NOT EXISTS (
+			SELECT 1 FROM content_refs r WHERE r.project_id = content_objects.project_id AND r.object_hash = content_objects.hash)`, id).Exec(ctx); err != nil {
 			return err
 		}
 		result, err := tx.NewDelete().Model((*entity.Project)(nil)).Where("id = ?", id).Exec(ctx)
@@ -173,13 +182,6 @@ func (store *Store) Prune(ctx context.Context, operationLogDays int) error {
 
 func (store *Store) pruneInTx(ctx context.Context, tx bun.Tx, operationLogDays int) error {
 	now := time.Now().UTC()
-	candidates := []struct {
-		ID string `bun:"id"`
-	}{}
-	if err := tx.NewRaw(`SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id
-		WHERE t.state <> 'open' AND t.last_event_at < now() - make_interval(days => p.retention_days::int) FOR UPDATE OF t`).Scan(ctx, &candidates); err != nil {
-		return err
-	}
 	statements := []struct {
 		query string
 		args  []any
@@ -198,24 +200,19 @@ func (store *Store) pruneInTx(ctx context.Context, tx bun.Tx, operationLogDays i
 			SELECT a.id FROM annotations a JOIN projects p ON p.id = a.project_id
 			WHERE a.target_id <> '' AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = a.target_id)
 				AND a.created_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
-		{`DELETE FROM model_calls WHERE id IN (
-			SELECT c.id FROM model_calls c JOIN projects p ON p.id = c.project_id
-			WHERE c.lane = 'auxiliary'
-				AND c.created_at < now() - make_interval(days => CASE
-					WHEN p.auxiliary_retention_days > 0 THEN p.auxiliary_retention_days
-					ELSE p.retention_days::int END) LIMIT ?)`, []any{pruneBatch}},
 		{`DELETE FROM tasks WHERE id IN (
 			SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id
 			WHERE t.state = 'open'
 				AND NOT EXISTS (SELECT 1 FROM model_calls c WHERE c.task_id = t.id)
 				AND NOT EXISTS (SELECT 1 FROM agent_events e WHERE e.task_id = t.id)
 				AND t.created_at < now() - interval '1 hour' LIMIT ?)`, []any{pruneBatch}},
-		{`DELETE FROM instance_checkpoints WHERE instance_id IN (
+		{fmt.Sprintf(`DELETE FROM instance_checkpoints WHERE instance_id IN (
 			SELECT i.id FROM agent_instances i JOIN tasks t ON t.id = i.task_id JOIN projects p ON p.id = t.project_id
-			WHERE t.state <> 'open' AND t.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}},
+			WHERE %s LIMIT ?)`, expiredTaskWhere), []any{pruneBatch}},
 	}
 	childTables := []string{
-		"findings", "lineage_edges", "segments", "agent_events",
+		"findings", "lineage_edges", "agent_events", "content_refs",
+		"task_events", "task_authority_states", "task_checkpoints", "capability_grants", "delegations",
 		"agent_instance_states", "model_calls", "tool_calls", "tool_results", "decisions",
 		"approvals", "lineage_assignments", "annotations", "agent_instances", "turns",
 	}
@@ -223,20 +220,23 @@ func (store *Store) pruneInTx(ctx context.Context, tx bun.Tx, operationLogDays i
 		statements = append(statements, struct {
 			query string
 			args  []any
-		}{`DELETE FROM ` + table + ` WHERE task_id IN (
+		}{fmt.Sprintf(`DELETE FROM `+table+` WHERE task_id IN (
 			SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id
-			WHERE t.state <> 'open' AND t.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}})
+			WHERE %s LIMIT ?)`, expiredTaskWhere), []any{pruneBatch}})
 	}
 	statements = append(statements, struct {
 		query string
 		args  []any
-	}{`DELETE FROM tasks WHERE id IN (
+	}{fmt.Sprintf(`DELETE FROM tasks WHERE id IN (
 		SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id
-		WHERE t.state <> 'open' AND t.last_event_at < now() - make_interval(days => p.retention_days::int) LIMIT ?)`, []any{pruneBatch}})
+		WHERE %s LIMIT ?)`, expiredTaskWhere), []any{pruneBatch}})
 	statements = append(statements, struct {
 		query string
 		args  []any
-	}{`DELETE FROM blobs WHERE ctid IN (SELECT b.ctid FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM segments s WHERE s.bytes_ref = b.hash) LIMIT ?)`, []any{pruneBatch}})
+	}{`DELETE FROM content_objects o WHERE ctid IN (
+		SELECT c.ctid FROM content_objects c WHERE NOT EXISTS (
+			SELECT 1 FROM content_refs r WHERE r.project_id = c.project_id AND r.object_hash = c.hash
+		) LIMIT ?)`, []any{pruneBatch}})
 	for _, statement := range statements {
 		for {
 			result, err := tx.NewRaw(statement.query, statement.args...).Exec(ctx)

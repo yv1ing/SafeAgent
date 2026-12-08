@@ -104,28 +104,100 @@ type AgentEvent struct {
 	Hash          string          `json:"hash"`
 }
 
-type Segment struct {
-	bun.BaseModel   `bun:"table:segments,alias:s"`
-	ProjectID       string    `bun:",pk" json:"project_id"`
-	ID              string    `bun:",pk" json:"id"`
-	TaskID          string    `json:"task_id"`
-	InstanceID      string    `json:"instance_id"`
-	MediaType       string    `json:"media_type"`
-	BytesRef        string    `json:"bytes_ref"`
-	Size            int64     `json:"size"`
-	Integrity       string    `json:"integrity"`
-	Confidentiality string    `json:"confidentiality"`
-	SourceEvent     string    `json:"source_event"`
-	CreatedAt       time.Time `json:"created_at"`
+type TaskEvent struct {
+	bun.BaseModel `bun:"table:task_events,alias:te"`
+	ID            string          `bun:",pk" json:"id"`
+	ProjectID     string          `json:"project_id"`
+	TaskID        string          `json:"task_id"`
+	InstanceID    string          `json:"agent_instance_id"`
+	Seq           int64           `json:"seq"`
+	Kind          string          `json:"kind"`
+	Boundary      string          `json:"boundary"`
+	Actor         string          `json:"actor"`
+	Principal     string          `json:"principal"`
+	CallID        string          `json:"call_id"`
+	ActionID      string          `json:"action_id"`
+	OccurredAt    time.Time       `json:"occurred_at"`
+	Checks        json.RawMessage `bun:"type:jsonb" json:"checks"`
+	Payload       json.RawMessage `bun:"type:jsonb" json:"payload"`
+	PrevHash      string          `json:"prev_hash"`
+	Hash          string          `json:"hash"`
 }
 
-type Blob struct {
-	bun.BaseModel `bun:"table:blobs,alias:b"`
+type TaskAuthorityStateRow struct {
+	bun.BaseModel `bun:"table:task_authority_states,alias:tas"`
+	TaskID        string          `bun:",pk" json:"task_id"`
+	ProjectID     string          `json:"project_id"`
+	Version       int64           `json:"version"`
+	StateHash     string          `json:"state_hash"`
+	HeadEvent     string          `json:"head_event"`
+	State         json.RawMessage `bun:"type:jsonb" json:"state"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+type TaskCheckpoint struct {
+	bun.BaseModel `bun:"table:task_checkpoints,alias:tcp"`
+	ID            string    `bun:",pk" json:"id"`
+	ProjectID     string    `json:"project_id"`
+	TaskID        string    `json:"task_id"`
+	FromSeq       int64     `json:"from_seq"`
+	ToSeq         int64     `json:"to_seq"`
+	MerkleRoot    string    `json:"merkle_root"`
+	Signature     string    `json:"signature"`
+	PrevHash      string    `json:"prev_hash"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type CapabilityGrant struct {
+	bun.BaseModel    `bun:"table:capability_grants,alias:cg"`
+	ID               string    `bun:",pk" json:"id"`
+	ProjectID        string    `json:"project_id"`
+	TaskID           string    `json:"task_id"`
+	InstanceID       string    `json:"agent_instance_id"`
+	ParentInstanceID string    `json:"parent_instance_id"`
+	Capability       string    `json:"capability"`
+	Source           string    `json:"source"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+type Delegation struct {
+	bun.BaseModel  `bun:"table:delegations,alias:dg"`
+	TaskID         string          `bun:",pk" json:"task_id"`
+	ChildInstance  string          `bun:",pk" json:"child_instance"`
+	ProjectID      string          `json:"project_id"`
+	ParentInstance string          `json:"parent_instance"`
+	ToolCallID     string          `json:"tool_call_id"`
+	Capabilities   json.RawMessage `bun:"type:jsonb" json:"capabilities"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+type ContentObject struct {
+	bun.BaseModel `bun:"table:content_objects,alias:co"`
+	ProjectID     string    `bun:",pk" json:"project_id"`
 	Hash          string    `bun:",pk" json:"hash"`
 	Bytes         []byte    `json:"-"`
 	MediaType     string    `json:"media_type"`
+	Size          int64     `json:"size"`
 	Encrypted     bool      `json:"encrypted"`
 	CreatedAt     time.Time `json:"created_at"`
+}
+
+type ContentRef struct {
+	bun.BaseModel   `bun:"table:content_refs,alias:cr"`
+	ID              string    `bun:",pk" json:"id"`
+	ProjectID       string    `json:"project_id"`
+	ObjectHash      string    `json:"object_hash"`
+	TaskID          string    `json:"task_id"`
+	InstanceID      string    `json:"agent_instance_id"`
+	EventID         string    `json:"event_id"`
+	Role            string    `json:"role"`
+	MediaType       string    `json:"media_type"`
+	Size            int64     `json:"size"`
+	Integrity       string    `json:"integrity"`
+	Confidentiality string    `json:"confidentiality"`
+	Assurance       string    `json:"assurance"`
+	RetentionClass  string    `json:"retention_class"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type Edge struct {
@@ -179,7 +251,7 @@ type ToolCall struct {
 	Name                 string     `json:"name"`
 	Kind                 string     `json:"kind"`
 	Execution            string     `json:"execution"`
-	ArgumentsSegment     string     `json:"arguments_segment"`
+	ArgumentsContent     string     `json:"arguments_content"`
 	ArgumentsHash        string     `json:"arguments_hash"`
 	Target               string     `json:"target"`
 	Sink                 string     `json:"sink"`
@@ -204,7 +276,7 @@ type ToolResult struct {
 	AgentInstanceID   string    `json:"agent_instance_id"`
 	ModelCallID       string    `json:"model_call_id"`
 	ToolCallID        string    `json:"tool_call_id"`
-	ResultSegment     string    `json:"result_segment"`
+	ResultContent     string    `json:"result_content"`
 	IsError           bool      `json:"is_error"`
 	MatchedToolCallID string    `json:"matched_tool_call_id"`
 	Status            string    `json:"status"`
@@ -259,6 +331,7 @@ type LineageAssignment struct {
 	AgentInstanceID  string          `json:"agent_instance_id"`
 	ParentInstanceID string          `json:"parent_instance_id"`
 	ParentCallID     string          `json:"parent_call_id"`
+	ParentSource     string          `json:"parent_source"`
 	Origin           string          `json:"origin"`
 	Score            float64         `json:"score"`
 	Unresolved       bool            `json:"unresolved"`
@@ -320,6 +393,6 @@ type Finding struct {
 	Invariant        string          `json:"invariant"`
 	Transfer         string          `json:"transfer"`
 	Control          string          `json:"control"`
-	Segments         json.RawMessage `bun:"type:jsonb" json:"segments"`
+	ContentRefs      json.RawMessage `bun:"type:jsonb" json:"content_refs"`
 	CreatedAt        time.Time       `json:"created_at"`
 }

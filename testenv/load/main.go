@@ -100,8 +100,8 @@ type latency struct {
 }
 
 type interval struct {
-	Low  float64 `json:"low_ms"`
-	High float64 `json:"high_ms"`
+	Low  float64 `json:"low"`
+	High float64 `json:"high"`
 }
 
 type latencyInterval struct {
@@ -332,18 +332,25 @@ func primaryTarget(config runConfig, key string) targetConfig {
 	}
 }
 
+// warmUp retries only transport failures: a refused or dropped connection says nothing about the
+// scenario, while a measured request must still fail the run.
+func warmUp(client *http.Client, config runConfig, target targetConfig, body []byte) result {
+	var res result
+	for attempt := 0; attempt < 5; attempt++ {
+		res = call(client, config, target, body)
+		if res.outcome.ok || (res.outcome.kind != "network" && res.outcome.kind != "timeout") {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * time.Second)
+	}
+	return res
+}
+
 func measure(config runConfig, key string) (loadReport, error) {
 	target := primaryTarget(config, key)
 	client, body := requestContext(config, target)
 	for i := 0; i < config.warmup; i++ {
-		var res result
-		for attempt := 0; attempt < 5; attempt++ {
-			res = call(client, config, target, body)
-			if res.outcome.ok || (res.outcome.kind != "network" && res.outcome.kind != "timeout") {
-				break
-			}
-			time.Sleep(time.Duration(attempt+1) * time.Second)
-		}
+		res := warmUp(client, config, target, body)
 		if !res.outcome.ok {
 			return loadReport{}, fmt.Errorf("warm-up request %d failed after retries: %s %s", i+1, res.outcome.kind, res.outcome.detail)
 		}
@@ -366,9 +373,9 @@ func measurePaired(config runConfig, key string) (*loadReport, *loadReport, erro
 			target targetConfig
 			body   []byte
 		}{{peerClient, peer, peerBody}, {primaryClient, primary, primaryBody}} {
-			res := call(pair.client, config, pair.target, pair.body)
+			res := warmUp(pair.client, config, pair.target, pair.body)
 			if !res.outcome.ok {
-				return nil, nil, fmt.Errorf("warm-up request %d failed: %s %s", i+1, res.outcome.kind, res.outcome.detail)
+				return nil, nil, fmt.Errorf("warm-up request %d failed after retries: %s %s", i+1, res.outcome.kind, res.outcome.detail)
 			}
 		}
 	}
@@ -1193,6 +1200,27 @@ func writeReport(path string, report loadReport) error {
 	return nil
 }
 
+type checkRecord struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Detail string `json:"detail"`
+}
+
+func writeChecks(path string, checks []check) error {
+	records := make([]checkRecord, 0, len(checks))
+	for _, item := range checks {
+		records = append(records, checkRecord{Name: item.name, Passed: item.pass, Detail: item.detail})
+	}
+	raw, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode checks: %w", err)
+	}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write checks: %w", err)
+	}
+	return nil
+}
+
 func printReport(report loadReport) {
 	empty := ""
 	if report.EmptyText > 0 {
@@ -1278,6 +1306,7 @@ func compare(args []string) int {
 	requireUsage := fs.Bool("require-usage", false, "fail when a response omits usage")
 	requirePaired := fs.Bool("require-paired", false, "fail when the run was not interleaved")
 	hardPerformance := fs.Bool("hard-performance", false, "fail on performance thresholds; without it only the quick checks count")
+	checksPath := fs.String("checks", "", "write the evaluated checks as JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1305,10 +1334,16 @@ func compare(args []string) int {
 		requireCI: *requireCI, requireUsage: *requireUsage, requirePaired: *requirePaired,
 	}
 	checks := evaluate(baseline, candidate, limit)
+	if *checksPath != "" {
+		if err := writeChecks(*checksPath, checks); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+	}
 	if !*hardPerformance {
 		for index := range checks {
 			switch checks[index].name {
-			case "p95 latency", "p95 confidence", "p99 latency", "first token", "throughput", "baseline drift", "token comparability":
+			case "p95 latency", "p99 latency", "first token", "throughput", "baseline drift", "token comparability":
 				checks[index].name += " (report)"
 				checks[index].pass = true
 				checks[index].detail = "informational at this sample size: " + checks[index].detail
@@ -1384,37 +1419,63 @@ func evaluate(baseline, candidate loadReport, limit thresholds) []check {
 
 	allowedP95Overhead := baseline.LatencyMS.P95*(limit.maxP95Ratio-1) + limit.maxP95AddMS
 	p95Delta := candidate.LatencyMS.P95 - baseline.LatencyMS.P95
-	checks = append(checks, check{
+	p95Check := check{
 		name: "p95 latency", pass: p95Delta <= allowedP95Overhead,
 		detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", p95Delta, allowedP95Overhead),
-	})
-	p95Check := check{name: "p95 confidence", pass: true, detail: "samples unavailable"}
+	}
 	if len(baseline.LatencySamplesMS) >= 2 && len(candidate.LatencySamplesMS) >= 2 {
-		upper := differenceIntervalUpper(candidate.LatencySamplesMS, baseline.LatencySamplesMS, func(sample []float64) float64 { return percentile(sample, 95) })
-		fits := upper <= allowedP95Overhead+limit.ciSlack
-		p95Check = check{
-			name:   "p95 confidence",
-			pass:   !limit.requireCI || fits,
-			detail: fmt.Sprintf("90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", upper, allowedP95Overhead, limit.ciSlack),
+		if limit.requireCI {
+			upper := differenceIntervalUpper(candidate.LatencySamplesMS, baseline.LatencySamplesMS, func(sample []float64) float64 { return percentile(sample, 95) })
+			p95Check = check{
+				name:   "p95 latency",
+				pass:   upper <= allowedP95Overhead+limit.ciSlack,
+				detail: fmt.Sprintf("%+.1f ms point, 90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", p95Delta, upper, allowedP95Overhead, limit.ciSlack),
+			}
 		}
 	} else if limit.requireCI {
-		p95Check = check{name: "p95 confidence", pass: false, detail: "latency samples are missing"}
+		p95Check = check{name: "p95 latency", pass: false, detail: "latency samples are missing"}
 	}
 	checks = append(checks, p95Check)
 
 	allowedP99Overhead := baseline.LatencyMS.P99*(limit.maxP99Ratio-1) + limit.maxP99AddMS
 	p99Delta := candidate.LatencyMS.P99 - baseline.LatencyMS.P99
-	checks = append(checks, check{
+	p99Check := check{
 		name: "p99 latency", pass: p99Delta <= allowedP99Overhead,
 		detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", p99Delta, allowedP99Overhead),
-	})
+	}
+	if len(baseline.LatencySamplesMS) >= 2 && len(candidate.LatencySamplesMS) >= 2 {
+		if limit.requireCI {
+			upper := differenceIntervalUpper(candidate.LatencySamplesMS, baseline.LatencySamplesMS, func(sample []float64) float64 { return percentile(sample, 99) })
+			p99Check = check{
+				name:   "p99 latency",
+				pass:   upper <= allowedP99Overhead+limit.ciSlack,
+				detail: fmt.Sprintf("%+.1f ms point, 90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", p99Delta, upper, allowedP99Overhead, limit.ciSlack),
+			}
+		}
+	} else if limit.requireCI {
+		p99Check = check{name: "p99 latency", pass: false, detail: "latency samples are missing"}
+	}
+	checks = append(checks, p99Check)
 
 	if baseline.FirstTokenMS.P95 > 0 && candidate.FirstTokenMS.P95 > 0 {
 		ttftDelta := candidate.FirstTokenMS.P95 - baseline.FirstTokenMS.P95
-		checks = append(checks, check{
+		ttftCheck := check{
 			name: "first token", pass: ttftDelta <= limit.maxFirstTokenAdd,
 			detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", ttftDelta, limit.maxFirstTokenAdd),
-		})
+		}
+		if len(baseline.FirstTokenSamplesMS) >= 2 && len(candidate.FirstTokenSamplesMS) >= 2 {
+			if limit.requireCI {
+				upper := differenceIntervalUpper(candidate.FirstTokenSamplesMS, baseline.FirstTokenSamplesMS, func(sample []float64) float64 { return percentile(sample, 95) })
+				ttftCheck = check{
+					name:   "first token",
+					pass:   upper <= limit.maxFirstTokenAdd+limit.ciSlack,
+					detail: fmt.Sprintf("%+.1f ms point, 90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", ttftDelta, upper, limit.maxFirstTokenAdd, limit.ciSlack),
+				}
+			}
+		} else if limit.requireCI {
+			ttftCheck = check{name: "first token", pass: false, detail: "first-token samples are missing"}
+		}
+		checks = append(checks, ttftCheck)
 	} else {
 		checks = append(checks, check{name: "first token", pass: true, detail: "not a streaming scenario"})
 	}

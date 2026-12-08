@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
@@ -17,46 +18,51 @@ func approvalEvent(t *testing.T, kind ledger.Kind, payload any, at time.Time) *l
 
 func TestApprovalTransitionsAreSingleUse(t *testing.T) {
 	now := time.Now().UTC()
-	current := state.New("agi_1", "tsk_1", "project_1")
-	current.Approvals["ap_1"] = state.Approval{
-		ID: "ap_1", InvocationHash: "hash", State: "pending", ExpiresAt: now.Add(time.Hour),
+	current := authority.New("tsk_1", "project_1")
+	requested := approvalEvent(t, ledger.KindApprovalRequested, ledger.ApprovalRequested{
+		ApprovalID: "ap_1", InvocationHash: "hash", ExpiresAt: now.Add(time.Hour),
+	}, now)
+	next, err := authority.Reduce(current, requested)
+	if err != nil {
+		t.Fatal(err)
 	}
+	current = next
 	granted := approvalEvent(t, ledger.KindApprovalGranted, ledger.ApprovalGranted{
 		ApprovalID: "ap_1", InvocationHash: "hash", ExpiresAt: now.Add(time.Hour),
 	}, now)
-	if err := checkApprovalTransition(current, granted); err != nil {
+	if next, err = authority.Reduce(current, granted); err != nil {
 		t.Fatal(err)
 	}
-	approval := current.Approvals["ap_1"]
-	approval.State = "granted"
-	current.Approvals["ap_1"] = approval
+	current = next
 
 	first := approvalEvent(t, ledger.KindApprovalConsumed, ledger.ApprovalConsumed{
 		ApprovalID: "ap_1", InvocationHash: "hash", ExecutionCount: 1,
 	}, now)
-	if err := checkApprovalTransition(current, first); err != nil {
+	if next, err = authority.Reduce(current, first); err != nil {
 		t.Fatal(err)
 	}
-	approval.State, approval.ExecutionCount = "consumed", 1
-	current.Approvals["ap_1"] = approval
+	current = next
 	second := approvalEvent(t, ledger.KindApprovalConsumed, ledger.ApprovalConsumed{
 		ApprovalID: "ap_1", InvocationHash: "hash", ExecutionCount: 2,
 	}, now)
-	if err := checkApprovalTransition(current, second); !errors.Is(err, ErrApprovalConsumed) {
+	if _, err := authority.Reduce(current, second); !errors.Is(err, authority.ErrConsumed) {
 		t.Fatalf("second consumption error=%v", err)
 	}
 }
 
 func TestApprovalRejectsAnotherInvocation(t *testing.T) {
 	now := time.Now().UTC()
-	current := state.New("agi_1", "tsk_1", "project_1")
-	current.Approvals["ap_1"] = state.Approval{
-		ID: "ap_1", InvocationHash: "hash", State: "pending", ExpiresAt: now.Add(time.Hour),
+	current := authority.New("tsk_1", "project_1")
+	next, err := authority.Reduce(current, approvalEvent(t, ledger.KindApprovalRequested, ledger.ApprovalRequested{
+		ApprovalID: "ap_1", InvocationHash: "hash", ExpiresAt: now.Add(time.Hour),
+	}, now))
+	if err != nil {
+		t.Fatal(err)
 	}
 	event := approvalEvent(t, ledger.KindApprovalGranted, ledger.ApprovalGranted{
 		ApprovalID: "ap_1", InvocationHash: "other", ExpiresAt: now.Add(time.Hour),
 	}, now)
-	if err := checkApprovalTransition(current, event); !errors.Is(err, ErrApprovalNotPending) {
+	if _, err := authority.Reduce(next, event); !errors.Is(err, authority.ErrNotPending) {
 		t.Fatalf("mismatched invocation error=%v", err)
 	}
 }
@@ -78,16 +84,35 @@ func TestStoredStateHashDetectsTampering(t *testing.T) {
 	}
 }
 
-func TestControlEventsRejectForeignActors(t *testing.T) {
+func TestTaskAuthorityEventsRejectForeignActors(t *testing.T) {
 	for _, test := range []struct {
 		kind  ledger.Kind
 		actor ledger.Actor
 		ok    bool
 	}{
+		{ledger.KindApprovalRequested, ledger.ActorHuman, false},
+		{ledger.KindApprovalRequested, ledger.ActorGateway, true},
 		{ledger.KindApprovalGranted, ledger.ActorTool, false},
 		{ledger.KindApprovalGranted, ledger.ActorHuman, true},
 		{ledger.KindApprovalConsumed, ledger.ActorHuman, false},
+		{ledger.KindApprovalConsumed, ledger.ActorGateway, true},
+		{ledger.KindGateDecision, ledger.ActorGateway, false},
+	} {
+		err := validateTaskDraftActor(ledger.Draft{Kind: test.kind, Actor: test.actor})
+		if (err == nil) != test.ok {
+			t.Fatalf("kind=%s actor=%s error=%v", test.kind, test.actor, err)
+		}
+	}
+}
+
+func TestInstanceEventsRejectTaskAuthorityKinds(t *testing.T) {
+	for _, test := range []struct {
+		kind  ledger.Kind
+		actor ledger.Actor
+		ok    bool
+	}{
 		{ledger.KindGateDecision, ledger.ActorTool, false},
+		{ledger.KindGateDecision, ledger.ActorGateway, true},
 		{ledger.KindToolCallAuthorized, ledger.ActorModel, false},
 		{ledger.KindTaskEnded, ledger.ActorHuman, true},
 		{ledger.KindTaskEnded, ledger.ActorTool, false},
@@ -109,20 +134,23 @@ func TestStoredStateWithoutHashIsRejected(t *testing.T) {
 
 func TestApprovalGrantCannotWeakenThePendingBinding(t *testing.T) {
 	now := time.Now().UTC()
-	current := state.New("agi_1", "tsk_1", "project_1")
-	current.Approvals["ap_1"] = state.Approval{
-		ID: "ap_1", InvocationHash: "hash", State: "pending", ExpiresAt: now.Add(time.Minute),
+	current := authority.New("tsk_1", "project_1")
+	next, err := authority.Reduce(current, approvalEvent(t, ledger.KindApprovalRequested, ledger.ApprovalRequested{
+		ApprovalID: "ap_1", InvocationHash: "hash", ExpiresAt: now.Add(time.Minute),
+	}, now))
+	if err != nil {
+		t.Fatal(err)
 	}
 	missingHash := approvalEvent(t, ledger.KindApprovalGranted, ledger.ApprovalGranted{
 		ApprovalID: "ap_1", ExpiresAt: now.Add(time.Minute),
 	}, now)
-	if err := checkApprovalTransition(current, missingHash); !errors.Is(err, ErrApprovalNotPending) {
+	if _, err := authority.Reduce(next, missingHash); !errors.Is(err, authority.ErrNotPending) {
 		t.Fatalf("a grant without the pending hash must be rejected: %v", err)
 	}
 	extended := approvalEvent(t, ledger.KindApprovalGranted, ledger.ApprovalGranted{
 		ApprovalID: "ap_1", InvocationHash: "hash", ExpiresAt: now.Add(time.Hour),
 	}, now)
-	if err := checkApprovalTransition(current, extended); !errors.Is(err, ErrApprovalNotPending) {
+	if _, err := authority.Reduce(next, extended); !errors.Is(err, authority.ErrNotPending) {
 		t.Fatalf("a grant that extends the pending expiry must be rejected: %v", err)
 	}
 }

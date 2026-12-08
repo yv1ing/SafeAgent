@@ -15,7 +15,6 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/pipeline"
 	"github.com/yv1ing/SafeAgent/internal/platform/limit"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
-	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/testkit"
@@ -60,10 +59,9 @@ func TestLineageAssignsLinkedCallsToOneTask(t *testing.T) {
 	registry := testkit.ProviderRegistryWithTransport("openai_chat", upstream.URL, provider.TransportAuto)
 	spec, _ := registry.Get("test")
 	endpoints, _ := provider.MarshalEndpoints(spec)
-	sealed, _ := secure.Seal([]byte(testkit.InstanceSecret), []byte("upstream-key"))
 	channel := &entity.Channel{Name: "test", BaseURL: upstream.URL, AllowPrivateNetwork: true, Enabled: true}
 	models := []*entity.Model{{UpstreamName: "gpt-test", Kind: entity.ModelGeneration, Enabled: true}}
-	keys := []entity.ChannelKey{{Label: "key", Secret: sealed}}
+	keys := []entity.ChannelKey{{Label: "key", Secret: "upstream-key"}}
 	providerRow := &entity.Provider{Label: "test", Endpoints: endpoints, Enabled: true}
 	if err := store.CreateChannelBundle(ctx, providerRow, channel, models, keys); err != nil {
 		t.Fatal(err)
@@ -176,10 +174,9 @@ func TestToolResultClosesTheOwningInstance(t *testing.T) {
 	registry := testkit.ProviderRegistryWithTransport("openai_chat", upstream.URL, provider.TransportAuto)
 	spec, _ := registry.Get("test")
 	endpoints, _ := provider.MarshalEndpoints(spec)
-	sealed, _ := secure.Seal([]byte(testkit.InstanceSecret), []byte("upstream-key"))
 	channel := &entity.Channel{Name: "test", BaseURL: upstream.URL, AllowPrivateNetwork: true, Enabled: true}
 	models := []*entity.Model{{UpstreamName: "gpt-test", Kind: entity.ModelGeneration, Enabled: true}}
-	keys := []entity.ChannelKey{{Label: "key", Secret: sealed}}
+	keys := []entity.ChannelKey{{Label: "key", Secret: "upstream-key"}}
 	if err := store.CreateChannelBundle(ctx, &entity.Provider{Label: "test", Endpoints: endpoints, Enabled: true}, channel, models, keys); err != nil {
 		t.Fatal(err)
 	}
@@ -230,12 +227,18 @@ func TestToolResultClosesTheOwningInstance(t *testing.T) {
 		t.Fatalf("result after owner close status=%d body=%s", third.Code, third.Body)
 	}
 	results, err = store.ToolResultsOfTask(ctx, project.ID, calls[0].TaskID)
-	if err != nil || len(results) != 2 {
-		t.Fatalf("results after owner close=%+v err=%v", results, err)
+	if err != nil || len(results) != 1 || results[0].Status != "matched" || results[0].MatchedToolCallID != tool.ID {
+		t.Fatalf("the closed task must keep exactly its original result: %+v err=%v", results, err)
 	}
-	for _, result := range results {
-		if result.Status != "matched" || result.MatchedToolCallID != tool.ID {
-			t.Fatalf("result after owner close=%+v", result)
-		}
+	after, err := store.Calls(ctx, project.ID, repository.CallFilter{Limit: 10})
+	if err != nil || len(after) != 3 {
+		t.Fatalf("calls after close=%+v err=%v", after, err)
+	}
+	if after[0].TaskID == calls[0].TaskID || after[0].AgentInstanceID == calls[0].AgentInstanceID {
+		t.Fatalf("a call after the task closed must start a new task and instance: %+v", after[0])
+	}
+	newResults, err := store.ToolResultsOfTask(ctx, project.ID, after[0].TaskID)
+	if err != nil || len(newResults) != 1 || newResults[0].Status != "unmatched" || newResults[0].MatchedToolCallID != "" {
+		t.Fatalf("a result received after the owner closed must stay unmatched: %+v err=%v", newResults, err)
 	}
 }

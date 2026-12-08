@@ -16,10 +16,6 @@ func clone(state *State) *State {
 	for key, value := range state.Labels {
 		clone.Labels[key] = value
 	}
-	clone.Approvals = make(map[string]Approval, len(state.Approvals))
-	for key, value := range state.Approvals {
-		clone.Approvals[key] = value
-	}
 	clone.Actions = make(map[string]Action, len(state.Actions))
 	for key, value := range state.Actions {
 		clone.Actions[key] = value
@@ -31,11 +27,11 @@ func clone(state *State) *State {
 	return &clone
 }
 
-func mergeLabel(state *State, segment, integrity, confidentiality string) {
-	if segment == "" {
+func mergeLabel(state *State, contentID, integrity, confidentiality string) {
+	if contentID == "" {
 		return
 	}
-	label := state.Labels[segment]
+	label := state.Labels[contentID]
 	if integrity != "" {
 		if label.Integrity == "" || IntegrityRank(integrity) > IntegrityRank(label.Integrity) {
 			label.Integrity = integrity
@@ -46,7 +42,7 @@ func mergeLabel(state *State, segment, integrity, confidentiality string) {
 			label.Confidentiality = confidentiality
 		}
 	}
-	state.Labels[segment] = label
+	state.Labels[contentID] = label
 }
 
 // IntegrityRank returns the monotonic rank of an integrity label. Callers compare ranks instead
@@ -117,9 +113,9 @@ func (state *State) CoverageForCall(callID string) float64 {
 	return math.Max(0, math.Min(1, float64(state.Observed)/float64(expected)))
 }
 
-func eventLabel(labels []ledger.LabelRef, segment, integrity, confidentiality string) (string, string) {
+func eventLabel(labels []ledger.LabelRef, contentID, integrity, confidentiality string) (string, string) {
 	for _, label := range labels {
-		if label.Segment == segment {
+		if label.Content == contentID {
 			return label.Integrity, label.Confidentiality
 		}
 	}
@@ -152,14 +148,21 @@ func Hash(current *State) (string, error) {
 	return ledger.ContentHash(canonical), nil
 }
 
-func (state *State) Label(segment string) Label { return state.Labels[segment] }
+func (state *State) Label(contentID string) Label { return state.Labels[contentID] }
 
 func (state *State) Action(id string) (Action, bool) {
 	action, found := state.Actions[id]
 	return action, found
 }
 
-func (state *State) Approval(id string) (Approval, bool) {
-	approval, found := state.Approvals[id]
-	return approval, found
+func (state *State) CapabilityAllowed(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, capability := range state.Capabilities {
+		if capability.ID == name {
+			return true
+		}
+	}
+	return false
 }

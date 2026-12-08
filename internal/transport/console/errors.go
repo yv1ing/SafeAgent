@@ -87,7 +87,7 @@ var errorMessages = map[string]string{
 	"cannot_demote_self":          "An account cannot disable or demote itself.",
 	"invalid_name":                "The name must contain 1 to 120 characters and no control characters.",
 	"invalid_label":               "The label is too long or contains control characters.",
-	"invalid_retention_days":      "The retention period must be between 1 and 3650 days.",
+	"invalid_retention_days":      "The retention period must be between 0 and 3650 days; auxiliary retention is limited to 90 days.",
 	"invalid_limit":               "A limit or threshold is negative or outside its permitted range.",
 	"invalid_stream_review":       "The stream review window is outside its permitted range.",
 	"invalid_policy":              "The policy document is invalid.",

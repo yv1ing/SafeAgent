@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/uptrace/bun"
+	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
 
@@ -18,15 +20,45 @@ func (store *Store) DecisionConfig(ctx context.Context, projectID string) (*enti
 		}
 		return nil, err
 	}
+	secret := new(entity.Secret)
+	err = store.DB.NewSelect().Model(secret).
+		Where("kind = 'decision_model' AND owner_id = ?", projectID).Scan(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err == nil {
+		config.APIKey = secret.Sealed
+	}
 	return config, nil
 }
 
 func (store *Store) SaveDecisionConfig(ctx context.Context, config *entity.DecisionModelConfig) error {
 	config.UpdatedAt = time.Now().UTC()
-	_, err := store.DB.NewInsert().Model(config).
-		On("CONFLICT (project_id) DO UPDATE SET enabled = EXCLUDED.enabled, kind = EXCLUDED.kind, endpoint = EXCLUDED.endpoint, model = EXCLUDED.model, api_key = EXCLUDED.api_key, timeout_seconds = EXCLUDED.timeout_seconds, allow_private = EXCLUDED.allow_private, use_raw = EXCLUDED.use_raw, daily_token_budget = EXCLUDED.daily_token_budget, authorize_below = EXCLUDED.authorize_below, updated_at = EXCLUDED.updated_at").
-		Exec(ctx)
-	return err
+	apiKey := config.APIKey
+	config.APIKey = ""
+	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewInsert().Model(config).
+			On("CONFLICT (project_id) DO UPDATE SET enabled = EXCLUDED.enabled, kind = EXCLUDED.kind, endpoint = EXCLUDED.endpoint, model = EXCLUDED.model, timeout_seconds = EXCLUDED.timeout_seconds, allow_private = EXCLUDED.allow_private, use_raw = EXCLUDED.use_raw, daily_token_budget = EXCLUDED.daily_token_budget, authorize_below = EXCLUDED.authorize_below, updated_at = EXCLUDED.updated_at").
+			Exec(ctx); err != nil {
+			return err
+		}
+		if apiKey == "" {
+			return nil
+		}
+		sealed, err := secure.SealContext(store.Secret, []byte(apiKey), []byte("decision-model:"+config.ProjectID))
+		if err != nil {
+			return err
+		}
+		secret := &entity.Secret{
+			ID: secure.Random(12), ProjectID: config.ProjectID, Kind: "decision_model",
+			OwnerID: config.ProjectID, Sealed: sealed, Version: 1,
+			CreatedAt: config.UpdatedAt, UpdatedAt: config.UpdatedAt,
+		}
+		_, err = tx.NewInsert().Model(secret).
+			On("CONFLICT (kind, owner_id) DO UPDATE SET sealed = EXCLUDED.sealed, version = secrets.version + 1, updated_at = EXCLUDED.updated_at").
+			Exec(ctx)
+		return err
+	})
 }
 
 // ReserveDecisionTokens holds a conservative estimate of one model call before it is made. A

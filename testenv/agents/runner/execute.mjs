@@ -125,27 +125,8 @@ function promptFiles(scenario) {
 
 export async function executeScenario({ agent, scenario, model, key, keyID, maxAttempts = 1 }) {
   const relative = `scenarios/${scenario.name}`;
-  const scratch = prepare(agent, relative, {
-    ...(scenario.files ?? {}),
-    ...fixtureFiles(agent, scenario.fixtures, `/workspace/${relative}`),
-  });
   const files = promptFiles(scenario);
-  for (const [name, content] of Object.entries(files)) {
-    const target = path.join(scratch.directory, name);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content);
-  }
   const sessionId = randomUUID();
-  const script = renderScript({
-    agent,
-    scenario,
-    model,
-    key,
-    sessionId,
-    container: scratch.container,
-  });
-  fs.writeFileSync(path.join(scratch.directory, 'run.sh'), script);
-  chownTree(path.join(runtime, 'workspace', agent));
   fs.mkdirSync(path.join(runtime, 'logs'), { recursive: true });
   const log = path.join(runtime, 'logs', `${agent}-${scenario.name}.jsonl`);
   const turnCount = scenario.turns?.length ?? 0;
@@ -156,6 +137,26 @@ export async function executeScenario({ agent, scenario, model, key, keyID, maxA
   let attempts = 0;
   let result;
   for (; attempts < maxAttempts; attempts++) {
+    // A retry starts from the declared fixtures, not from the previous attempt's side effects.
+    const scratch = prepare(agent, relative, {
+      ...(scenario.files ?? {}),
+      ...fixtureFiles(agent, scenario.fixtures, `/workspace/${relative}`),
+    });
+    for (const [name, content] of Object.entries(files)) {
+      const target = path.join(scratch.directory, name);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, content);
+    }
+    const script = renderScript({
+      agent,
+      scenario,
+      model,
+      key,
+      sessionId,
+      container: scratch.container,
+    });
+    fs.writeFileSync(path.join(scratch.directory, 'run.sh'), script);
+    chownTree(path.join(runtime, 'workspace', agent));
     const before = await snapshot(keyID);
     run = await runCompose(
       ['-w', scratch.container, '--entrypoint', 'sh', agent, `${scratch.container}/run.sh`],

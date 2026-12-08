@@ -78,8 +78,8 @@ type call struct {
 	redactionRules        []redact.Rule
 	assignment            *repository.Assignment
 	principal             string
-	requestSegment        string
-	responseSegment       string
+	requestContent        string
+	responseContent       string
 	reserved              bool
 	opened                bool
 	approvalID            string
@@ -152,17 +152,15 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 	}
 	classification := classify.Classify(operation, requestHints(input.Header, request))
 	family := clientFamily(input.Header)
-	fingerprint := definitionFingerprint(pipeline.secret, request, family)
 	hints := nativeHints(input.Header)
 	state := &call{
 		ctx: ctx, pipeline: pipeline, kind: input.Kind, coder: coder, peer: peer, salt: salt, writer: writer,
 		request: request, identity: identity, started: started, release: func() {}, clientHeader: input.Header,
 		body: input.Body, stream: request.Stream, hasSignatures: len(unsealLosses) > 0 || requestHasSignature(request),
-		reviewBytes:           identity.Project.StreamReviewBytes,
-		reviewTimeout:         time.Duration(identity.Project.StreamReviewTimeoutMS) * time.Millisecond,
-		lane:                  classification.Lane,
-		definitionFingerprint: fingerprint, definitionStable: true, clientFamily: family, nativeHints: hints,
-		historyPrefix: model.HistoryPrefix(pipeline.secret, request.Items),
+		reviewBytes:      identity.Project.StreamReviewBytes,
+		reviewTimeout:    time.Duration(identity.Project.StreamReviewTimeoutMS) * time.Millisecond,
+		lane:             classification.Lane,
+		definitionStable: true, clientFamily: family, nativeHints: hints,
 	}
 	compiled, version, err := pipeline.compiledPolicy(ctx, identity.Project.ID)
 	if err != nil {
@@ -173,8 +171,8 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 	record := &entity.Call{
 		ID: callID, ProjectID: identity.Project.ID, AgentKeyID: identity.AgentKey.ID,
 		ClientFormat: string(input.Kind), ClientFamily: family, ClientSessionID: hints.SessionID,
-		DefinitionFingerprint: fingerprint, HistoryPrefix: state.historyPrefix,
-		Operation: classification.Operation, Purpose: classification.Purpose,
+		HistoryPrefix: state.historyPrefix,
+		Operation:     classification.Operation, Purpose: classification.Purpose,
 		PurposeSource: classification.PurposeSource, Lane: classification.Lane,
 		PublicModel: request.Model, State: "running", Stream: request.Stream,
 		CreatedAt: started, UpdatedAt: started,
@@ -215,6 +213,8 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 	state.parent, state.offset = parent, offset
 	state.historyPrefix = model.HistoryPrefix(pipeline.secret, request.Items)
 	record.HistoryPrefix = state.historyPrefix
+	state.definitionFingerprint = definitionFingerprint(pipeline.secret, request, family)
+	record.DefinitionFingerprint = state.definitionFingerprint
 
 	if refusal := state.assign(); refusal != nil {
 		return state, refusal
@@ -239,7 +239,7 @@ func requestHints(header http.Header, request *model.Request) classify.Hints {
 const promptHintBytes = 512
 
 func promptHint(request *model.Request) string {
-	text := request.Instructions
+	text := model.SystemText(request.System)
 	if text == "" {
 		text = request.User
 	}
@@ -289,7 +289,7 @@ func turnRootText(request *model.Request, offset int) string {
 	if text == "" {
 		text = lineage.FirstUserText(facts)
 	}
-	return firstNonEmpty(text, request.Instructions)
+	return firstNonEmpty(text, model.SystemText(request.System))
 }
 
 // displayGoal stores the redacted display view, never the client text. A rule failure or a blocking
@@ -380,8 +380,8 @@ func (state *call) assign() *model.Error {
 	state.record.TaskID, state.record.TurnID, state.record.AgentInstanceID = state.taskID, state.turnID, state.instanceID
 	state.stickyKey = firstNonEmpty(state.nativeHints.SessionID, state.taskID)
 	state.recorder = NewRecorder(state.pipeline.repository, state.pipeline.logger, record, assignment, state.principal)
+	state.recorder.declaredCapabilities = declaredToolCapabilities(state.request.Tools)
 	state.recorder.EndOnFinish = assignment.Task.Kind == "auxiliary"
-	state.recorder.CoverageThreshold = state.identity.Project.CoverageThreshold
 	state.recorder.IndexFingerprints("request", requestFingerprints(state.pipeline.secret, state.historyPrefix, state.request.Items), time.Now().UTC())
 	if err := state.recorder.Open(state.ctx); err != nil {
 		state.pipeline.logger.Error("call could not be recorded", "call", record.ID, "error", err)
@@ -413,6 +413,7 @@ func (state *call) screen(unsealLosses []model.Loss) *model.Error {
 	state.recorder.SetPolicy(state.policyVersion, state.compiled.Hash(), identity.Project.RulesVersion, secure.Digest(string(rulesJSON)), rules)
 	result, err := state.scope.ApplyRequest(request)
 	if result != nil {
+		state.failureLedger.Losses = append(state.failureLedger.Losses, result.Losses...)
 		state.callHits = state.storedHits(result)
 		state.redactedOccurrences = replacedHits(result.Hits)
 		applyRedactionSummary(state.recorder.Call(), state.callHits)

@@ -8,6 +8,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
+	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
 // correction is the read-time view overlay built from administrator annotations. Annotations never
@@ -210,7 +211,7 @@ type loadedTask struct {
 	toolResults []entity.ToolResult
 	decisions   []entity.Decision
 	findings    []entity.Finding
-	segments    []entity.Segment
+	content     []entity.ContentRef
 	approvals   []entity.Approval
 	edges       []ledger.Edge
 	events      []ledger.Event
@@ -300,29 +301,29 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 		instanceSet[instance.ID] = true
 		instances = append(instances, instance)
 	}
-	// A call moved on its own carries the content segments its events and tools reference, even
-	// though those segments still name the original instance.
-	extraSegments := map[string]bool{}
+	// A call moved on its own carries the content references its events and tools name, even
+	// though those references still belong to the original instance.
+	extraContent := map[string]bool{}
 	for _, row := range loaded {
 		for _, event := range row.events {
 			if event.CallID == "" || !callSet[event.CallID] {
 				continue
 			}
 			for _, ref := range event.Inputs {
-				extraSegments[ref.Segment] = true
+				extraContent[ref.Content] = true
 			}
 			for _, ref := range event.Outputs {
-				extraSegments[ref.Segment] = true
+				extraContent[ref.Content] = true
 			}
 		}
 		for _, tool := range row.toolCalls {
 			if callSet[tool.ModelCallID] {
-				extraSegments[tool.ArgumentsSegment] = true
+				extraContent[tool.ArgumentsContent] = true
 			}
 		}
 		for _, result := range row.toolResults {
 			if callSet[result.ModelCallID] {
-				extraSegments[result.ResultSegment] = true
+				extraContent[result.ResultContent] = true
 			}
 		}
 	}
@@ -331,7 +332,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 	toolResults := []entity.ToolResult{}
 	decisions := []entity.Decision{}
 	findings := []entity.Finding{}
-	segments := []entity.Segment{}
+	content := []entity.ContentRef{}
 	approvals := []entity.Approval{}
 	edges := []ledger.Edge{}
 	events := []ledger.Event{}
@@ -366,16 +367,36 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 				findings = append(findings, value)
 			}
 		}
-		for _, value := range row.segments {
-			include := wholeInstanceSet[value.InstanceID] || extraSegments[value.ID]
+		for _, value := range row.content {
+			include := wholeInstanceSet[value.InstanceID] || extraContent[value.ID]
 			if value.InstanceID == "" {
 				include = view.effectiveTask(value.TaskID) == view.requestedCanon
 			}
-			if include && !seen["segment:"+value.ID] {
-				seen["segment:"+value.ID] = true
-				segments = append(segments, value)
+			if include && !seen["content:"+value.ID] {
+				seen["content:"+value.ID] = true
+				content = append(content, value)
 			}
 		}
+	}
+	missingContent := make([]string, 0)
+	for id := range extraContent {
+		if !seen["content:"+id] {
+			missingContent = append(missingContent, id)
+		}
+	}
+	if len(missingContent) > 0 {
+		rows, err := service.store.ContentRefsByIDs(ctx, projectID, missingContent)
+		if err != nil {
+			return nil, err
+		}
+		for _, value := range rows {
+			if !seen["content:"+value.ID] {
+				seen["content:"+value.ID] = true
+				content = append(content, value)
+			}
+		}
+	}
+	for _, row := range loaded {
 		for _, value := range row.approvals {
 			if (wholeInstanceSet[value.AgentInstanceID] || actionSet[value.ActionID] || view.effectiveTask(value.TaskID) == view.requestedCanon) && !seen["approval:"+value.ID] {
 				seen["approval:"+value.ID] = true
@@ -389,7 +410,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 			}
 			if view.effectiveTask(value.TaskID) == view.requestedCanon || callSet[value.From] || callSet[value.To] ||
 				actionSet[value.From] || actionSet[value.To] ||
-				wholeInstanceSet[value.From] || wholeInstanceSet[value.To] || extraSegments[value.From] || extraSegments[value.To] {
+				wholeInstanceSet[value.From] || wholeInstanceSet[value.To] || extraContent[value.From] || extraContent[value.To] {
 				seenEdge[key] = true
 				edges = append(edges, value)
 			}
@@ -451,7 +472,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 	}
 	detail := &TaskDetail{
 		Task: task, Turns: turns, Instances: instances, Calls: calls, Events: events,
-		Findings: findings, Segments: segments, Edges: edges, ToolCalls: toolCalls,
+		Findings: findings, Content: content, Edges: edges, ToolCalls: toolCalls,
 		ToolResults: toolResults, Decisions: decisions, Approvals: approvals,
 		Assignments: assignments, Annotations: view.annotationsForView(), Corrected: true,
 	}
@@ -495,7 +516,7 @@ func (service *TaskService) loadTask(ctx context.Context, projectID, taskID stri
 	if result.findings, err = service.store.FindingsOfTask(ctx, projectID, taskID); err != nil {
 		return result, err
 	}
-	if result.segments, err = service.store.SegmentsOfTask(ctx, projectID, taskID); err != nil {
+	if result.content, err = service.store.ContentRefsOfTask(ctx, projectID, taskID); err != nil {
 		return result, err
 	}
 	if result.approvals, err = service.store.ApprovalsOfTask(ctx, projectID, taskID); err != nil {
@@ -519,7 +540,7 @@ func correctedSummary(task *entity.Task, instances []entity.AgentInstance, event
 	expected, observed, gaps := int64(0), int64(0), int64(0)
 	open := false
 	if len(instances) > 0 {
-		copy.Verdict = "safe"
+		copy.Verdict = threat.VerdictSafe
 		copy.MaxSeverity = ""
 		copy.Risk = 0
 	}
@@ -527,8 +548,8 @@ func correctedSummary(task *entity.Task, instances []entity.AgentInstance, event
 		if instance.State == "open" {
 			open = true
 		}
-		copy.Verdict = worseVerdict(copy.Verdict, instance.Verdict)
-		copy.MaxSeverity = worseSeverity(copy.MaxSeverity, instance.MaxSeverity)
+		copy.Verdict = threat.StrongerVerdict(copy.Verdict, instance.Verdict)
+		copy.MaxSeverity = threat.StrongerSeverity(copy.MaxSeverity, instance.MaxSeverity)
 		copy.Risk += instance.Risk
 		expected += instance.ExpectedBoundaries
 		observed += instance.ObservedBoundaries
@@ -537,11 +558,16 @@ func correctedSummary(task *entity.Task, instances []entity.AgentInstance, event
 	copy.Unresolved = unresolved
 	copy.Coverage = 1
 	if len(instances) == 0 {
-		copy.Verdict, copy.MaxSeverity, copy.Coverage, copy.Risk = "unknown", "", 0, 0
-	} else if total := expected + gaps; total > 0 {
-		copy.Coverage = float64(observed) / float64(total)
-		if copy.Coverage > 1 {
-			copy.Coverage = 1
+		copy.Verdict, copy.MaxSeverity, copy.Coverage, copy.Risk = threat.VerdictUnknown, "", 0, 0
+	} else {
+		if total := expected + gaps; total > 0 {
+			copy.Coverage = float64(observed) / float64(total)
+			if copy.Coverage > 1 {
+				copy.Coverage = 1
+			}
+		}
+		if unresolved && copy.Verdict == threat.VerdictSafe {
+			copy.Verdict = threat.VerdictUnknown
 		}
 	}
 	if copy.Risk > 10 {
@@ -562,40 +588,4 @@ func correctedSummary(task *entity.Task, instances []entity.AgentInstance, event
 		copy.LastEventAt = events[len(events)-1].At
 	}
 	return &copy
-}
-
-func worseVerdict(left, right string) string {
-	rank := func(value string) int {
-		switch value {
-		case "unsafe":
-			return 2
-		case "unknown":
-			return 1
-		default:
-			return 0
-		}
-	}
-	if rank(right) > rank(left) {
-		return right
-	}
-	return left
-}
-
-func worseSeverity(left, right string) string {
-	rank := func(value string) int {
-		switch value {
-		case "high":
-			return 3
-		case "medium":
-			return 2
-		case "info":
-			return 1
-		default:
-			return 0
-		}
-	}
-	if rank(right) > rank(left) {
-		return right
-	}
-	return left
 }

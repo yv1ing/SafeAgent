@@ -32,17 +32,17 @@ func event(sequence int64, kind ledger.Kind, payload any, previous string) ledge
 	}
 }
 
-func TestBundleRejectsMissingSegment(t *testing.T) {
+func TestBundleRejectsMissingContent(t *testing.T) {
 	value := event(1, ledger.KindContentObserved, map[string]int{"n": 1}, "")
-	value.Inputs = []ledger.Ref{{Segment: "seg_missing", Role: "observation"}}
+	value.Inputs = []ledger.Ref{{Content: "seg_missing", Role: "observation"}}
 	if err := ledger.Sign(&value, []byte(secret)); err != nil {
 		t.Fatal(err)
 	}
 	events := []ledger.Event{value}
 	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, evidence.Policy{}, []byte(secret))
+	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
 	report := evidence.Verify(bundle, []byte(secret))
-	if report.Valid || len(report.Failures) == 0 || report.Failures[0] != "segment_missing:seg_missing" {
+	if report.Valid || len(report.Failures) == 0 || report.Failures[0] != "content_missing:seg_missing" {
 		t.Fatalf("missing segment was not detected: %+v", report)
 	}
 }
@@ -60,7 +60,7 @@ func TestBundleVerifiesAndDetectsTampering(t *testing.T) {
 	}
 	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
 	content := []byte("hello")
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, []evidence.Segment{{ID: ledger.ContentHash(content), Content: content}}, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, evidence.Policy{}, []byte(secret))
+	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, []evidence.ContentRef{{ID: "cnt_1", ObjectHash: ledger.ContentHash(content), Content: content}}, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
 	if report := evidence.Verify(bundle, []byte(secret)); !report.Valid {
 		t.Fatalf("valid bundle failed: %+v", report)
 	}
@@ -91,9 +91,9 @@ func TestCheckpointChainVerifiesAndDetectsReplacements(t *testing.T) {
 	}
 }
 
-func TestBundleRejectsMissingPayloadSegment(t *testing.T) {
+func TestBundleRejectsMissingPayloadContent(t *testing.T) {
 	value := event(1, ledger.KindModelCallProposed, ledger.ActionProposed{
-		ActionID: "act_1", ActionType: ledger.ActionModel, RequestSegment: "seg_payload",
+		ActionID: "act_1", ActionType: ledger.ActionModel, RequestContent: "seg_payload",
 	}, "")
 	value.Boundary = ledger.BoundaryAction
 	if err := ledger.Sign(&value, []byte(secret)); err != nil {
@@ -101,9 +101,9 @@ func TestBundleRejectsMissingPayloadSegment(t *testing.T) {
 	}
 	events := []ledger.Event{value}
 	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, evidence.Policy{}, []byte(secret))
+	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
 	report := evidence.Verify(bundle, []byte(secret))
-	if report.Valid || report.Failures[0] != "segment_missing:seg_payload" {
+	if report.Valid || report.Failures[0] != "content_missing:seg_payload" {
 		t.Fatalf("payload segment omission was not detected: %+v", report)
 	}
 }
@@ -121,7 +121,7 @@ func TestBundleRejectsEditedProjectionsAndTruncatedRanges(t *testing.T) {
 	}
 	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
 	current := reduced(t, events)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{current}, []evidence.Checkpoint{checkpoint}, nil, evidence.Policy{}, []byte(secret))
+	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{current}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
 	if report := evidence.Verify(bundle, []byte(secret)); !report.Valid {
 		t.Fatalf("valid bundle failed: %+v", report)
 	}
@@ -129,7 +129,7 @@ func TestBundleRejectsEditedProjectionsAndTruncatedRanges(t *testing.T) {
 	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
 		t.Fatal("an edited state projection must not verify")
 	}
-	bundle = evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{current}, []evidence.Checkpoint{checkpoint}, nil, evidence.Policy{}, []byte(secret))
+	bundle = evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{current}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
 	bundle.Events = bundle.Events[:2]
 	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
 		t.Fatal("a truncated event range must not verify")
@@ -147,7 +147,7 @@ func TestBundleBindsCheckpointAndManifestTimestamps(t *testing.T) {
 	}
 	events := []ledger.Event{value}
 	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, evidence.Policy{}, []byte(secret))
+	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
 	if report := evidence.Verify(bundle, []byte(secret)); !report.Valid {
 		t.Fatalf("valid bundle failed: %+v", report)
 	}
@@ -155,28 +155,28 @@ func TestBundleBindsCheckpointAndManifestTimestamps(t *testing.T) {
 	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
 		t.Fatal("a tampered checkpoint timestamp verified")
 	}
-	bundle = evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, evidence.Policy{}, []byte(secret))
+	bundle = evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
 	bundle.Manifest.GeneratedAt = bundle.Manifest.GeneratedAt.Add(time.Second)
 	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
 		t.Fatal("a tampered manifest timestamp verified")
 	}
 }
 
-func TestReferencedSegmentsCollectsEveryReference(t *testing.T) {
+func TestReferencedContentCollectsEveryReference(t *testing.T) {
 	value := event(1, ledger.KindModelCallProposed, ledger.ActionProposed{
-		ActionID: "act_1", CallID: "call_1", InputSegments: []string{"seg_payload"},
-		RequestSegment: "seg_request", ArgumentsSegment: "seg_arguments",
+		ActionID: "act_1", CallID: "call_1", InputContent: []string{"seg_payload"},
+		RequestContent: "seg_request", ArgumentsContent: "seg_arguments",
 	}, "")
-	value.Inputs = []ledger.Ref{{Segment: "seg_input", Role: "prompt"}}
-	value.Outputs = []ledger.Ref{{Segment: "seg_payload", Role: "observation"}}
-	got := evidence.ReferencedSegments([]ledger.Event{value})
+	value.Inputs = []ledger.Ref{{Content: "seg_input", Role: "prompt"}}
+	value.Outputs = []ledger.Ref{{Content: "seg_payload", Role: "observation"}}
+	got := evidence.ReferencedContent([]ledger.Event{value})
 	want := map[string]bool{"seg_input": true, "seg_payload": true, "seg_request": true, "seg_arguments": true}
 	if len(got) != len(want) {
-		t.Fatalf("segments=%v", got)
+		t.Fatalf("content=%v", got)
 	}
 	for _, id := range got {
 		if !want[id] {
-			t.Fatalf("unexpected segment %s in %v", id, got)
+			t.Fatalf("unexpected content %s in %v", id, got)
 		}
 	}
 }

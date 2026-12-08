@@ -36,7 +36,8 @@ type Channel struct {
 	ProviderID              string            `json:"provider_id"`
 	Name                    string            `json:"name"`
 	BaseURL                 string            `json:"base_url"`
-	Headers                 map[string]string `bun:"type:jsonb" json:"headers"`
+	Headers                 map[string]string `bun:"-" json:"headers"`
+	HeadersSealed           string            `json:"-"`
 	ForwardHeaders          []string          `bun:"type:jsonb" json:"forward_headers"`
 	DefaultMaxOutputTokens  int               `json:"default_max_output_tokens"`
 	TimeoutSeconds          int               `json:"timeout_seconds"`
@@ -67,7 +68,7 @@ type ChannelKey struct {
 	ID            string `bun:",pk" json:"id" required:"true"`
 	ChannelID     string `json:"channel_id"`
 	Label         string `json:"label"`
-	Secret        string `json:"secret,omitempty"`
+	Secret        string `bun:",scanonly" json:"secret,omitempty"`
 	Suffix        string `json:"suffix"`
 	Enabled       bool   `json:"enabled"`
 }

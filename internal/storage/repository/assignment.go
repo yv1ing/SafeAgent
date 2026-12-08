@@ -23,17 +23,31 @@ type Assignment struct {
 // node. One transaction keeps a call from being attached to half a task.
 func (store *Store) EnsureAssignment(ctx context.Context, projectID, agentKeyID string, resolution lineage.Resolution, definition entity.AgentDefinition, goal string) (*Assignment, error) {
 	now := time.Now().UTC()
-	storedDefinition, err := ensureDefinition(ctx, store.DB, projectID, definition, now)
-	if err != nil {
-		return nil, err
-	}
-	definition = *storedDefinition
 	var result Assignment
-	err = store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		storedDefinition, err := ensureDefinition(ctx, tx, projectID, definition, now)
+		if err != nil {
+			return err
+		}
+		definition = *storedDefinition
+		if resolution.TaskID != "" {
+			var taskState string
+			if err := tx.NewRaw(`SELECT state FROM tasks WHERE id = ? AND project_id = ?`, resolution.TaskID, projectID).Scan(ctx, &taskState); err != nil {
+				return err
+			}
+			if taskState != "open" {
+				// A continuation cannot append to a closed task. Keep the parent call as lineage
+				// evidence, but start a fresh task so the authority chain stays writable.
+				resolution.TaskID, resolution.TurnID, resolution.InstanceID = "", "", ""
+				resolution.ParentInstanceID, resolution.Delegation, resolution.DelegationToolCallID = "", false, ""
+				resolution.NewTask, resolution.NewTurn, resolution.NewInstance = true, true, true
+			}
+		}
 		task, err := ensureTask(ctx, tx, projectID, agentKeyID, resolution, goal, now)
 		if err != nil {
 			return err
 		}
+		resolution.TaskID = task.ID
 		turn, createdTurn, err := ensureTurn(ctx, tx, task, resolution, goal, now)
 		if err != nil {
 			return err
@@ -49,6 +63,12 @@ func (store *Store) EnsureAssignment(ctx context.Context, projectID, agentKeyID 
 		resolution.InstanceID = instance.ID
 		if createdInstance {
 			resolution.NewInstance = true
+		}
+		if turn.InstanceID == "" {
+			turn.InstanceID = instance.ID
+			if _, err := tx.NewUpdate().Model(turn).WherePK().Set("instance_id = ?", turn.InstanceID).Exec(ctx); err != nil {
+				return err
+			}
 		}
 		if resolution.CallID != "" {
 			if err := insertAssignment(ctx, tx, projectID, agentKeyID, resolution, task.ID, turn.ID, instance.ID, now); err != nil {
@@ -108,10 +128,18 @@ func insertAssignment(ctx context.Context, tx bun.Tx, projectID, agentKeyID stri
 	if origin == "" {
 		origin = string(lineage.OriginNone)
 	}
+	parentSource := ""
+	if resolution.ParentCallID != "" {
+		if resolution.Origin == lineage.OriginExact || resolution.Origin == lineage.OriginNative {
+			parentSource = "provider"
+		} else {
+			parentSource = "lineage"
+		}
+	}
 	row := &entity.LineageAssignment{
 		ID: lineage.NewID("las"), ProjectID: projectID, AgentKeyID: agentKeyID, CallID: resolution.CallID,
 		TaskID: taskID, TurnID: turnID, AgentInstanceID: instanceID,
-		ParentInstanceID: resolution.ParentInstanceID, ParentCallID: resolution.ParentCallID,
+		ParentInstanceID: resolution.ParentInstanceID, ParentCallID: resolution.ParentCallID, ParentSource: parentSource,
 		Origin: origin, Score: resolution.Score, Unresolved: resolution.Unresolved,
 		Delegation: resolution.Delegation, DurationMicros: resolution.DurationMicros,
 		Candidates: candidates, Reasons: reasons,
@@ -208,7 +236,7 @@ func ensureTurn(ctx context.Context, tx bun.Tx, task *entity.Task, resolution li
 		return nil, false, err
 	}
 	turn := &entity.Turn{
-		ID: lineage.NewID("trn"), TaskID: task.ID, ProjectID: task.ProjectID, InstanceID: resolution.InstanceID,
+		ID: lineage.NewID("trn"), TaskID: task.ID, ProjectID: task.ProjectID,
 		Ordinal: ordinal, State: "open", Goal: goal, StartedAt: now,
 	}
 	if _, err := tx.NewInsert().Model(turn).Exec(ctx); err != nil {

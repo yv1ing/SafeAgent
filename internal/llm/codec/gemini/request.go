@@ -41,7 +41,7 @@ func (Codec) DecodeRequest(body []byte, header http.Header, peer codec.Peer) (*m
 		if len(items) > 0 {
 			items[0].Raw = raw
 		}
-		request.Items = append(request.Items, items...)
+		request.System = append(request.System, items...)
 	}
 	ids := codec.NewCallIDs(peer)
 	pending := map[string][]string{}
@@ -290,17 +290,20 @@ func (Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byte, htt
 	var system []any
 	var systemRaw *model.Raw
 	contents := make([]any, 0, len(request.Items))
-	if request.Instructions != "" {
-		system = append(system, map[string]any{"text": request.Instructions})
-	}
 	callNames := map[string]string{}
+	for _, item := range request.System {
+		if item.ToolCall != nil {
+			callNames[item.ToolCall.ID] = item.ToolCall.Name
+		}
+	}
 	for _, item := range request.Items {
 		if item.ToolCall != nil {
 			callNames[item.ToolCall.ID] = item.ToolCall.Name
 		}
 	}
-	for index := range request.Items {
-		item := &request.Items[index]
+	items := append(append([]model.Item{}, request.System...), request.Items...)
+	for index := range items {
+		item := &items[index]
 		path := "items[" + strconv.Itoa(index) + "]"
 		switch item.Kind {
 		case model.ItemMessage, model.ItemReasoning:

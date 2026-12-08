@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
@@ -145,8 +146,27 @@ func instanceEvents(ctx context.Context, db bun.IDB, projectID, instanceID strin
 }
 
 func (store *Store) TaskEvents(ctx context.Context, projectID, taskID string) ([]ledger.Event, error) {
+	events, err := instanceEventsOfTask(ctx, store.DB, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	authority, err := authorityEvents(ctx, store.DB, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	events = append(events, authority...)
+	sort.SliceStable(events, func(left, right int) bool {
+		if events[left].At.Equal(events[right].At) {
+			return events[left].ID < events[right].ID
+		}
+		return events[left].At.Before(events[right].At)
+	})
+	return events, nil
+}
+
+func instanceEventsOfTask(ctx context.Context, db bun.IDB, projectID, taskID string) ([]ledger.Event, error) {
 	rows := []entity.AgentEvent{}
-	if err := store.DB.NewSelect().Model(&rows).
+	if err := db.NewSelect().Model(&rows).
 		Where("project_id = ? AND task_id = ?", projectID, taskID).
 		Order("occurred_at ASC", "instance_id ASC", "seq ASC").Scan(ctx); err != nil {
 		return nil, err
@@ -181,8 +201,20 @@ func (store *Store) instanceState(ctx context.Context, db bun.IDB, projectID, in
 	return current, nil
 }
 
-func (store *Store) SegmentsOfTask(ctx context.Context, projectID, taskID string) ([]entity.Segment, error) {
-	rows := []entity.Segment{}
+func (store *Store) ContentRefsByIDs(ctx context.Context, projectID string, ids []string) ([]entity.ContentRef, error) {
+	if len(ids) == 0 {
+		return []entity.ContentRef{}, nil
+	}
+	rows := []entity.ContentRef{}
+	if err := store.DB.NewSelect().Model(&rows).Where("project_id = ? AND id IN (?)", projectID, bun.In(ids)).
+		Order("created_at ASC", "id ASC").Scan(ctx); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (store *Store) ContentRefsOfTask(ctx context.Context, projectID, taskID string) ([]entity.ContentRef, error) {
+	rows := []entity.ContentRef{}
 	if err := store.DB.NewSelect().Model(&rows).Where("project_id = ? AND task_id = ?", projectID, taskID).
 		Order("created_at ASC", "id ASC").Scan(ctx); err != nil {
 		return nil, err
@@ -190,34 +222,40 @@ func (store *Store) SegmentsOfTask(ctx context.Context, projectID, taskID string
 	return rows, nil
 }
 
-func (store *Store) Segment(ctx context.Context, projectID, segmentID string) (*entity.Segment, []byte, error) {
-	row := new(entity.Segment)
-	if err := store.DB.NewSelect().Model(row).Where("project_id = ? AND id = ?", projectID, segmentID).Scan(ctx); err != nil {
+func (store *Store) ContentRef(ctx context.Context, projectID, contentID string) (*entity.ContentRef, []byte, error) {
+	row := new(entity.ContentRef)
+	if err := store.DB.NewSelect().Model(row).Where("project_id = ? AND id = ?", projectID, contentID).Scan(ctx); err != nil {
 		return nil, nil, missing(err)
 	}
-	content, _, err := store.SegmentContent(ctx, projectID, segmentID)
+	if row.Assurance == "opaque" {
+		return row, nil, nil
+	}
+	content, _, err := store.ContentText(ctx, projectID, contentID)
 	if err != nil {
 		return nil, nil, err
 	}
 	return row, content, nil
 }
 
-func (store *Store) SegmentContent(ctx context.Context, projectID, segmentID string) ([]byte, string, error) {
-	return store.segmentContent(ctx, store.DB, projectID, segmentID)
+func (store *Store) ContentText(ctx context.Context, projectID, contentID string) ([]byte, string, error) {
+	return store.contentText(ctx, store.DB, projectID, contentID)
 }
 
-func (store *Store) segmentContent(ctx context.Context, db bun.IDB, projectID, segmentID string) ([]byte, string, error) {
-	row := new(entity.Segment)
-	if err := db.NewSelect().Model(row).Where("project_id = ? AND id = ?", projectID, segmentID).Scan(ctx); err != nil {
+func (store *Store) contentText(ctx context.Context, db bun.IDB, projectID, contentID string) ([]byte, string, error) {
+	row := new(entity.ContentRef)
+	if err := db.NewSelect().Model(row).Where("project_id = ? AND id = ?", projectID, contentID).Scan(ctx); err != nil {
 		return nil, "", missing(err)
 	}
-	blob := new(entity.Blob)
-	if err := db.NewSelect().Model(blob).Where("hash = ?", row.BytesRef).Scan(ctx); err != nil {
+	if row.Assurance == "opaque" {
+		return nil, row.MediaType, nil
+	}
+	object := new(entity.ContentObject)
+	if err := db.NewSelect().Model(object).Where("project_id = ? AND hash = ?", projectID, row.ObjectHash).Scan(ctx); err != nil {
 		return nil, "", missing(err)
 	}
-	content := blob.Bytes
-	if blob.Encrypted {
-		plain, err := secure.Open(store.Secret, string(blob.Bytes))
+	content := object.Bytes
+	if object.Encrypted {
+		plain, err := secure.OpenContext(store.Secret, string(object.Bytes), []byte("content-object:"+projectID+":"+row.ObjectHash))
 		if err != nil {
 			return nil, "", err
 		}
@@ -226,27 +264,28 @@ func (store *Store) segmentContent(ctx context.Context, db bun.IDB, projectID, s
 	return content, row.MediaType, nil
 }
 
-// SegmentContents decrypts the requested project segments in one query. Missing or unreadable
-// segments are absent from the map; callers decide whether that is a gap or a failure.
-func (store *Store) SegmentContents(ctx context.Context, projectID string, segmentIDs []string) (map[string][]byte, error) {
-	contents := make(map[string][]byte, len(segmentIDs))
-	if len(segmentIDs) == 0 {
+// ContentTexts decrypts the requested project references in one query. Missing or unreadable
+// references are absent from the map; callers decide whether that is a gap or a failure.
+func (store *Store) ContentTexts(ctx context.Context, projectID string, contentIDs []string) (map[string][]byte, error) {
+	contents := make(map[string][]byte, len(contentIDs))
+	if len(contentIDs) == 0 {
 		return contents, nil
 	}
 	rows := []struct {
-		ID        string `bun:"id"`
-		Bytes     []byte `bun:"bytes"`
-		Encrypted bool   `bun:"encrypted"`
+		ID         string `bun:"id"`
+		ObjectHash string `bun:"object_hash"`
+		Bytes      []byte `bun:"bytes"`
+		Encrypted  bool   `bun:"encrypted"`
 	}{}
-	if err := store.DB.NewRaw(`SELECT s.id, b.bytes, b.encrypted
-		FROM segments s JOIN blobs b ON b.hash = s.bytes_ref
-		WHERE s.project_id = ? AND s.id IN (?)`, projectID, bun.In(segmentIDs)).Scan(ctx, &rows); err != nil {
+	if err := store.DB.NewRaw(`SELECT r.id, r.object_hash, o.bytes, o.encrypted
+		FROM content_refs r JOIN content_objects o ON o.project_id = r.project_id AND o.hash = r.object_hash
+		WHERE r.project_id = ? AND r.id IN (?)`, projectID, bun.In(contentIDs)).Scan(ctx, &rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
 		content := row.Bytes
 		if row.Encrypted {
-			plain, err := secure.Open(store.Secret, string(row.Bytes))
+			plain, err := secure.OpenContext(store.Secret, string(row.Bytes), []byte("content-object:"+projectID+":"+row.ObjectHash))
 			if err != nil {
 				return nil, err
 			}
@@ -404,6 +443,25 @@ func (store *Store) RebuildTask(ctx context.Context, projectID, taskID string) e
 			Order("created_at ASC", "id ASC").Scan(ctx); err != nil {
 			return err
 		}
+		if err := rebuildAuthorityProjections(ctx, tx, projectID, taskID); err != nil {
+			return err
+		}
+		approvalRows := []entity.Approval{}
+		if err := tx.NewSelect().Model(&approvalRows).Where("project_id = ? AND task_id = ?", projectID, taskID).Scan(ctx); err != nil {
+			return err
+		}
+		authorityApprovals := make([]authority.Approval, 0, len(approvalRows))
+		for _, row := range approvalRows {
+			approval := authority.Approval{
+				ID: row.ID, ActionID: row.ActionID, InstanceID: row.AgentInstanceID,
+				InvocationHash: row.InvocationHash, State: row.State, Approver: row.Approver,
+				ExecutionCount: row.ExecutionCount,
+			}
+			if row.ExpiresAt != nil {
+				approval.ExpiresAt = *row.ExpiresAt
+			}
+			authorityApprovals = append(authorityApprovals, approval)
+		}
 		if _, err := tx.NewDelete().Model((*entity.Finding)(nil)).Where("project_id = ? AND task_id = ?", projectID, taskID).Exec(ctx); err != nil {
 			return err
 		}
@@ -444,7 +502,7 @@ func (store *Store) RebuildTask(ctx context.Context, projectID, taskID string) e
 					return err
 				}
 				current = after
-				findings = append(findings, threat.EvaluateInvariants(before, after, &events[index])...)
+				findings = append(findings, threat.EvaluateInvariants(before, after, &events[index], authorityApprovals, task.CoverageThreshold)...)
 				findings = append(findings, projection.GateFindings(&events[index])...)
 				if err := projectEvent(ctx, tx, calls, &events[index], after); err != nil {
 					return err
@@ -491,6 +549,9 @@ func (store *Store) RebuildTask(ctx context.Context, projectID, taskID string) e
 }
 
 func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string) (evidence.Bundle, error) {
+	if _, err := store.Task(ctx, projectID, taskID); err != nil {
+		return evidence.Bundle{}, err
+	}
 	var bundle evidence.Bundle
 	err := store.DB.RunInTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(ctx context.Context, tx bun.Tx) error {
 		instances, err := instancesOfTask(ctx, tx, projectID, taskID)
@@ -498,7 +559,7 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 			return err
 		}
 		allEvents := []ledger.Event{}
-		allSegments := []evidence.Segment{}
+		allContent := []evidence.ContentRef{}
 		allCheckpoints := []evidence.Checkpoint{}
 		for _, instance := range instances {
 			events, err := instanceEvents(ctx, tx, projectID, instance.ID)
@@ -512,22 +573,34 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 			}
 			allCheckpoints = append(allCheckpoints, evidenceCheckpoints(checkpoints)...)
 		}
-		rows := []entity.Segment{}
-		segmentsQuery := tx.NewSelect().Model(&rows).Order("created_at ASC", "id ASC")
-		if referenced := evidence.ReferencedSegments(allEvents); len(referenced) > 0 {
-			segmentsQuery = segmentsQuery.Where("project_id = ? AND (task_id = ? OR id IN (?))", projectID, taskID, bun.In(referenced))
+		rows := []entity.ContentRef{}
+		contentQuery := tx.NewSelect().Model(&rows).Order("created_at ASC", "id ASC")
+		if referenced := evidence.ReferencedContent(allEvents); len(referenced) > 0 {
+			contentQuery = contentQuery.Where("project_id = ? AND (task_id = ? OR id IN (?))", projectID, taskID, bun.In(referenced))
 		} else {
-			segmentsQuery = segmentsQuery.Where("project_id = ? AND task_id = ?", projectID, taskID)
+			contentQuery = contentQuery.Where("project_id = ? AND task_id = ?", projectID, taskID)
 		}
-		if err := segmentsQuery.Scan(ctx); err != nil {
+		if err := contentQuery.Scan(ctx); err != nil {
 			return err
 		}
-		for _, segment := range rows {
-			content, _, err := store.segmentContent(ctx, tx, projectID, segment.ID)
+		for _, reference := range rows {
+			if reference.Assurance == "opaque" {
+				allContent = append(allContent, evidence.ContentRef{
+					ID: reference.ID, ObjectHash: reference.ObjectHash, MediaType: reference.MediaType,
+					Integrity: reference.Integrity, Confidentiality: reference.Confidentiality,
+					Assurance: reference.Assurance,
+				})
+				continue
+			}
+			content, _, err := store.contentText(ctx, tx, projectID, reference.ID)
 			if err != nil {
 				return err
 			}
-			allSegments = append(allSegments, evidence.Segment{ID: segment.ID, MediaType: segment.MediaType, Content: content, Integrity: segment.Integrity, Confidentiality: segment.Confidentiality})
+			allContent = append(allContent, evidence.ContentRef{
+				ID: reference.ID, ObjectHash: reference.ObjectHash, MediaType: reference.MediaType,
+				Content: content, Integrity: reference.Integrity, Confidentiality: reference.Confidentiality,
+				Assurance: reference.Assurance,
+			})
 		}
 		edges, err := store.lineageEdgesOfTask(ctx, tx, projectID, taskID)
 		if err != nil {
@@ -546,21 +619,21 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 		for _, instance := range instances {
 			instanceIDs = append(instanceIDs, instance.ID)
 		}
-		approvalRows := []entity.Approval{}
-		if err := tx.NewSelect().Model(&approvalRows).Where("project_id = ? AND task_id = ?", projectID, taskID).
-			Order("created_at ASC", "id ASC").Scan(ctx); err != nil {
+		taskEvents, err := authorityEvents(ctx, tx, projectID, taskID)
+		if err != nil {
 			return err
 		}
-		approvals := make([]evidence.Approval, 0, len(approvalRows))
-		for _, row := range approvalRows {
-			expires := time.Time{}
-			if row.ExpiresAt != nil {
-				expires = *row.ExpiresAt
+		taskCheckpointRows, err := taskCheckpointsOfTask(ctx, tx, taskID)
+		if err != nil {
+			return err
+		}
+		taskCheckpoints := evidenceTaskCheckpoints(taskCheckpointRows)
+		var taskAuthority *authority.State
+		if len(taskEvents) > 0 {
+			taskAuthority, err = taskAuthorityState(ctx, tx, projectID, taskID)
+			if err != nil {
+				return err
 			}
-			approvals = append(approvals, evidence.Approval{
-				ID: row.ID, InvocationHash: row.InvocationHash, Approver: row.Approver,
-				State: row.State, ExpiresAt: expires, ExecutionCount: row.ExecutionCount,
-			})
 		}
 		policy := evidence.Policy{}
 		if active, err := activePolicy(ctx, tx, projectID); err != nil {
@@ -568,7 +641,7 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 		} else if active != nil {
 			policy = evidence.Policy{Version: active.Version, Hash: active.Hash, Rules: active.Document}
 		}
-		bundle = evidence.Build(taskID, instanceIDs, allEvents, allSegments, edges, states, allCheckpoints, approvals, policy, store.Secret)
+		bundle = evidence.Build(taskID, instanceIDs, allEvents, allContent, edges, states, allCheckpoints, taskEvents, taskCheckpoints, taskAuthority, policy, store.Secret)
 		return nil
 	})
 	return bundle, err
@@ -587,16 +660,14 @@ func (store *Store) Approval(ctx context.Context, projectID, taskID, approvalID 
 }
 
 func (store *Store) AppendApproval(ctx context.Context, projectID, taskID, actor, kind string, payload any) error {
-	task, err := store.Task(ctx, projectID, taskID)
-	if err != nil {
+	if _, err := store.Task(ctx, projectID, taskID); err != nil {
 		return err
 	}
-	_, err = store.Append(ctx, ledger.Batch{
-		InstanceID: task.RootInstanceID, ProjectID: projectID, TaskID: taskID,
-		Events: []ledger.Draft{{
+	_, err := store.Append(ctx, ledger.Batch{
+		ProjectID: projectID, TaskID: taskID,
+		TaskEvents: []ledger.Draft{{
 			Kind: ledger.Kind(kind), Boundary: ledger.BoundaryAction, Actor: ledger.ActorHuman,
 			Principal: actor, At: time.Now().UTC(), Payload: payload,
-			Capture: ledger.Capture{Recorder: "console", Placement: "console"},
 		}},
 	})
 	return err
@@ -676,6 +747,14 @@ func (store *Store) VerifyTasks(ctx context.Context, projectID, taskID string, l
 			return nil, err
 		}
 		report := ledger.ChainReport{Status: ledger.StatusVerified}
+		if authorityReport, err := store.verifyAuthority(ctx, task.ProjectID, task.ID); err != nil {
+			report = ledger.ChainReport{Status: ledger.StatusUnavailable, Error: err.Error()}
+		} else {
+			report.Events += authorityReport.Events
+			if authorityReport.Status == ledger.StatusBroken || authorityReport.Status == ledger.StatusIncomplete || authorityReport.Status == ledger.StatusUnavailable {
+				report = authorityReport
+			}
+		}
 		for _, instance := range instances {
 			current, err := store.VerifyInstance(ctx, task.ProjectID, instance.ID)
 			if err != nil {

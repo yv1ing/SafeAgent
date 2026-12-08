@@ -46,7 +46,7 @@ codes listed in [architecture](../architecture.md#http-surface).
 | `invalid_provider` | The provider is not supported. |
 | `invalid_purpose` | The purpose filter is not recognized. |
 | `invalid_request` | The request is malformed. |
-| `invalid_retention_days` | The retention period must be between 1 and 3650 days. |
+| `invalid_retention_days` | The retention period must be between 0 and 3650 days; auxiliary retention is limited to 90 days. |
 | `invalid_role` | The role must be agent, user or service. |
 | `invalid_rule` | The rule is invalid. |
 | `invalid_secret` | The secret is empty, too long or contains line breaks. |

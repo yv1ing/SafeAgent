@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/state"
@@ -19,9 +20,11 @@ import (
 )
 
 type AppendResult struct {
-	Instance   entity.AgentInstance
-	Events     int
-	Checkpoint *entity.Checkpoint
+	Instance       entity.AgentInstance
+	Events         int
+	Checkpoint     *entity.Checkpoint
+	TaskEvents     int
+	TaskCheckpoint *entity.TaskCheckpoint
 }
 
 // Append signs and appends a batch inside one transaction, then applies the projections. An error
@@ -29,9 +32,23 @@ type AppendResult struct {
 func (store *Store) Append(ctx context.Context, batch ledger.Batch) (AppendResult, error) {
 	var result AppendResult
 	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		appended, err := store.appendInTx(ctx, tx, batch)
-		result = appended
-		return err
+		// Authority first: an approval or capability grant must be valid against the task as it
+		// stood before the execution events that rely on it.
+		if len(batch.TaskEvents) > 0 {
+			appended, err := store.appendTaskInTx(ctx, tx, batch)
+			if err != nil {
+				return err
+			}
+			result.TaskEvents, result.TaskCheckpoint = appended.TaskEvents, appended.TaskCheckpoint
+		}
+		if len(batch.Events) > 0 {
+			appended, err := store.appendInTx(ctx, tx, batch)
+			if err != nil {
+				return err
+			}
+			result.Instance, result.Events, result.Checkpoint = appended.Instance, appended.Events, appended.Checkpoint
+		}
+		return nil
 	})
 	return result, err
 }
@@ -42,6 +59,11 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 	}
 	if batch.InstanceID == "" || batch.ProjectID == "" {
 		return AppendResult{}, errors.New("an event batch needs an agent instance and a project")
+	}
+	for _, draft := range batch.Events {
+		if taskAuthorityKinds[draft.Kind] {
+			return AppendResult{}, fmt.Errorf("%s belongs to the task authority chain", draft.Kind)
+		}
 	}
 	instance := new(entity.AgentInstance)
 	if err := tx.NewSelect().Model(instance).Where("id = ?", batch.InstanceID).Scan(ctx); err != nil {
@@ -85,6 +107,15 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 	if err != nil {
 		return AppendResult{}, err
 	}
+	threshold := 0.9
+	if instance.TaskID != "" {
+		if err := tx.NewRaw(`SELECT coverage_threshold FROM tasks WHERE id = ?`, instance.TaskID).Scan(ctx, &threshold); err != nil {
+			return AppendResult{}, fmt.Errorf("task threshold %s: %w", instance.TaskID, err)
+		}
+		if threshold <= 0 {
+			threshold = 0.9
+		}
+	}
 	if last.Seq == 0 {
 		if current.Version != 0 || current.HeadEvent != "" {
 			return AppendResult{}, errors.New("the instance state is ahead of its event log; rebuild the instance")
@@ -94,6 +125,24 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 	}
 	if !current.Open && !responseDeletionBatch(batch) && !taskEndBatch(batch) {
 		return AppendResult{}, ErrInstanceNotOpen
+	}
+	taskApprovals := []authority.Approval{}
+	if instance.TaskID != "" {
+		rows := []entity.Approval{}
+		if err := tx.NewSelect().Model(&rows).Where("project_id = ? AND task_id = ?", instance.ProjectID, instance.TaskID).Scan(ctx, &rows); err != nil {
+			return AppendResult{}, err
+		}
+		for _, row := range rows {
+			approval := authority.Approval{
+				ID: row.ID, ActionID: row.ActionID, InstanceID: row.AgentInstanceID,
+				InvocationHash: row.InvocationHash, State: row.State, Approver: row.Approver,
+				ExecutionCount: row.ExecutionCount,
+			}
+			if row.ExpiresAt != nil {
+				approval.ExpiresAt = *row.ExpiresAt
+			}
+			taskApprovals = append(taskApprovals, approval)
+		}
 	}
 	calls := map[string]*entity.Call{}
 	findings := make([]threat.Finding, 0)
@@ -110,16 +159,13 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 		if _, err := tx.NewInsert().Model(toEntityEvent(event)).Exec(ctx); err != nil {
 			return AppendResult{}, err
 		}
-		if err := checkApprovalTransition(current, &event); err != nil {
-			return AppendResult{}, err
-		}
 		before := current
 		after, err := state.Reduce(current, &event)
 		if err != nil {
 			return AppendResult{}, fmt.Errorf("reduce %s: %w", event.Kind, err)
 		}
 		current = after
-		findings = append(findings, threat.EvaluateInvariants(before, after, &event)...)
+		findings = append(findings, threat.EvaluateInvariants(before, after, &event, taskApprovals, threshold)...)
 		findings = append(findings, projection.GateFindings(&event)...)
 		if err := projectEvent(ctx, tx, calls, &event, after); err != nil {
 			return AppendResult{}, err
@@ -223,64 +269,60 @@ func eventCallIDs(events []ledger.Event) []string {
 }
 
 func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch ledger.Batch) error {
-	// Two appends of the same conversation share content. Inserting in key order makes them take
+	// Two appends of the same conversation share objects. Inserting in key order makes them take
 	// the speculative-insertion locks in one order instead of deadlocking on each other's rows.
-	segments := append([]ledger.Segment(nil), batch.Segments...)
-	sort.Slice(segments, func(left, right int) bool { return segments[left].ID < segments[right].ID })
-	for _, segment := range segments {
-		if segment.ProjectID == "" {
-			segment.ProjectID = batch.ProjectID
-		}
-		if segment.TaskID == "" {
-			segment.TaskID = batch.TaskID
-		}
-		if segment.InstanceID == "" {
-			segment.InstanceID = batch.InstanceID
-		}
-		row := &entity.Segment{
-			ProjectID: segment.ProjectID, ID: segment.ID, TaskID: segment.TaskID, InstanceID: segment.InstanceID,
-			MediaType: segment.MediaType, BytesRef: segment.BytesRef, Size: segment.Size,
-			Integrity: segment.Integrity, Confidentiality: segment.Confidentiality,
-			SourceEvent: segment.SourceEvent, CreatedAt: segment.CreatedAt,
-		}
-		if _, err := tx.NewInsert().Model(row).On("CONFLICT (project_id, id) DO NOTHING").Exec(ctx); err != nil {
-			return err
-		}
-		// Labels only move in one direction. Updating unconditionally would lock every shared
-		// content row on every append, so the upgrade is conditional and mostly a no-op.
-		if _, err := tx.NewRaw(`UPDATE segments SET
-				integrity = CASE WHEN ? = 'untrusted' OR integrity = 'untrusted' THEN 'untrusted'
-					WHEN ? = 'unknown' OR integrity = 'unknown' THEN 'unknown' ELSE 'trusted' END,
-				confidentiality = CASE WHEN ? = 'user_identity' OR confidentiality = 'user_identity' THEN 'user_identity'
-					WHEN ? = 'private' OR confidentiality = 'private' THEN 'private' ELSE 'public' END
-			WHERE project_id = ? AND id = ?
-				AND ((? = 'untrusted' AND integrity <> 'untrusted')
-					OR (? = 'unknown' AND integrity = 'trusted')
-					OR (? = 'user_identity' AND confidentiality <> 'user_identity')
-					OR (? = 'private' AND confidentiality = 'public'))`,
-			row.Integrity, row.Integrity, row.Confidentiality, row.Confidentiality,
-			row.ProjectID, row.ID,
-			row.Integrity, row.Integrity, row.Confidentiality, row.Confidentiality).Exec(ctx); err != nil {
-			return err
-		}
-	}
-	blobs := append([]ledger.Blob(nil), batch.Blobs...)
-	sort.Slice(blobs, func(left, right int) bool { return blobs[left].Hash < blobs[right].Hash })
-	for _, blob := range blobs {
-		if len(blob.Bytes) == 0 {
+	objects := append([]ledger.ContentObject(nil), batch.Objects...)
+	sort.Slice(objects, func(left, right int) bool { return objects[left].Hash < objects[right].Hash })
+	for _, object := range objects {
+		if len(object.Bytes) == 0 {
 			continue
 		}
+		if object.ProjectID == "" {
+			object.ProjectID = batch.ProjectID
+		}
 		encrypted := false
-		payload := blob.Bytes
+		payload := object.Bytes
 		if store.Secret != nil {
-			sealed, err := secure.Seal(store.Secret, blob.Bytes)
+			sealed, err := secure.SealContext(store.Secret, object.Bytes, []byte("content-object:"+object.ProjectID+":"+object.Hash))
 			if err != nil {
 				return err
 			}
 			payload, encrypted = []byte(sealed), true
 		}
-		row := &entity.Blob{Hash: blob.Hash, Bytes: payload, MediaType: blob.MediaType, Encrypted: encrypted, CreatedAt: blob.CreatedAt}
-		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
+		row := &entity.ContentObject{
+			ProjectID: object.ProjectID, Hash: object.Hash, Bytes: payload,
+			MediaType: object.MediaType, Size: object.Size, Encrypted: encrypted, CreatedAt: object.CreatedAt,
+		}
+		if _, err := tx.NewInsert().Model(row).On("CONFLICT (project_id, hash) DO NOTHING").Exec(ctx); err != nil {
+			return err
+		}
+	}
+	references := append([]ledger.ContentRef(nil), batch.ContentRefs...)
+	sort.Slice(references, func(left, right int) bool { return references[left].ID < references[right].ID })
+	for _, reference := range references {
+		if reference.ProjectID == "" {
+			reference.ProjectID = batch.ProjectID
+		}
+		if reference.TaskID == "" {
+			reference.TaskID = batch.TaskID
+		}
+		if reference.InstanceID == "" {
+			reference.InstanceID = batch.InstanceID
+		}
+		if reference.Assurance == "" {
+			reference.Assurance = "observed"
+		}
+		if reference.RetentionClass == "" {
+			reference.RetentionClass = "task"
+		}
+		row := &entity.ContentRef{
+			ID: reference.ID, ProjectID: reference.ProjectID, ObjectHash: reference.ObjectHash,
+			TaskID: reference.TaskID, InstanceID: reference.InstanceID, EventID: reference.EventID,
+			Role: reference.Role, MediaType: reference.MediaType, Size: reference.Size,
+			Integrity: reference.Integrity, Confidentiality: reference.Confidentiality,
+			Assurance: reference.Assurance, RetentionClass: reference.RetentionClass, CreatedAt: reference.CreatedAt,
+		}
+		if _, err := tx.NewInsert().Model(row).On("CONFLICT (id) DO NOTHING").Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -337,10 +379,6 @@ var protectedActors = map[ledger.Kind]map[ledger.Actor]bool{
 	ledger.KindToolCallExecuted:   {ledger.ActorTool: true},
 	ledger.KindToolCallAuthorized: {ledger.ActorGateway: true},
 	ledger.KindGateDecision:       {ledger.ActorGateway: true},
-	ledger.KindApprovalRequested:  {ledger.ActorGateway: true},
-	ledger.KindApprovalGranted:    {ledger.ActorHuman: true},
-	ledger.KindApprovalDenied:     {ledger.ActorHuman: true},
-	ledger.KindApprovalConsumed:   {ledger.ActorGateway: true},
 	ledger.KindPolicyChange:       {ledger.ActorGateway: true},
 	ledger.KindModelChange:        {ledger.ActorGateway: true},
 	ledger.KindResponseDeleted:    {ledger.ActorGateway: true},
@@ -384,7 +422,7 @@ func projectToolEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) error
 			ID: payload.ActionID, ProjectID: event.ProjectID, TaskID: event.TaskID, TurnID: event.TurnID,
 			AgentInstanceID: event.InstanceID, ModelCallID: payload.CallID, ToolCallID: payload.ToolCallID,
 			Name: payload.ToolName, Kind: payload.ToolKind, Execution: execution,
-			ArgumentsSegment: payload.ArgumentsSegment, ArgumentsHash: payload.ArgumentsHash,
+			ArgumentsContent: payload.ArgumentsContent, ArgumentsHash: payload.ArgumentsHash,
 			Target: payload.Target, Sink: payload.Sink, InvocationHash: payload.InvocationHash,
 			Lifecycle: "proposed", RequiredCapabilities: payload.RequiredCapabilities,
 			CreatedAt: event.At, UpdatedAt: event.At,
@@ -450,7 +488,7 @@ func projectToolEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) error
 		row := &entity.ToolResult{
 			ID: event.ID, ProjectID: event.ProjectID, TaskID: event.TaskID, TurnID: event.TurnID,
 			AgentInstanceID: event.InstanceID, ModelCallID: event.CallID, ToolCallID: payload.ToolCallID,
-			ResultSegment: payload.ResultSegment, IsError: payload.IsError,
+			ResultContent: payload.ResultContent, IsError: payload.IsError,
 			MatchedToolCallID: payload.ActionID, Status: status, CreatedAt: event.At,
 		}
 		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
@@ -502,49 +540,6 @@ func projectDecisionEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) e
 			if _, err := query.Exec(ctx); err != nil {
 				return err
 			}
-		}
-	case ledger.KindApprovalRequested:
-		payload, err := ledger.DecodePayload[ledger.ApprovalRequested](event)
-		if err != nil {
-			return err
-		}
-		row := &entity.Approval{
-			ID: payload.ApprovalID, ProjectID: event.ProjectID, TaskID: event.TaskID,
-			AgentInstanceID: event.InstanceID, ActionID: payload.ActionID,
-			InvocationHash: payload.InvocationHash, State: "pending", ExpiresAt: &payload.ExpiresAt,
-			CreatedAt: event.At, UpdatedAt: event.At,
-		}
-		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
-			return err
-		}
-	case ledger.KindApprovalGranted:
-		payload, err := ledger.DecodePayload[ledger.ApprovalGranted](event)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.NewUpdate().Model((*entity.Approval)(nil)).Where("id = ?", payload.ApprovalID).
-			Set("state = 'granted'").Set("approver = ?", payload.Approver).
-			Set("expires_at = ?", payload.ExpiresAt).Set("updated_at = ?", event.At).Exec(ctx); err != nil {
-			return err
-		}
-	case ledger.KindApprovalDenied:
-		payload, err := ledger.DecodePayload[ledger.ApprovalDenied](event)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.NewUpdate().Model((*entity.Approval)(nil)).Where("id = ?", payload.ApprovalID).
-			Set("state = 'denied'").Set("updated_at = ?", event.At).Exec(ctx); err != nil {
-			return err
-		}
-	case ledger.KindApprovalConsumed:
-		payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](event)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.NewUpdate().Model((*entity.Approval)(nil)).Where("id = ?", payload.ApprovalID).
-			Set("state = 'consumed'").Set("execution_count = ?", payload.ExecutionCount).
-			Set("updated_at = ?", event.At).Exec(ctx); err != nil {
-			return err
 		}
 	}
 	return nil

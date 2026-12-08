@@ -40,7 +40,7 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | `task_idle_seconds`      | 300              | idle window before a main task is closed and its instances are ended, 1 to 86400 seconds                                                |
 | `lab_auto_approve_tools` | `false`          | skips the approval requirement; set only by the lab runner                                                                              |
 
-`openssl rand -base64 32` generates an instance key. Changing or losing the key invalidates existing chains and makes stored credentials and blobs undecryptable.
+`openssl rand -base64 32` generates an instance key. Changing or losing the key invalidates existing chains and makes stored credentials and content objects undecryptable.
 
 ## Commands
 
@@ -187,7 +187,7 @@ The [lab manual](../../testenv/README.md) covers the topology and lifecycle, the
 
 ## Current status
 
-Implemented: the event log and projections; four protocol codecs with bidirectional streaming conversion; reversible redaction with per-call restoration; ingress, action, and release gates; the CEL policy and approval model; the deterministic detectors and the eight invariants; the provider supply graph with routing, failover, breakers, and quotas; the task/agent lineage engine with a keyed content index, recorded online evidence, content rejoin, duplicate-attempt counts, and a read-time correction overlay; redacted task and turn goals; the task and agent console with a turn timeline, agent swimlanes, a detail panel and an administrator-only segment content view; offline evidence export and verification; the acceptance lab; and the security scan that blocks a release on symbol-reachable vulnerabilities.
+Implemented: the event log and projections; four protocol codecs with bidirectional streaming conversion; reversible redaction with per-call restoration; ingress, action, and release gates; the CEL policy and approval model; the deterministic detectors and the six invariants; the provider supply graph with routing, failover, breakers, and quotas; the task/agent lineage engine with a keyed content index, recorded online evidence, duplicate-attempt counts, and a read-time correction overlay; redacted task and turn goals; the task and agent console with a turn timeline, agent swimlanes, a detail panel and an administrator-only content reference view; offline evidence export and verification; the acceptance lab; and the security scan that blocks a release on symbol-reachable vulnerabilities.
 
 Remaining work: automatic re-resolution of stored assignments when later evidence arrives (today the online decision is recorded and an administrator correction or a projection rebuild changes the view); a per-call toggle between the restored client view and the redacted upstream view; a labelled lineage benchmark and confidence calibration; a compensation catalogue and external-effect adapters; SIEM export; partitioned event storage and a streaming projector for very long tasks; and a versioned ground-truth benchmark for the invariants and the decision model.
 

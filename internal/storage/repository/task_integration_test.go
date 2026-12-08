@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
@@ -74,26 +76,32 @@ func TestTaskAppendProjectsStateCallsToolsAndCheckpoints(t *testing.T) {
 	callID := "call_integration"
 	_, err := store.Append(ctx, ledger.Batch{
 		InstanceID: assignment.Instance.ID, ProjectID: project.ID, TaskID: assignment.Task.ID, TurnID: assignment.Turn.ID,
-		Segments: []ledger.Segment{{
+		ContentRefs: []ledger.ContentRef{{
 			ID: segmentID, ProjectID: project.ID, TaskID: assignment.Task.ID, InstanceID: assignment.Instance.ID,
-			MediaType: "text/plain", BytesRef: segmentID, Size: int64(len(content)),
+			MediaType: "text/plain", ObjectHash: segmentID, Size: int64(len(content)),
 			Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate,
-			SourceEvent: "evt_start", CreatedAt: now,
+			EventID: "evt_start", Role: "prompt", CreatedAt: now,
 		}},
-		Blobs: []ledger.Blob{{Hash: segmentID, Bytes: content, MediaType: "text/plain", CreatedAt: now}},
+		Objects: []ledger.ContentObject{{Hash: segmentID, Bytes: content, MediaType: "text/plain", CreatedAt: now}},
+		TaskEvents: []ledger.Draft{{
+			Kind: ledger.KindApprovalRequested, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway,
+			At: now, Payload: ledger.ApprovalRequested{
+				ApprovalID: "ap_1", ActionID: "act_tool", InvocationHash: "invocation", ExpiresAt: now.Add(time.Hour),
+			},
+		}},
 		Events: []ledger.Draft{
 			{ID: "evt_start", Kind: ledger.KindTaskStarted, Boundary: ledger.BoundaryRoot, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.TaskStarted{ProjectID: project.ID, AgentKeyID: key.ID, Kind: "main", Goal: "integration goal"}},
 			{ID: "evt_turn", Kind: ledger.KindTurnStarted, Boundary: ledger.BoundaryLifecycle, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.TurnStarted{TaskID: assignment.Task.ID, TurnID: assignment.Turn.ID, Ordinal: 1, Goal: "integration goal"}},
 			{ID: "evt_agent", Kind: ledger.KindInstanceStarted, Boundary: ledger.BoundaryLifecycle, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.InstanceStarted{TaskID: assignment.Task.ID, TurnID: assignment.Turn.ID, DefinitionID: assignment.Definition.ID, Kind: "main", Origin: "none"}},
-			{ID: "evt_model", Kind: ledger.KindModelCallProposed, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_model", At: now, Inputs: []ledger.Ref{{Segment: segmentID, Role: "prompt"}}, Payload: ledger.ActionProposed{ActionID: "act_model", ActionType: ledger.ActionModel, CallID: callID, Operation: classify.Generation, Purpose: classify.PurposeChat, Lane: classify.LaneMain, PublicModel: "gpt-5", ClientSessionID: "session-1", ClientAgentID: "agent-1"}},
-			{ID: "evt_observe", Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, At: now, Outputs: []ledger.Ref{{Segment: segmentID, Role: "observation"}}, Payload: ledger.ContentObserved{Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate, CallID: callID}},
-			{ID: "evt_tool", Kind: ledger.KindToolCallProposed, Boundary: ledger.BoundaryAction, Actor: ledger.ActorModel, Principal: key.ID, CallID: callID, ActionID: "act_tool", At: now, Inputs: []ledger.Ref{{Segment: segmentID, Role: "tool_input"}}, Payload: ledger.ActionProposed{ActionID: "act_tool", ActionType: ledger.ActionTool, CallID: callID, ToolCallID: "tool_1", ToolName: "read", ToolKind: "function", Sink: "file_read", InputSegments: []string{segmentID}}},
+			{ID: "evt_model", Kind: ledger.KindModelCallProposed, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_model", At: now, Inputs: []ledger.Ref{{Content: segmentID, Role: "prompt"}}, Payload: ledger.ActionProposed{ActionID: "act_model", ActionType: ledger.ActionModel, CallID: callID, Operation: classify.Generation, Purpose: classify.PurposeChat, Lane: classify.LaneMain, PublicModel: "gpt-5", ClientSessionID: "session-1", ClientAgentID: "agent-1"}},
+			{ID: "evt_observe", Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, At: now, Outputs: []ledger.Ref{{Content: segmentID, Role: "observation"}}, Payload: ledger.ContentObserved{Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate, CallID: callID}},
+			{ID: "evt_tool", Kind: ledger.KindToolCallProposed, Boundary: ledger.BoundaryAction, Actor: ledger.ActorModel, Principal: key.ID, CallID: callID, ActionID: "act_tool", At: now, Inputs: []ledger.Ref{{Content: segmentID, Role: "tool_input"}}, Payload: ledger.ActionProposed{ActionID: "act_tool", ActionType: ledger.ActionTool, CallID: callID, ToolCallID: "tool_1", ToolName: "read", ToolKind: "function", Sink: "file_read", InputContent: []string{segmentID}}},
 			{ID: "evt_attempt1", Kind: ledger.KindModelAttempt, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_attempt1", At: now, Payload: ledger.ActionProposed{ActionID: "act_attempt1", ActionType: ledger.ActionProviderAttempt, CallID: callID, Attempt: 1, Format: "openai_chat"}},
 			{ID: "evt_attempt1_done", Kind: ledger.KindModelAttempt, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_attempt1", At: now, Payload: ledger.ActionExecuted{ActionID: "act_attempt1", ActionType: ledger.ActionProviderAttempt, CallID: callID, ErrorCode: "upstream_error"}},
 			{ID: "evt_attempt2", Kind: ledger.KindModelAttempt, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_attempt2", At: now, Payload: ledger.ActionProposed{ActionID: "act_attempt2", ActionType: ledger.ActionProviderAttempt, CallID: callID, Attempt: 2, Format: "openai_chat"}},
 			{ID: "evt_attempt2_done", Kind: ledger.KindModelAttempt, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_attempt2", At: now, Payload: ledger.ActionExecuted{ActionID: "act_attempt2", ActionType: ledger.ActionProviderAttempt, CallID: callID}},
 			{ID: "evt_gate", Kind: ledger.KindGateDecision, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway, Principal: key.ID, CallID: callID, ActionID: "act_tool", At: now, Checks: []ledger.Check{{ID: "check_1", Kind: "deterministic", Status: "finding", Code: "prompt_injection", Severity: "medium", Confidence: 0.8}}, Payload: ledger.GateDecision{DecisionID: "dec_1", Gate: "action", Action: "block", ActionKind: "tool_call", Blocked: true, CallID: callID, ActionID: "act_tool", Checks: []ledger.Check{{ID: "check_1", Kind: "deterministic", Status: "finding", Code: "prompt_injection", Severity: "medium", Confidence: 0.8}}}},
-			{ID: "evt_execute", Kind: ledger.KindModelCallExecuted, Boundary: ledger.BoundaryAction, Actor: ledger.ActorModel, Principal: key.ID, CallID: callID, ActionID: "act_model", At: now, Payload: ledger.ActionExecuted{ActionID: "act_model", ActionType: ledger.ActionModel, CallID: callID, State: "completed", Outcome: classify.OutcomeBlocked, Blocked: true, ResponseSegment: segmentID, ConversationHash: "conversation-hash"}},
+			{ID: "evt_execute", Kind: ledger.KindModelCallExecuted, Boundary: ledger.BoundaryAction, Actor: ledger.ActorModel, Principal: key.ID, CallID: callID, ActionID: "act_model", At: now, Payload: ledger.ActionExecuted{ActionID: "act_model", ActionType: ledger.ActionModel, CallID: callID, State: "completed", Outcome: classify.OutcomeBlocked, Blocked: true, ResponseContent: segmentID, ConversationHash: "conversation-hash"}},
 			{ID: "evt_agent_end", Kind: ledger.KindInstanceEnded, Boundary: ledger.BoundaryRoot, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.InstanceEnded{Outcome: "ended"}},
 			{ID: "evt_task_end", Kind: ledger.KindTaskEnded, Boundary: ledger.BoundaryRoot, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.TaskEnded{Outcome: "ended"}},
 		},
@@ -111,7 +119,7 @@ func TestTaskAppendProjectsStateCallsToolsAndCheckpoints(t *testing.T) {
 	if call.FindingCount != 1 || call.MaxSeverity != "medium" {
 		t.Fatalf("call finding projection=%+v", call)
 	}
-	if call.ResponseSegment != segmentID || call.ConversationHash != "conversation-hash" {
+	if call.ResponseContent != segmentID || call.ConversationHash != "conversation-hash" {
 		t.Fatalf("call response projection=%+v", call)
 	}
 	if call.ClientSessionID != "session-1" || call.ClientAgentID != "agent-1" {
@@ -160,12 +168,6 @@ func TestTaskAppendProjectsStateCallsToolsAndCheckpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DB.ExecContext(ctx, `INSERT INTO approvals
-		(id, project_id, task_id, agent_instance_id, action_id, invocation_hash, state, approver, execution_count, created_at, updated_at)
-		VALUES ('ap_1', ?, ?, ?, 'act_tool', 'invocation', 'pending', '', 0, ?, ?)`,
-		project.ID, assignment.Task.ID, assignment.Instance.ID, now, now); err != nil {
-		t.Fatal(err)
-	}
 	bundle, err := store.EvidenceBundle(ctx, project.ID, assignment.Task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -173,11 +175,23 @@ func TestTaskAppendProjectsStateCallsToolsAndCheckpoints(t *testing.T) {
 	if bundle.TaskID != assignment.Task.ID || len(bundle.Events) != 14 || len(bundle.Checkpoints) == 0 {
 		t.Fatalf("bundle=%+v", bundle)
 	}
-	if len(bundle.Approvals) != 1 || bundle.Approvals[0].ID != "ap_1" {
-		t.Fatalf("bundle approvals=%+v", bundle.Approvals)
+	if bundle.Authority == nil || len(bundle.Authority.Approvals) != 1 {
+		t.Fatalf("bundle authority=%+v", bundle.Authority)
+	}
+	if _, found := bundle.Authority.Approvals["ap_1"]; !found {
+		t.Fatalf("bundle approvals=%+v", bundle.Authority.Approvals)
 	}
 	if bundle.Policy.Version != policyVersion || bundle.Policy.Hash != "policy-hash" {
 		t.Fatalf("bundle policy=%+v", bundle.Policy)
+	}
+	if len(bundle.TaskEvents) != 1 || len(bundle.TaskCheckpoints) == 0 {
+		t.Fatalf("bundle authority events=%d checkpoints=%d", len(bundle.TaskEvents), len(bundle.TaskCheckpoints))
+	}
+	if report := evidence.Verify(bundle, store.Secret); !report.Valid {
+		t.Fatalf("bundle verification failed: %+v", report)
+	}
+	if audits, err := store.VerifyTasks(ctx, project.ID, assignment.Task.ID, 1); err != nil || len(audits) != 1 || audits[0].Report.Status != ledger.StatusVerified {
+		t.Fatalf("task audit=%+v err=%v", audits, err)
 	}
 	if err := store.RebuildTask(ctx, project.ID, assignment.Task.ID); err != nil {
 		t.Fatal(err)
@@ -286,14 +300,14 @@ func TestCloseTaskStopsFurtherAppends(t *testing.T) {
 	}
 	_, err = store.Append(ctx, ledger.Batch{
 		InstanceID: assignment.Instance.ID, ProjectID: project.ID, TaskID: assignment.Task.ID, TurnID: assignment.Turn.ID,
-		Events: []ledger.Draft{{Kind: ledger.KindCaptureHeartbeat, Boundary: ledger.BoundaryControl, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.CaptureHeartbeat{Recorder: "gateway", Sequence: 1}}},
+		Events: []ledger.Draft{{Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.ContentObserved{Source: "test"}}},
 	})
 	if !errors.Is(err, repository.ErrInstanceNotOpen) {
 		t.Fatalf("append after close error=%v", err)
 	}
 }
 
-func TestCloseTaskReturnsADelegatedInstance(t *testing.T) {
+func TestCloseTaskForcesAContinuationIntoANewTask(t *testing.T) {
 	ctx := context.Background()
 	store, project, key := provision(t, "close-child")
 	root := assign(t, store, project, key, "parent goal")
@@ -352,7 +366,10 @@ func TestCloseTaskReturnsADelegatedInstance(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resumed.Instance.Kind != string(lineage.InstanceKindSubagent) || resumed.Instance.ParentInstanceID != root.Instance.ID {
+		if resumed.Task.ID == root.Task.ID {
+			t.Fatal("a continuation must not reopen the closed task")
+		}
+		if resumed.Instance.Kind != string(lineage.InstanceKindMain) {
 			t.Fatalf("resumed instance=%+v", resumed.Instance)
 		}
 		return
@@ -406,17 +423,18 @@ func TestDelegationSpawnLinksTheParentToolCall(t *testing.T) {
 	}
 }
 
-func TestSegmentMetadataMergesConservatively(t *testing.T) {
+func TestContentRefsKeepSeparateLabels(t *testing.T) {
 	ctx := context.Background()
-	store, project, key := provision(t, "segment-merge")
-	assignment := assign(t, store, project, key, "merge")
+	store, project, key := provision(t, "content-refs")
+	assignment := assign(t, store, project, key, "separate labels")
 	now := time.Now().UTC()
-	content := []byte("shared segment")
-	segmentID := ledger.ContentHash(content)
+	content := []byte("shared content")
+	objectHash := ledger.ContentHash(content)
+	trustedID, untrustedID := "cnt_trusted", "cnt_untrusted"
 	if _, err := store.Append(ctx, ledger.Batch{
 		InstanceID: assignment.Instance.ID, ProjectID: project.ID, TaskID: assignment.Task.ID, TurnID: assignment.Turn.ID,
-		Segments: []ledger.Segment{{ID: segmentID, ProjectID: project.ID, TaskID: assignment.Task.ID, InstanceID: assignment.Instance.ID, MediaType: "text/plain", BytesRef: segmentID, Size: int64(len(content)), Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate, SourceEvent: "evt_start", CreatedAt: now}},
-		Blobs:    []ledger.Blob{{Hash: segmentID, Bytes: content, MediaType: "text/plain", CreatedAt: now}},
+		ContentRefs: []ledger.ContentRef{{ID: trustedID, ObjectHash: objectHash, MediaType: "text/plain", Size: int64(len(content)), Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate, EventID: "evt_start", Role: "prompt", CreatedAt: now}},
+		Objects:     []ledger.ContentObject{{Hash: objectHash, Bytes: content, MediaType: "text/plain", CreatedAt: now}},
 		Events: []ledger.Draft{
 			{Kind: ledger.KindTaskStarted, Boundary: ledger.BoundaryRoot, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.TaskStarted{ProjectID: project.ID, AgentKeyID: key.ID, Kind: "main"}},
 			{Kind: ledger.KindInstanceStarted, Boundary: ledger.BoundaryLifecycle, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.InstanceStarted{TaskID: assignment.Task.ID, DefinitionID: assignment.Definition.ID, Kind: "main"}},
@@ -426,29 +444,30 @@ func TestSegmentMetadataMergesConservatively(t *testing.T) {
 	}
 	if _, err := store.Append(ctx, ledger.Batch{
 		InstanceID: assignment.Instance.ID, ProjectID: project.ID, TaskID: assignment.Task.ID, TurnID: assignment.Turn.ID,
-		Segments: []ledger.Segment{{ID: segmentID, ProjectID: project.ID, TaskID: assignment.Task.ID, InstanceID: assignment.Instance.ID, MediaType: "text/plain", BytesRef: segmentID, Size: int64(len(content)), Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPublic, SourceEvent: "evt_observation", CreatedAt: now}},
+		ContentRefs: []ledger.ContentRef{{ID: untrustedID, ObjectHash: objectHash, MediaType: "text/plain", Size: int64(len(content)), Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPublic, EventID: "evt_observation", Role: "observation", CreatedAt: now}},
 		Events: []ledger.Draft{
-			{Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Inputs: []ledger.Ref{{Segment: segmentID, Role: "observation"}}, Payload: ledger.ContentObserved{Source: "tool", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPublic}},
+			{Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Inputs: []ledger.Ref{{Content: untrustedID, Role: "observation"}}, Payload: ledger.ContentObserved{Source: "tool", Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPublic}},
 		},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	segments, err := store.SegmentsOfTask(ctx, project.ID, assignment.Task.ID)
+	references, err := store.ContentRefsOfTask(ctx, project.ID, assignment.Task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var merged *entity.Segment
-	for index := range segments {
-		if segments[index].ID == segmentID {
-			merged = &segments[index]
-			break
-		}
+	labels := map[string]entity.ContentRef{}
+	for _, reference := range references {
+		labels[reference.ID] = reference
 	}
-	if merged == nil {
-		t.Fatal("the segment was not stored")
+	trusted, untrusted := labels[trustedID], labels[untrustedID]
+	if trusted.Integrity != ledger.IntegrityTrusted || trusted.Confidentiality != ledger.ConfidentialityPrivate {
+		t.Fatalf("trusted reference = %+v", trusted)
 	}
-	if merged.Integrity != ledger.IntegrityUntrusted || merged.Confidentiality != ledger.ConfidentialityPrivate {
-		t.Fatalf("segment metadata = %+v", merged)
+	if untrusted.Integrity != ledger.IntegrityUntrusted || untrusted.Confidentiality != ledger.ConfidentialityPublic {
+		t.Fatalf("untrusted reference = %+v", untrusted)
+	}
+	if trusted.ObjectHash != objectHash || untrusted.ObjectHash != objectHash {
+		t.Fatalf("references do not share the object: %+v %+v", trusted, untrusted)
 	}
 }
 
@@ -608,5 +627,109 @@ func TestCloseIdleTasksKeepsARecentlyAssignedInstance(t *testing.T) {
 	}
 	if report, err := store.VerifyInstance(ctx, project.ID, first.Instance.ID); err != nil || report.Status != ledger.StatusVerified {
 		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}
+
+func TestPruneKeepsSharedContentForAnotherTask(t *testing.T) {
+	ctx := context.Background()
+	store, project, key := provision(t, "content-retention")
+	first := assign(t, store, project, key, "first")
+	second := assign(t, store, project, key, "second")
+	now := time.Now().UTC()
+	content := []byte("shared retention content")
+	objectHash := ledger.ContentHash(content)
+	for index, task := range []*repository.Assignment{first, second} {
+		refID := "cnt_shared_" + string(rune('a'+index))
+		if _, err := store.Append(ctx, ledger.Batch{
+			InstanceID: task.Instance.ID, ProjectID: project.ID, TaskID: task.Task.ID, TurnID: task.Turn.ID,
+			ContentRefs: []ledger.ContentRef{{
+				ID: refID, ObjectHash: objectHash, MediaType: "text/plain", Size: int64(len(content)),
+				Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate,
+				EventID: "evt_shared_" + refID, Role: "prompt", CreatedAt: now,
+			}},
+			Objects: []ledger.ContentObject{{Hash: objectHash, Bytes: content, MediaType: "text/plain", CreatedAt: now}},
+			Events: []ledger.Draft{
+				{Kind: ledger.KindTaskStarted, Boundary: ledger.BoundaryRoot, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.TaskStarted{ProjectID: project.ID, AgentKeyID: key.ID, Kind: "main"}},
+				{Kind: ledger.KindInstanceStarted, Boundary: ledger.BoundaryLifecycle, Actor: ledger.ActorGateway, Principal: key.ID, At: now, Payload: ledger.InstanceStarted{TaskID: task.Task.ID, DefinitionID: task.Definition.ID, Kind: "main"}},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expired := now.AddDate(0, 0, -40)
+	if _, err := store.DB.ExecContext(ctx, `UPDATE tasks SET state = 'ended', last_event_at = ?, ended_at = ? WHERE id = ?`, expired, expired, first.Task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Prune(ctx, 3650); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Task(ctx, project.ID, first.Task.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("the expired task was not pruned: %v", err)
+	}
+	references, err := store.ContentRefsOfTask(ctx, project.ID, second.Task.ID)
+	if err != nil || len(references) != 1 || references[0].ObjectHash != objectHash {
+		t.Fatalf("the retained task lost its content reference: %+v err=%v", references, err)
+	}
+	if _, _, err := store.ContentRef(ctx, project.ID, references[0].ID); err != nil {
+		t.Fatalf("the shared object was collected: %v", err)
+	}
+}
+
+func TestTaskApprovalIsConsumedAcrossInstances(t *testing.T) {
+	ctx := context.Background()
+	store, project, key := provision(t, "approval-authority")
+	root := assign(t, store, project, key, "approval")
+	child, err := store.EnsureAssignment(ctx, project.ID, key.ID, lineage.Resolution{
+		TaskID: root.Task.ID, TurnID: root.Turn.ID, ParentInstanceID: root.Instance.ID, ParentCallID: "call_parent",
+		Delegation: true, NewInstance: true, Origin: lineage.OriginContent,
+		CallID: "call_child", RuleVersion: lineage.RuleVersion,
+	}, entity.AgentDefinition{Fingerprint: "definition", ClientFamily: "http", Stable: true}, "child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := store.Append(ctx, ledger.Batch{
+		InstanceID: root.Instance.ID, ProjectID: project.ID, TaskID: root.Task.ID,
+		TaskEvents: []ledger.Draft{{
+			Kind: ledger.KindApprovalRequested, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway,
+			At: now, Payload: ledger.ApprovalRequested{
+				ApprovalID: "ap_cross", ActionID: "act_tool", InvocationHash: "invocation", ExpiresAt: now.Add(time.Hour),
+			},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(ctx, ledger.Batch{
+		ProjectID: project.ID, TaskID: root.Task.ID,
+		TaskEvents: []ledger.Draft{{
+			Kind: ledger.KindApprovalGranted, Boundary: ledger.BoundaryAction, Actor: ledger.ActorHuman, Principal: "admin",
+			At: now, Payload: ledger.ApprovalGranted{
+				ApprovalID: "ap_cross", Approver: "admin", InvocationHash: "invocation", ExpiresAt: now.Add(time.Hour),
+			},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(ctx, ledger.Batch{
+		InstanceID: child.Instance.ID, ProjectID: project.ID, TaskID: root.Task.ID,
+		TaskEvents: []ledger.Draft{{
+			Kind: ledger.KindApprovalConsumed, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway,
+			At: now, Payload: ledger.ApprovalConsumed{
+				ApprovalID: "ap_cross", InvocationHash: "invocation", ExecutionCount: 1,
+			},
+		}},
+	}); err != nil {
+		t.Fatalf("a child instance must see the task approval: %v", err)
+	}
+	if _, err := store.Append(ctx, ledger.Batch{
+		ProjectID: project.ID, TaskID: root.Task.ID,
+		TaskEvents: []ledger.Draft{{
+			Kind: ledger.KindApprovalConsumed, Boundary: ledger.BoundaryAction, Actor: ledger.ActorGateway,
+			At: now, Payload: ledger.ApprovalConsumed{
+				ApprovalID: "ap_cross", InvocationHash: "invocation", ExecutionCount: 2,
+			},
+		}},
+	}); !errors.Is(err, authority.ErrConsumed) {
+		t.Fatalf("a second consumption must be rejected, got %v", err)
 	}
 }

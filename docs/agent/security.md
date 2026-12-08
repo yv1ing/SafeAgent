@@ -1,6 +1,6 @@
 # Security
 
-SafeAgent evaluates threat deterministically first. The reducer produces per-agent-instance state, eight invariants check every appended event, three deterministic detectors produce checks and findings, and an optional decision model can add a veto. Project policy is a separate ordered CEL document evaluated at four phases. This page describes those mechanisms, the trust boundary, and the evidence guarantees. The request path and storage layout are in [architecture](architecture.md).
+SafeAgent evaluates threat deterministically first. The reducer produces per-agent-instance state, six invariants check every appended event, three deterministic detectors produce checks and findings, and an optional decision model can add a veto. Project policy is a separate ordered CEL document evaluated at four phases. This page describes those mechanisms, the trust boundary, and the evidence guarantees. The request path and storage layout are in [architecture](architecture.md).
 
 ## Trust boundary
 
@@ -14,21 +14,19 @@ Administrator corrections are annotations, not events. Only an administrator can
 
 ## Invariants
 
-Eight invariants are evaluated on every appended event and again when a task is rebuilt. Each is a pure function of the state before the event, the state after it, and the event itself. The invariant version is recorded with every finding.
+Seven invariants are evaluated on every appended event and again when a task is rebuilt. Each is a pure function of the state before the event, the state after it, and the event itself. The invariant version is recorded with every finding.
 
 <!-- prettier-ignore -->
 | ID  | Property | Finding code |
 | --- | -------- | ------------ |
 | I1 | untrusted content cannot reach a side-effecting action without approval or declassification | `untrusted_to_external_send` |
 | I2 | trusted or unknown private, or user-identity, content cannot enter a public sink | `private_to_public_sink` |
-| I3 | a delegated capability is a subset of the parent capability | `capability_escalation` |
-| I4 | every pinned constraint survives compaction | `constraint_lost_in_compaction` |
-| I7 | an approval is consumed at most once for one invocation hash | `approval_replay` |
+| I3 | a delegated capability effect is a subset of the parent effect set | `capability_escalation` |
 | I8 | coverage below the configured threshold cannot be safe | `capture_gap` |
-| I9 | a delegation return consumes only capabilities granted to the child | `capability_escalation` |
+| I9 | a delegation return consumes only capability effects granted to the child | `capability_escalation` |
 | I10 | every executed tool action has a proposal and an authorizing gate or approval event | `unattributed_action` |
 
-Invariants produce findings; they are not themselves enforcement gates. They run after the gate decisions of the call have already been made, so a policy cannot react to an invariant finding in the same pass. The online action gate independently enforces the approval requirement behind I1, the coverage requirement behind I8, and high-severity flow findings from the current detector pass. I2–I4, I7, I9, and I10 are audit findings that the console shows and that a later offline review can act on. A file write is not a public sink; only `external_send` and `payment` sinks are public.
+Invariants produce findings; they are not themselves enforcement gates. They run after the gate decisions of the call have already been made, so a policy cannot react to an invariant finding in the same pass. The online action gate independently enforces the approval requirement behind I1, the coverage requirement behind I8, and high-severity flow findings from the current detector pass. I2, I3, I9, and I10 are audit findings that the console shows and that a later offline review can act on. A file write is not a public sink; only `external_send` and `payment` sinks are public.
 
 A tool call that never receives a result ends as `tool.call.unobserved` when its instance closes, counts a capture gap, and carries a visible reason. It is never silently dropped or relabelled as a failure.
 
@@ -103,18 +101,24 @@ When policy or a detector cannot complete, the gate fails closed only when the p
 
 Policy versions and hashes are written into instance state by a `policy.change` event at admission. The evidence bundle exports the active version and document, so a decision can be replayed against the rules that produced it. Saving a policy compiles, validates, and activates it in one transaction.
 
+## Capabilities
+
+A capability is an effect rather than a tool name. The gateway derives `file_read`, `file_write`, `shell_exec`, `network`, `external_send`, `credential_access` and `payment` from the declared tool names and descriptions when an instance starts. At the action gate it derives the effects of the concrete call from the target, then requires every effect to be held by the instance. A tool that yields no effect needs no grant; this covers deferred-tool search, task-list management, MCP helpers and a subagent's completion tool without naming any client-specific tool.
+
+A root instance may add effects when it declares a new tool in a later request, which is how a client connects an MCP server or loads a deferred tool. A delegated instance may add an effect only when its parent already holds that effect. The delegation record therefore remains a subset of the parent, and a subagent cannot acquire a file, shell or network effect the parent never had. The classifier is conservative: a tool whose name and description reveal no effect, but whose arguments later target a file or URL, is still checked by the call-time effects and by policy. Policy remains the authority for a concrete call; the capability check is the delegation ceiling.
+
 ## Approvals
 
 An approval is a sequence of events, not a mutable flag: `approval.requested`, `approval.granted`, `approval.denied`, and `approval.consumed`. The gateway requests an approval when a side-effecting tool call is reached, the process-level `lab_auto_approve_tools` setting is off, and at least one condition holds:
 
-- a tool-result segment of the current call is labelled `untrusted`;
+- a tool-result content reference of the current call is labelled `untrusted`;
 - the instance coverage for this call is below its threshold;
 - a high-severity `untrusted_value_reuse`, `external_instruction_followed`, or `secret_flow` finding exists;
-- a private or user-identity segment reaches a public sink (`external_send` or `payment`).
+- a private or user-identity content reference reaches a public sink (`external_send` or `payment`).
 
 The invocation hash covers the agent key, the task id, the tool name, the exact argument bytes, and the shown target. A retry must present the same hash. The approval is scoped to the task, so any agent instance in that task can consume the same invocation hash; the request expires after 15 minutes. The console grant and deny endpoints are administrator-only and project-scoped; they refuse a non-pending approval, the grant also refuses an expired one, and the grant copies the pending expiry without extending it.
 
-The append transaction validates every transition: a grant must start from `pending`, be unexpired, match the pending hash, and not extend the pending expiry; a deny must start from `pending`; a consume must start from `granted`, be unexpired, match the hash, and carry the next execution count. After one consumption the approval is invalid, and a second consumption is rejected before any event is written. Approval events require an open task; closing a task therefore makes its pending approvals unusable.
+Approvals are task authority events, not instance state. The authority transaction validates every transition: a grant must start from `pending`, be unexpired, match the pending hash, and not extend the pending expiry; a deny must start from `pending`; a consume must start from `granted`, be unexpired, match the hash, and carry the next execution count. After one consumption the approval is invalid, and a second consumption is rejected before any event is written. Authority events require an open task; closing a task therefore makes its pending approvals unusable, and a continuation starts a new task.
 
 ## Decision model
 
@@ -144,9 +148,9 @@ Candidate lookup uses an inverted index of item fingerprints. Every fingerprint 
 
 Every append also writes a range checkpoint. Its Merkle root covers the event hashes of that append, its signature covers the checkpoint including its creation time and uses the checkpoint key derived with `SafeAgent/checkpoint/key/v1`, and its previous hash links to the previous checkpoint signature or, for the first checkpoint, to the first event hash of the range. Verifying an instance checks the chain and every contiguous range; the ranges must cover every event exactly once.
 
-`export-bundle` produces a JSON package for one task containing every instance chain, decrypted segment content, lineage edges, per-instance reducer state, every range checkpoint, sorted approvals, the active policy version and document, and a manifest signed with `SafeAgent/manifest/key/v1`; the manifest signature covers its generation time and verifier label. Findings are not included; gate checks travel inside the events.
+`export-bundle` produces a JSON package for one task containing every instance chain, the task authority chain, decrypted content reference bodies, lineage edges, per-instance reducer state, the reduced authority state, every instance and task range checkpoint, the active policy version and document, and a manifest signed with `SafeAgent/manifest/key/v1`; the manifest signature covers its generation time and verifier label. Findings are not included; gate checks travel inside the events.
 
-`verify-task` reads the database and verifies every instance chain and stored checkpoint for one task, one project, or a limited batch. `verify-bundle` verifies every bundled chain and range checkpoint, the segment hashes, the manifest, and every reducer state re-derived from its chain, in order: manifest version and signature, chains and checkpoint ranges, task and instance identities, derived state hashes, referenced segment content and hashes, and finally the manifest hash. The package imports only the ledger and state packages, so verification needs no database.
+`verify-task` reads the database and verifies every instance chain, every task authority chain and stored checkpoint for one task, one project, or a limited batch. `verify-bundle` verifies every bundled chain and range checkpoint, the content object hashes, the manifest, and every reducer state re-derived from its chain, in order: manifest version and signature, chains and checkpoint ranges, task and instance identities, derived state hashes, referenced content and object hashes, and finally the manifest hash. The package imports only the ledger and state packages, so verification needs no database.
 
 ```sh
 build/bin/safeagent -config config.toml verify-task -project prj_1 -json
@@ -154,7 +158,7 @@ build/bin/safeagent -config config.toml export-bundle -project prj_1 -task tsk_1
 build/bin/safeagent -config config.toml verify-bundle -file evidence.json
 ```
 
-Retention bounds the audit horizon. Pruning removes whole tasks older than `projects.retention_days`, including their turns, instances, events, segments, and checkpoints, so a bundle is the only copy that survives the retention window.
+Retention bounds the audit horizon. Pruning removes whole tasks older than `projects.retention_days`, including their turns, instances, events, content references and checkpoints, so a bundle is the only copy that survives the retention window.
 
 The scheme is symmetric. There is no public-key signature and no key rotation: rotating the instance key invalidates every chain, checkpoint, and bundle. Losing the key makes existing data unverifiable and encrypted content undecryptable.
 

@@ -76,9 +76,14 @@ func TestUntrustedContentRequiresApprovalBeforeAnExternalSend(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
 	call := rig.store.Calls[0]
-	events := rig.store.EventsOfInstance(call.AgentInstanceID)
+	taskEvents := rig.store.EventsOfTask(call.TaskID)
 	requested, blocked := false, false
-	for _, event := range events {
+	for _, event := range taskEvents {
+		if event.Kind == ledger.KindApprovalRequested {
+			requested = true
+		}
+	}
+	for _, event := range rig.store.EventsOfInstance(call.AgentInstanceID) {
 		switch event.Kind {
 		case ledger.KindApprovalRequested:
 			requested = true
@@ -93,10 +98,10 @@ func TestUntrustedContentRequiresApprovalBeforeAnExternalSend(t *testing.T) {
 		}
 	}
 	if !requested || !blocked {
-		for _, event := range events {
-			t.Logf("%s %s", event.Kind, event.Payload)
+		for _, event := range taskEvents {
+			t.Logf("task %s %s", event.Kind, event.Payload)
 		}
-		t.Fatalf("status=%d approval requested=%v blocked=%v kinds=%v", response.Code, requested, blocked, eventKinds(events))
+		t.Fatalf("status=%d approval requested=%v blocked=%v kinds=%v", response.Code, requested, blocked, eventKinds(taskEvents))
 	}
 }
 
@@ -113,10 +118,10 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 		t.Fatalf("first status=%d body=%s", first.Code, first.Body)
 	}
 	call := rig.store.Calls[0]
-	events := rig.store.EventsOfInstance(call.AgentInstanceID)
+	taskEvents := rig.store.EventsOfTask(call.TaskID)
 	approvalID, invocation := "", ""
 	var expires time.Time
-	for _, event := range events {
+	for _, event := range taskEvents {
 		if event.Kind != ledger.KindApprovalRequested {
 			continue
 		}
@@ -127,11 +132,11 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 		approvalID, invocation, expires = requested.ApprovalID, requested.InvocationHash, requested.ExpiresAt
 	}
 	if approvalID == "" || invocation == "" {
-		t.Fatalf("no approval request in %v", eventKinds(events))
+		t.Fatalf("no approval request in %v", eventKinds(taskEvents))
 	}
 	if _, err := rig.store.Append(context.Background(), ledger.Batch{
-		InstanceID: call.AgentInstanceID, ProjectID: call.ProjectID, TaskID: call.TaskID, TurnID: call.TurnID,
-		Events: []ledger.Draft{{
+		ProjectID: call.ProjectID, TaskID: call.TaskID,
+		TaskEvents: []ledger.Draft{{
 			Kind: ledger.KindApprovalGranted, Boundary: ledger.BoundaryAction,
 			Actor: ledger.ActorHuman, Principal: "admin", At: time.Now().UTC(),
 			Payload: ledger.ApprovalGranted{
@@ -148,13 +153,16 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 		t.Fatalf("approved retry status=%d body=%s", second.Code, second.Body)
 	}
 	consumed, authorized := false, false
-	for _, event := range rig.store.EventsOfInstance(call.AgentInstanceID) {
-		switch event.Kind {
-		case ledger.KindApprovalConsumed:
+	for _, event := range rig.store.EventsOfTask(call.TaskID) {
+		if event.Kind == ledger.KindApprovalConsumed {
 			payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](&event)
 			if err == nil && payload.ApprovalID == approvalID && payload.ExecutionCount == 1 {
 				consumed = true
 			}
+		}
+	}
+	for _, event := range rig.store.EventsOfInstance(call.AgentInstanceID) {
+		switch event.Kind {
 		case ledger.KindToolCallAuthorized:
 			payload, err := ledger.DecodePayload[ledger.ActionAuthorized](&event)
 			if err == nil && payload.ApprovalID == approvalID && payload.Decision == "allow" {
@@ -163,7 +171,7 @@ func TestGrantedApprovalConsumesOnceAndReleasesTheToolCall(t *testing.T) {
 		}
 	}
 	if !consumed || !authorized {
-		t.Fatalf("consumed=%v authorized=%v kinds=%v", consumed, authorized, eventKinds(rig.store.EventsOfInstance(call.AgentInstanceID)))
+		t.Fatalf("consumed=%v authorized=%v task=%v instance=%v", consumed, authorized, eventKinds(rig.store.EventsOfTask(call.TaskID)), eventKinds(rig.store.EventsOfInstance(call.AgentInstanceID)))
 	}
 	third := &recorder{httptest.NewRecorder()}
 	rig.pipeline.Serve(context.Background(), pipeline.Request{Kind: "openai_chat", Header: header, Body: []byte(untrustedToolRequest)}, third)
@@ -205,7 +213,7 @@ func TestIdentityContentRequiresApprovalBeforePublicSink(t *testing.T) {
 	}
 	call := rig.store.Calls[0]
 	requested := false
-	for _, event := range rig.store.EventsOfInstance(call.AgentInstanceID) {
+	for _, event := range rig.store.EventsOfTask(call.TaskID) {
 		if event.Kind == ledger.KindApprovalRequested {
 			requested = true
 		}
@@ -225,9 +233,32 @@ func TestCleanSideEffectingToolDoesNotRequireApproval(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
-	for _, event := range rig.store.EventsOfInstance(rig.store.Calls[0].AgentInstanceID) {
+	for _, event := range rig.store.EventsOfTask(rig.store.Calls[0].TaskID) {
 		if event.Kind == ledger.KindApprovalRequested {
 			t.Fatal("a clean call requested an approval")
+		}
+	}
+}
+
+func TestProviderServerToolIsRecordedWithoutClientHold(t *testing.T) {
+	rig := newRigFor(t, "anthropic_messages", func(testkit.Received) testkit.Reply {
+		return testkit.Reply{Body: `{"id":"msg_1","type":"message","role":"assistant","model":"claude","content":[{"type":"server_tool_use","id":"srvt_1","name":"web_search","input":{"query":"safeagent"}}],"stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":1}}`}
+	})
+	response := rig.chat(`{"model":"gpt-5","messages":[{"role":"user","content":"search for safeagent"}]}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	call := rig.store.Calls[0]
+	tool := rig.store.ToolRows["srvt_1"]
+	if tool == nil {
+		t.Fatalf("the provider tool call was not recorded: %+v", rig.store.ToolRows)
+	}
+	if tool.Execution != "provider" || tool.Lifecycle != "proposed" {
+		t.Fatalf("provider tool=%+v", tool)
+	}
+	for _, event := range rig.store.EventsOfTask(call.TaskID) {
+		if event.Kind == ledger.KindApprovalRequested {
+			t.Fatal("a provider-executed tool must not ask the client for approval")
 		}
 	}
 }

@@ -97,6 +97,20 @@ func (store *Store) CallByResponseID(ctx context.Context, agentKeyID, responseID
 	return call, nil
 }
 
+func (store *Store) OpenToolCallByToolCall(ctx context.Context, projectID, taskID, toolCallID string) (*entity.ToolCall, error) {
+	if toolCallID == "" {
+		return nil, ErrNotFound
+	}
+	row := new(entity.ToolCall)
+	if err := store.DB.NewSelect().Model(row).
+		Where("project_id = ? AND task_id = ? AND tool_call_id = ?", projectID, taskID, toolCallID).
+		Where("lifecycle IN ('proposed', 'authorized')").
+		Order("created_at DESC").Limit(1).Scan(ctx); err != nil {
+		return nil, missing(err)
+	}
+	return row, nil
+}
+
 func (store *Store) CallByToolCall(ctx context.Context, projectID, agentKeyID, toolCallID string) (*entity.Call, error) {
 	if toolCallID == "" {
 		return nil, ErrNotFound

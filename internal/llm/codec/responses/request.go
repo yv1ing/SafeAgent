@@ -16,7 +16,10 @@ func (Codec) DecodeRequest(body []byte, header http.Header, peer codec.Peer) (*m
 	}
 	request := &model.Request{
 		Source: model.Responses, Model: model.String(root["model"]),
-		PreviousResponseID: model.String(root["previous_response_id"]), Instructions: model.String(root["instructions"]),
+		PreviousResponseID: model.String(root["previous_response_id"]),
+	}
+	if instructions := model.String(root["instructions"]); instructions != "" {
+		request.System = []model.Item{model.MessageItem(model.RoleSystem, instructions)}
 	}
 	if request.Model == "" {
 		return nil, nil, errors.New("model is required")
@@ -73,7 +76,7 @@ func (Codec) DecodeRequest(body []byte, header http.Header, peer codec.Peer) (*m
 		request.Items = items
 	}
 	codec.AssignCallIDs(request.Items, codec.NewCallIDs(peer))
-	if len(request.Items) == 0 && request.Instructions == "" {
+	if len(request.Items) == 0 && len(request.System) == 0 {
 		return nil, nil, errors.New("input is required")
 	}
 	if request.Tools, err = codec.DecodeTools(model.Responses, model.Array(root["tools"])); err != nil {
@@ -125,8 +128,8 @@ func (Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byte, htt
 		}
 	}
 	root := map[string]any{"model": peer.Model, "stream": request.Stream, "store": false, "include": include}
-	if request.Instructions != "" {
-		root["instructions"] = request.Instructions
+	if instructions := model.SystemText(request.System); instructions != "" {
+		root["instructions"] = instructions
 	}
 	if request.Truncation != "" {
 		root["truncation"] = request.Truncation

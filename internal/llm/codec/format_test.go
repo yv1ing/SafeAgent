@@ -43,8 +43,8 @@ func canonicalRequest() *model.Request {
 		MaxOutputTokens: intPointer(256),
 		Temperature:     floatPointer(0.2),
 		TopP:            floatPointer(0.9),
+		System:          []model.Item{model.MessageItem(model.RoleSystem, "be brief")},
 		Items: []model.Item{
-			model.MessageItem(model.RoleSystem, "be brief"),
 			{Kind: model.ItemMessage, Role: model.RoleUser, Parts: []model.Part{
 				{Kind: model.PartText, Text: "look"},
 				{Kind: model.PartMedia, Media: &model.Media{Kind: "image", MIMEType: "image/png", URL: "https://example.com/a.png"}},

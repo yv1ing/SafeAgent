@@ -52,7 +52,7 @@ func (service *Service) DecisionConfig(ctx context.Context, projectID string) (*
 		DailyTokenBudget: stored.DailyTokenBudget, AuthorizeBelow: stored.AuthorizeBelow,
 	}
 	if stored.APIKey != "" {
-		plain, err := secure.Open(service.store.Secret, stored.APIKey)
+		plain, err := secure.OpenContext(service.store.Secret, stored.APIKey, []byte("decision-model:"+stored.ProjectID))
 		if err != nil {
 			return nil, err
 		}
@@ -111,21 +111,7 @@ func (service *Service) SaveDecisionConfig(ctx context.Context, actor access.Act
 		return nil, fmt.Errorf("%w: %v", ErrInvalidDecisionConfig, err)
 	}
 	config.ProjectID = projectID
-	if apiKey != "" {
-		sealed, err := secure.Seal(service.store.Secret, []byte(apiKey))
-		if err != nil {
-			return nil, err
-		}
-		config.APIKey = sealed
-	} else {
-		existing, err := service.store.DecisionConfig(ctx, projectID)
-		if err != nil {
-			return nil, err
-		}
-		if existing != nil {
-			config.APIKey = existing.APIKey
-		}
-	}
+	config.APIKey = apiKey
 	if err := service.store.SaveDecisionConfig(ctx, &config); err != nil {
 		return nil, err
 	}

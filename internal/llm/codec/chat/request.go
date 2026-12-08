@@ -69,9 +69,15 @@ func (Codec) DecodeRequest(body []byte, header http.Header, peer codec.Peer) (*m
 		if err != nil {
 			return nil, nil, err
 		}
-		request.Items = append(request.Items, items...)
+		for index := range items {
+			if items[index].Role == model.RoleSystem || items[index].Role == model.RoleDeveloper {
+				request.System = append(request.System, items[index])
+				continue
+			}
+			request.Items = append(request.Items, items[index])
+		}
 	}
-	if len(request.Items) == 0 {
+	if len(request.Items) == 0 && len(request.System) == 0 {
 		return nil, nil, errors.New("at least one message is required")
 	}
 	if request.Stop, err = codec.ParseStop(root["stop"]); err != nil {
@@ -237,10 +243,13 @@ func (coder Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byt
 	root := map[string]any{"model": peer.Model, "stream": request.Stream}
 	context := codec.PartContext{Target: model.Chat, Peer: peer}
 	var losses []model.Loss
-	messages := make([]any, 0, len(request.Items)+1)
-	if request.Instructions != "" {
-		messages = append(messages, map[string]any{"role": "system", "content": request.Instructions})
+	messages := make([]any, 0, len(request.System)+len(request.Items))
+	system, nested, err := encodeMessages(request.System, context)
+	if err != nil {
+		return nil, nil, losses, err
 	}
+	losses = append(losses, nested...)
+	messages = append(messages, system...)
 	encoded, nested, err := encodeMessages(request.Items, context)
 	if err != nil {
 		return nil, nil, losses, err

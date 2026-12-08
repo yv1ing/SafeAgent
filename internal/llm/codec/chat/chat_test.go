@@ -32,14 +32,14 @@ func TestRequestKeepsContentOrder(t *testing.T) {
 	if err != nil || len(losses) != 0 {
 		t.Fatalf("%v %+v", err, losses)
 	}
-	if len(request.Items) != 6 {
-		t.Fatalf("unexpected items: %+v", request.Items)
+	if len(request.System) != 1 || len(request.Items) != 5 {
+		t.Fatalf("unexpected system/items: %+v %+v", request.System, request.Items)
 	}
-	if request.Items[2].Kind != model.ItemReasoning || request.Items[3].Kind != model.ItemMessage || request.Items[4].Kind != model.ItemToolCall {
-		t.Fatalf("unexpected assistant items: %+v", request.Items[2:5])
+	if request.Items[1].Kind != model.ItemReasoning || request.Items[2].Kind != model.ItemMessage || request.Items[3].Kind != model.ItemToolCall {
+		t.Fatalf("unexpected assistant items: %+v", request.Items[1:4])
 	}
-	if request.Items[5].CallID != "call_1" {
-		t.Fatalf("unexpected tool result: %+v", request.Items[5])
+	if request.Items[4].CallID != "call_1" {
+		t.Fatalf("unexpected tool result: %+v", request.Items[4])
 	}
 	out, _, losses, err := chat.New().EncodeRequest(request, upstream)
 	if err != nil || len(losses) != 0 {

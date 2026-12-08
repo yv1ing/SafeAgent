@@ -14,6 +14,7 @@ export interface ConsoleFindingView {
   catalogue_version: string;
   code: string;
   confidence: number;
+  content_refs: unknown;
   control: string;
   created_at: string;
   detector_version: string;
@@ -24,7 +25,6 @@ export interface ConsoleFindingView {
   id: string;
   invariant: string;
   origin: string;
-  segments: unknown;
   severity: string;
   sink: string;
   taxonomy_version: string;

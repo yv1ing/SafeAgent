@@ -99,7 +99,7 @@ type ToolCallView struct {
 	Name                 string   `json:"name" required:"true"`
 	Kind                 string   `json:"kind" required:"true"`
 	Execution            string   `json:"execution" required:"true" enum:"client,server,provider"`
-	ArgumentsSegment     string   `json:"arguments_segment" required:"true"`
+	ArgumentsContent     string   `json:"arguments_content" required:"true"`
 	ArgumentsHash        string   `json:"arguments_hash" required:"true"`
 	Target               string   `json:"target" required:"true"`
 	Sink                 string   `json:"sink" required:"true"`
@@ -121,7 +121,7 @@ type ToolResultView struct {
 	AgentInstanceID   string `json:"agent_instance_id" required:"true"`
 	ModelCallID       string `json:"model_call_id" required:"true"`
 	ToolCallID        string `json:"tool_call_id" required:"true"`
-	ResultSegment     string `json:"result_segment" required:"true"`
+	ResultContent     string `json:"result_content" required:"true"`
 	IsError           bool   `json:"is_error" required:"true"`
 	MatchedToolCallID string `json:"matched_tool_call_id" required:"true"`
 	Status            string `json:"status" required:"true" enum:"matched,unmatched,duplicate"`
@@ -180,23 +180,27 @@ type TaskEventView struct {
 	Hash       string          `json:"hash" required:"true"`
 }
 
-type TaskSegmentView struct {
+type TaskContentRefView struct {
 	ID              string `json:"id" required:"true"`
+	ObjectHash      string `json:"object_hash" required:"true"`
 	TaskID          string `json:"task_id" required:"true"`
 	InstanceID      string `json:"agent_instance_id" required:"true"`
+	EventID         string `json:"event_id" required:"true"`
+	Role            string `json:"role" required:"true"`
 	MediaType       string `json:"media_type" required:"true"`
 	Size            int64  `json:"size" required:"true"`
 	Integrity       string `json:"integrity" required:"true"`
 	Confidentiality string `json:"confidentiality" required:"true"`
-	SourceEvent     string `json:"source_event" required:"true"`
+	Assurance       string `json:"assurance" required:"true"`
 }
 
-type TaskSegmentContentView struct {
+type TaskContentRefContentView struct {
 	ID              string `json:"id" required:"true"`
 	MediaType       string `json:"media_type" required:"true"`
 	Integrity       string `json:"integrity" required:"true"`
 	Confidentiality string `json:"confidentiality" required:"true"`
 	Content         string `json:"content" required:"true"`
+	Opaque          bool   `json:"opaque"`
 }
 
 type TaskEdgeView struct {
@@ -227,6 +231,7 @@ type LineageAssignmentView struct {
 	AgentInstanceID  string          `json:"agent_instance_id" required:"true"`
 	ParentInstanceID string          `json:"parent_instance_id" required:"true"`
 	ParentCallID     string          `json:"parent_call_id" required:"true"`
+	ParentSource     string          `json:"parent_source" required:"true"`
 	Origin           string          `json:"origin" required:"true"`
 	Score            float64         `json:"score" required:"true"`
 	Unresolved       bool            `json:"unresolved" required:"true"`
@@ -257,7 +262,7 @@ type TaskDetailView struct {
 	Calls       []CallView              `json:"calls" required:"true"`
 	Events      []TaskEventView         `json:"events" required:"true"`
 	Findings    []FindingView           `json:"findings" required:"true"`
-	Segments    []TaskSegmentView       `json:"segments" required:"true"`
+	Content     []TaskContentRefView    `json:"content" required:"true"`
 	Edges       []TaskEdgeView          `json:"edges" required:"true"`
 	ToolCalls   []ToolCallView          `json:"tool_calls" required:"true"`
 	ToolResults []ToolResultView        `json:"tool_results" required:"true"`
@@ -309,9 +314,9 @@ type taskEventPath struct {
 	EventID string `path:"event_id" json:"-" required:"true"`
 }
 
-type taskSegmentPath struct {
+type taskContentPath struct {
 	taskPath
-	SegmentID string `path:"segment_id" json:"-" required:"true"`
+	ContentID string `path:"content_id" json:"-" required:"true"`
 }
 
 type approvalPath struct {
@@ -378,7 +383,7 @@ func toolCallView(value entity.ToolCall) ToolCallView {
 	return ToolCallView{
 		ID: value.ID, TaskID: value.TaskID, TurnID: value.TurnID, AgentInstanceID: value.AgentInstanceID,
 		ModelCallID: value.ModelCallID, ToolCallID: value.ToolCallID, Name: value.Name, Kind: value.Kind,
-		Execution: value.Execution, ArgumentsSegment: value.ArgumentsSegment, ArgumentsHash: value.ArgumentsHash,
+		Execution: value.Execution, ArgumentsContent: value.ArgumentsContent, ArgumentsHash: value.ArgumentsHash,
 		Target: value.Target, Sink: value.Sink, Lifecycle: value.Lifecycle, ErrorCode: value.ErrorCode,
 		ResultID: value.ResultID, ParentToolCallID: value.ParentToolCallID, DelegationInstanceID: value.DelegationInstanceID,
 		Capabilities: nonNil(value.RequiredCapabilities), CreatedAt: stamp(value.CreatedAt), UpdatedAt: stamp(value.UpdatedAt),
@@ -389,7 +394,7 @@ func toolCallView(value entity.ToolCall) ToolCallView {
 func toolResultView(value entity.ToolResult) ToolResultView {
 	return ToolResultView{
 		ID: value.ID, TaskID: value.TaskID, TurnID: value.TurnID, AgentInstanceID: value.AgentInstanceID,
-		ModelCallID: value.ModelCallID, ToolCallID: value.ToolCallID, ResultSegment: value.ResultSegment,
+		ModelCallID: value.ModelCallID, ToolCallID: value.ToolCallID, ResultContent: value.ResultContent,
 		IsError: value.IsError, MatchedToolCallID: value.MatchedToolCallID, Status: value.Status,
 		CreatedAt: stamp(value.CreatedAt),
 	}
@@ -426,10 +431,11 @@ func taskEventView(event ledger.Event, administrator bool) TaskEventView {
 	return view
 }
 
-func taskSegmentView(value entity.Segment) TaskSegmentView {
-	return TaskSegmentView{
-		ID: value.ID, TaskID: value.TaskID, InstanceID: value.InstanceID, MediaType: value.MediaType,
-		Size: value.Size, Integrity: value.Integrity, Confidentiality: value.Confidentiality, SourceEvent: value.SourceEvent,
+func taskContentRefView(value entity.ContentRef) TaskContentRefView {
+	return TaskContentRefView{
+		ID: value.ID, ObjectHash: value.ObjectHash, TaskID: value.TaskID, InstanceID: value.InstanceID,
+		EventID: value.EventID, Role: value.Role, MediaType: value.MediaType, Size: value.Size,
+		Integrity: value.Integrity, Confidentiality: value.Confidentiality, Assurance: value.Assurance,
 	}
 }
 
@@ -492,23 +498,27 @@ func (console *Console) registerTasks() {
 		}
 		return edgePage{Items: viewAll(edges, func(edge *ledger.Edge) TaskEdgeView { return taskEdgeView(*edge) })}, nil
 	})
-	console.add("GET", "/projects/{project_id}/tasks/{task_id}/blast/{segment_id}", "getTaskBlast", taskSegmentPath{}, edgePage{}, func(ctx *gin.Context, identity *Identity) (any, error) {
-		edges, err := console.Task.Blast(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("task_id"), ctx.Param("segment_id"))
+	console.add("GET", "/projects/{project_id}/tasks/{task_id}/blast/{content_id}", "getTaskBlast", taskContentPath{}, edgePage{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+		edges, err := console.Task.Blast(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("task_id"), ctx.Param("content_id"))
 		if err != nil {
 			return nil, err
 		}
 		return edgePage{Items: viewAll(edges, func(edge *ledger.Edge) TaskEdgeView { return taskEdgeView(*edge) })}, nil
 	})
-	console.add("GET", "/projects/{project_id}/tasks/{task_id}/segments/{segment_id}", "getTaskSegment", taskSegmentPath{}, TaskSegmentContentView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
-		segment, content, err := console.Task.Segment(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("segment_id"))
+	console.add("GET", "/projects/{project_id}/tasks/{task_id}/content/{content_id}", "getTaskContent", taskContentPath{}, TaskContentRefContentView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+		reference, content, err := console.Task.Content(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("content_id"))
 		if err != nil {
 			return nil, err
 		}
-		console.recordOperation(ctx, "readTaskSegment", identity)
-		return TaskSegmentContentView{
-			ID: segment.ID, MediaType: segment.MediaType, Integrity: segment.Integrity,
-			Confidentiality: segment.Confidentiality, Content: string(content),
-		}, nil
+		console.recordOperation(ctx, "readTaskContent", identity)
+		view := TaskContentRefContentView{
+			ID: reference.ID, MediaType: reference.MediaType, Integrity: reference.Integrity,
+			Confidentiality: reference.Confidentiality, Content: string(content),
+		}
+		if reference.Assurance == "opaque" {
+			view.Opaque = true
+		}
+		return view, nil
 	})
 	console.add("GET", "/projects/{project_id}/tasks/{task_id}/bundle", "getTaskBundle", taskPath{}, evidence.Bundle{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		return console.Task.Bundle(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("task_id"))
@@ -606,7 +616,7 @@ func taskDetailView(detail *service.TaskDetail, administrator bool) TaskDetailVi
 		Calls:       viewAll(detail.Calls, func(call *entity.Call) CallView { return callView(*call) }),
 		Events:      viewAll(detail.Events, func(event *ledger.Event) TaskEventView { return taskEventView(*event, administrator) }),
 		Findings:    viewAll(detail.Findings, func(finding *entity.Finding) FindingView { return storedFindingView(*finding) }),
-		Segments:    viewAll(detail.Segments, func(segment *entity.Segment) TaskSegmentView { return taskSegmentView(*segment) }),
+		Content:     viewAll(detail.Content, func(reference *entity.ContentRef) TaskContentRefView { return taskContentRefView(*reference) }),
 		Edges:       edges,
 		ToolCalls:   viewAll(detail.ToolCalls, func(value *entity.ToolCall) ToolCallView { return toolCallView(*value) }),
 		ToolResults: viewAll(detail.ToolResults, func(value *entity.ToolResult) ToolResultView { return toolResultView(*value) }),
@@ -631,7 +641,7 @@ func lineageAssignmentView(value entity.LineageAssignment) LineageAssignmentView
 	return LineageAssignmentView{
 		ID: value.ID, CallID: value.CallID, TaskID: value.TaskID, TurnID: value.TurnID,
 		AgentInstanceID: value.AgentInstanceID, ParentInstanceID: value.ParentInstanceID,
-		ParentCallID: value.ParentCallID, Origin: value.Origin, Score: value.Score,
+		ParentCallID: value.ParentCallID, ParentSource: value.ParentSource, Origin: value.Origin, Score: value.Score,
 		Unresolved: value.Unresolved, Delegation: value.Delegation,
 		DurationMicros: value.DurationMicros,
 		Candidates:     candidates, Reasons: reasons, RuleVersion: value.RuleVersion,

@@ -5,10 +5,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 ARG NPM_REGISTRY=https://registry.npmjs.org
-ARG CLAUDE_CODE_VERSION=2.1.333
-ARG CODEX_VERSION=0.172.0
-ARG GEMINI_CLI_VERSION=0.71.1
-ARG PI_VERSION=1.7.0
+ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CODEX_VERSION=0.174.0
+ARG GEMINI_CLI_VERSION=0.72.1
+ARG PI_VERSION=1.8.0
 
 RUN npm config set registry "$NPM_REGISTRY" \
     && npm install --global --no-fund --no-audit --dangerously-allow-all-scripts \

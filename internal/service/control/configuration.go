@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
-	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/service/access"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
@@ -228,15 +227,11 @@ func (service *Service) Connect(ctx context.Context, actor access.Actor, input C
 		if plain == "" || len(plain) > MaximumSecretLength || strings.ContainsAny(plain, "\r\n\x00") {
 			return nil, access.Invalid("invalid_secret")
 		}
-		sealed, err := secure.Seal(service.store.Secret, []byte(plain))
-		if err != nil {
-			return nil, err
-		}
 		suffix := "****"
 		if len(plain) > 4 {
 			suffix = plain[len(plain)-4:]
 		}
-		keys = append(keys, entity.ChannelKey{Label: "key", Secret: sealed, Suffix: suffix})
+		keys = append(keys, entity.ChannelKey{Label: "key", Secret: plain, Suffix: suffix})
 	}
 	models := make([]*entity.Model, 0, len(input.Models))
 	for _, modelInput := range input.Models {

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/yv1ing/SafeAgent/internal/llm/model"
 )
 
 type Action string
@@ -224,6 +226,7 @@ type Mark struct {
 type Result struct {
 	Hits    []Hit
 	Marks   []Mark
+	Losses  []model.Loss
 	Blocked bool
 }
 

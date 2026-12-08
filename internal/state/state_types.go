@@ -1,6 +1,6 @@
 // Package state reduces one agent instance event chain into the materialised security state:
-// labels, capabilities, obligations, approvals, actions and coverage. Task-level values are
-// aggregated from instance states by the projection, never stored here.
+// labels, capabilities, obligations, actions and coverage. Task-level values are aggregated from
+// instance states by the projection; task authority state lives in internal/authority.
 package state
 
 import (
@@ -31,15 +31,6 @@ type Obligation struct {
 	Deadline string `json:"deadline,omitempty"`
 }
 
-type Approval struct {
-	ID             string    `json:"id"`
-	InvocationHash string    `json:"invocation_hash"`
-	State          string    `json:"state"`
-	Approver       string    `json:"approver,omitempty"`
-	ExpiresAt      time.Time `json:"expires_at,omitempty"`
-	ExecutionCount int64     `json:"execution_count"`
-}
-
 type Action struct {
 	ID         string            `json:"id"`
 	Type       ledger.ActionType `json:"type"`
@@ -55,43 +46,41 @@ type Risk struct {
 }
 
 type State struct {
-	InstanceID        string              `json:"agent_instance_id"`
-	TaskID            string              `json:"task_id"`
-	ProjectID         string              `json:"project_id"`
-	AgentKeyID        string              `json:"agent_key_id"`
-	DefinitionID      string              `json:"definition_id,omitempty"`
-	Kind              string              `json:"kind,omitempty"`
-	Version           int64               `json:"version"`
-	HeadEvent         string              `json:"head_event"`
-	Open              bool                `json:"open"`
-	Interrupted       bool                `json:"interrupted,omitempty"`
-	CoverageThreshold float64             `json:"coverage_threshold"`
-	Labels            map[string]Label    `json:"labels"`
-	Capabilities      []Capability        `json:"capabilities"`
-	Obligations       []Obligation        `json:"obligations"`
-	Approvals         map[string]Approval `json:"approvals"`
-	Actions           map[string]Action   `json:"actions"`
-	Risk              Risk                `json:"risk"`
-	Coverage          float64             `json:"coverage"`
-	Expected          int64               `json:"expected_boundaries"`
-	Observed          int64               `json:"observed_boundaries"`
-	Gaps              int64               `json:"capture_gaps"`
-	DeletedResponses  map[string]bool     `json:"deleted_responses,omitempty"`
-	PolicyVersion     int64               `json:"policy_version,omitempty"`
-	PolicyHash        string              `json:"policy_hash,omitempty"`
-	RulesVersion      int64               `json:"rules_version,omitempty"`
-	RulesHash         string              `json:"rules_hash,omitempty"`
-	RedactionRules    json.RawMessage     `json:"redaction_rules,omitempty"`
-	Model             string              `json:"model,omitempty"`
-	NextCallSeq       int64               `json:"next_call_seq,omitempty"`
-	UpdatedAt         time.Time           `json:"updated_at,omitempty"`
+	InstanceID       string            `json:"agent_instance_id"`
+	TaskID           string            `json:"task_id"`
+	ProjectID        string            `json:"project_id"`
+	AgentKeyID       string            `json:"agent_key_id"`
+	DefinitionID     string            `json:"definition_id,omitempty"`
+	Kind             string            `json:"kind,omitempty"`
+	Version          int64             `json:"version"`
+	HeadEvent        string            `json:"head_event"`
+	Open             bool              `json:"open"`
+	Interrupted      bool              `json:"interrupted,omitempty"`
+	Labels           map[string]Label  `json:"labels"`
+	Capabilities     []Capability      `json:"capabilities"`
+	Obligations      []Obligation      `json:"obligations"`
+	Actions          map[string]Action `json:"actions"`
+	Risk             Risk              `json:"risk"`
+	Coverage         float64           `json:"coverage"`
+	Expected         int64             `json:"expected_boundaries"`
+	Observed         int64             `json:"observed_boundaries"`
+	Gaps             int64             `json:"capture_gaps"`
+	DeletedResponses map[string]bool   `json:"deleted_responses,omitempty"`
+	PolicyVersion    int64             `json:"policy_version,omitempty"`
+	PolicyHash       string            `json:"policy_hash,omitempty"`
+	RulesVersion     int64             `json:"rules_version,omitempty"`
+	RulesHash        string            `json:"rules_hash,omitempty"`
+	RedactionRules   json.RawMessage   `json:"redaction_rules,omitempty"`
+	Model            string            `json:"model,omitempty"`
+	NextCallSeq      int64             `json:"next_call_seq,omitempty"`
+	UpdatedAt        time.Time         `json:"updated_at,omitempty"`
 }
 
 func New(instanceID, taskID, projectID string) *State {
 	return &State{
 		InstanceID: instanceID, TaskID: taskID, ProjectID: projectID, Open: true,
-		CoverageThreshold: 0.9, Coverage: 1,
-		Labels: map[string]Label{}, Approvals: map[string]Approval{},
-		Actions: map[string]Action{}, DeletedResponses: map[string]bool{},
+		Coverage: 1,
+		Labels:   map[string]Label{},
+		Actions:  map[string]Action{}, DeletedResponses: map[string]bool{},
 	}
 }

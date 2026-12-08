@@ -155,7 +155,7 @@ func (pipeline *Pipeline) attachKeys(ctx context.Context, plan *routePlan) error
 		if plan.available.byID[secret.ChannelID] == nil {
 			continue
 		}
-		plain, err := secure.Open(pipeline.secret, secret.Secret)
+		plain, err := secure.OpenContext(pipeline.secret, secret.Secret, []byte("channel-key:"+secret.ID))
 		if err != nil {
 			pipeline.logger.Error("upstream key could not be opened", "key", secret.ID, "error", err)
 			continue

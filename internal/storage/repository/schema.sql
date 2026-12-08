@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS channels (
     provider_id text NOT NULL REFERENCES providers(id) ON DELETE RESTRICT,
     name text NOT NULL,
     base_url text NOT NULL,
-    headers jsonb NOT NULL DEFAULT '{}',
+    headers_sealed text NOT NULL DEFAULT '',
     forward_headers jsonb NOT NULL DEFAULT '[]',
     default_max_output_tokens integer NOT NULL DEFAULT 0,
     timeout_seconds integer NOT NULL DEFAULT 0,
@@ -107,7 +107,6 @@ CREATE TABLE IF NOT EXISTS channel_keys (
     id text PRIMARY KEY,
     channel_id text NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
     label text NOT NULL DEFAULT '',
-    secret text NOT NULL,
     suffix text NOT NULL DEFAULT '',
     enabled boolean NOT NULL DEFAULT true
 );
@@ -335,30 +334,88 @@ CREATE INDEX IF NOT EXISTS agent_events_call ON agent_events (call_id) WHERE cal
 CREATE INDEX IF NOT EXISTS agent_events_action ON agent_events (action_id) WHERE action_id <> '';
 CREATE INDEX IF NOT EXISTS agent_events_payload ON agent_events USING GIN (payload);
 
-CREATE TABLE IF NOT EXISTS blobs (
-    hash text PRIMARY KEY,
-    bytes bytea NOT NULL,
-    media_type text NOT NULL,
-    encrypted boolean NOT NULL,
-    created_at timestamptz NOT NULL
+-- Task authority chains. Approvals, capability grants and delegations are task facts, not
+-- instance facts: a decision issued through one instance is visible to every instance of the task.
+CREATE TABLE IF NOT EXISTS task_events (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL,
+    instance_id text NOT NULL DEFAULT '',
+    seq bigint NOT NULL,
+    kind text NOT NULL,
+    boundary text NOT NULL,
+    actor text NOT NULL,
+    principal text NOT NULL DEFAULT '',
+    call_id text NOT NULL DEFAULT '',
+    action_id text NOT NULL DEFAULT '',
+    occurred_at timestamptz NOT NULL,
+    checks jsonb NOT NULL DEFAULT '[]',
+    payload jsonb NOT NULL,
+    prev_hash text NOT NULL,
+    hash text NOT NULL,
+    UNIQUE (task_id, seq)
+);
+CREATE INDEX IF NOT EXISTS task_events_kind ON task_events (task_id, kind, seq);
+CREATE INDEX IF NOT EXISTS task_events_time ON task_events (occurred_at);
+CREATE INDEX IF NOT EXISTS task_events_instance ON task_events (instance_id) WHERE instance_id <> '';
+
+CREATE TABLE IF NOT EXISTS task_authority_states (
+    task_id text PRIMARY KEY,
+    project_id text NOT NULL,
+    version bigint NOT NULL,
+    state_hash text NOT NULL,
+    head_event text NOT NULL,
+    state jsonb NOT NULL,
+    updated_at timestamptz NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS segments (
+CREATE TABLE IF NOT EXISTS task_checkpoints (
+    id text PRIMARY KEY,
     project_id text NOT NULL,
-    id text NOT NULL,
+    task_id text NOT NULL,
+    from_seq bigint NOT NULL,
+    to_seq bigint NOT NULL,
+    merkle_root text NOT NULL,
+    signature text NOT NULL,
+    prev_hash text NOT NULL,
+    created_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_checkpoints_task ON task_checkpoints (task_id, to_seq DESC);
+
+-- Content is immutable and project-scoped. A reference records one boundary use; labels, task and
+-- instance ownership live there, never on the object, so retained content can be shared safely.
+CREATE TABLE IF NOT EXISTS content_objects (
+    project_id text NOT NULL,
+    hash text NOT NULL,
+    bytes bytea NOT NULL,
+    media_type text NOT NULL,
+    size bigint NOT NULL,
+    encrypted boolean NOT NULL,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (project_id, hash)
+);
+CREATE INDEX IF NOT EXISTS content_objects_created ON content_objects (project_id, created_at);
+
+CREATE TABLE IF NOT EXISTS content_refs (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    object_hash text NOT NULL,
     task_id text NOT NULL DEFAULT '',
     instance_id text NOT NULL DEFAULT '',
+    event_id text NOT NULL DEFAULT '',
+    role text NOT NULL DEFAULT '',
     media_type text NOT NULL,
-    bytes_ref text NOT NULL,
     size bigint NOT NULL,
     integrity text NOT NULL,
     confidentiality text NOT NULL,
-    source_event text NOT NULL,
-    created_at timestamptz NOT NULL,
-    PRIMARY KEY (project_id, id)
+    assurance text NOT NULL DEFAULT 'observed',
+    retention_class text NOT NULL DEFAULT 'task',
+    created_at timestamptz NOT NULL
 );
-CREATE INDEX IF NOT EXISTS segments_task ON segments (project_id, task_id, created_at);
-CREATE INDEX IF NOT EXISTS segments_instance ON segments (project_id, instance_id, created_at);
+CREATE INDEX IF NOT EXISTS content_refs_task ON content_refs (project_id, task_id, created_at);
+CREATE INDEX IF NOT EXISTS content_refs_instance ON content_refs (project_id, instance_id, created_at);
+CREATE INDEX IF NOT EXISTS content_refs_object ON content_refs (project_id, object_hash);
+CREATE INDEX IF NOT EXISTS content_refs_event ON content_refs (event_id) WHERE event_id <> '';
 
 CREATE TABLE IF NOT EXISTS lineage_edges (
     project_id text NOT NULL,
@@ -451,12 +508,13 @@ CREATE TABLE IF NOT EXISTS model_calls (
     response_store boolean NOT NULL DEFAULT false,
     response_deleted_at timestamptz,
     parent_call_id text NOT NULL DEFAULT '',
+    parent_source text NOT NULL DEFAULT '',
     previous_response_id text NOT NULL DEFAULT '',
     conversation_hash text NOT NULL DEFAULT '',
     history_prefix text NOT NULL DEFAULT '',
     definition_fingerprint text NOT NULL DEFAULT '',
-    request_segment text NOT NULL DEFAULT '',
-    response_segment text NOT NULL DEFAULT '',
+    request_content text NOT NULL DEFAULT '',
+    response_content text NOT NULL DEFAULT '',
     tool_call_ids jsonb NOT NULL DEFAULT '[]',
     event_count bigint NOT NULL DEFAULT 0,
     finding_count integer NOT NULL DEFAULT 0,
@@ -534,7 +592,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     name text NOT NULL DEFAULT '',
     kind text NOT NULL DEFAULT '',
     execution text NOT NULL DEFAULT 'client',
-    arguments_segment text NOT NULL DEFAULT '',
+    arguments_content text NOT NULL DEFAULT '',
     arguments_hash text NOT NULL DEFAULT '',
     target text NOT NULL DEFAULT '',
     sink text NOT NULL DEFAULT '',
@@ -568,7 +626,7 @@ CREATE TABLE IF NOT EXISTS tool_results (
     agent_instance_id text NOT NULL DEFAULT '',
     model_call_id text NOT NULL DEFAULT '',
     tool_call_id text NOT NULL DEFAULT '',
-    result_segment text NOT NULL DEFAULT '',
+    result_content text NOT NULL DEFAULT '',
     is_error boolean NOT NULL DEFAULT false,
     matched_tool_call_id text NOT NULL DEFAULT '',
     status text NOT NULL DEFAULT 'matched',
@@ -621,6 +679,32 @@ CREATE TABLE IF NOT EXISTS approvals (
 CREATE INDEX IF NOT EXISTS approvals_task ON approvals (task_id, created_at);
 CREATE INDEX IF NOT EXISTS approvals_invocation ON approvals (task_id, invocation_hash) WHERE invocation_hash <> '';
 
+CREATE TABLE IF NOT EXISTS capability_grants (
+    id text PRIMARY KEY,
+    project_id text NOT NULL,
+    task_id text NOT NULL,
+    instance_id text NOT NULL,
+    parent_instance_id text NOT NULL DEFAULT '',
+    capability text NOT NULL,
+    source text NOT NULL,
+    created_at timestamptz NOT NULL,
+    UNIQUE (task_id, instance_id, capability)
+);
+CREATE INDEX IF NOT EXISTS capability_grants_task ON capability_grants (task_id, created_at);
+CREATE INDEX IF NOT EXISTS capability_grants_instance ON capability_grants (instance_id);
+
+CREATE TABLE IF NOT EXISTS delegations (
+    task_id text NOT NULL,
+    child_instance text NOT NULL,
+    project_id text NOT NULL,
+    parent_instance text NOT NULL,
+    tool_call_id text NOT NULL DEFAULT '',
+    capabilities jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (task_id, child_instance)
+);
+CREATE INDEX IF NOT EXISTS delegations_parent ON delegations (task_id, parent_instance);
+
 CREATE TABLE IF NOT EXISTS findings (
     id text PRIMARY KEY,
     project_id text NOT NULL,
@@ -646,7 +730,7 @@ CREATE TABLE IF NOT EXISTS findings (
     invariant text NOT NULL DEFAULT '',
     transfer text NOT NULL DEFAULT '',
     control text NOT NULL DEFAULT '',
-    segments jsonb NOT NULL DEFAULT '[]',
+    content_refs jsonb NOT NULL DEFAULT '[]',
     created_at timestamptz NOT NULL,
     UNIQUE (instance_id, event_id, fingerprint)
 );
@@ -665,6 +749,7 @@ CREATE TABLE IF NOT EXISTS lineage_assignments (
     agent_instance_id text NOT NULL DEFAULT '',
     parent_instance_id text NOT NULL DEFAULT '',
     parent_call_id text NOT NULL DEFAULT '',
+    parent_source text NOT NULL DEFAULT '',
     origin text NOT NULL DEFAULT 'none',
     score double precision NOT NULL DEFAULT 0,
     unresolved boolean NOT NULL DEFAULT false,
@@ -703,7 +788,6 @@ CREATE TABLE IF NOT EXISTS decision_model_configs (
     kind text NOT NULL,
     endpoint text NOT NULL DEFAULT '',
     model text NOT NULL,
-    api_key text NOT NULL DEFAULT '',
     timeout_seconds integer NOT NULL DEFAULT 20,
     allow_private boolean NOT NULL DEFAULT false,
     use_raw boolean NOT NULL DEFAULT false,
@@ -755,6 +839,20 @@ CREATE TABLE IF NOT EXISTS quota_usage (
     reserved bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (project_id, day)
 );
+
+CREATE TABLE IF NOT EXISTS secrets (
+    id text PRIMARY KEY,
+    project_id text NOT NULL DEFAULT '',
+    kind text NOT NULL,
+    owner_id text NOT NULL,
+    sealed text NOT NULL,
+    version bigint NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    UNIQUE (kind, owner_id),
+    CONSTRAINT secrets_kind CHECK (kind IN ('channel_key','decision_model'))
+);
+CREATE INDEX IF NOT EXISTS secrets_project ON secrets (project_id);
 
 CREATE TABLE IF NOT EXISTS system_state (
     id integer PRIMARY KEY,

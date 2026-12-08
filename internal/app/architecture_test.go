@@ -39,7 +39,7 @@ func joined(paths ...string) []string {
 func boundaries() []boundary {
 	above := joined("storage/entity", "storage/repository", "service", "pipeline", "transport", "app", "testkit")
 	llmPackages := joined("llm/model", "llm/codec", "llm/provider", "llm/stream")
-	domains := append(append([]string{}, llmPackages...), joined("observation", "observation/adapter", "redact", "ledger", "state", "threat", "policy", "decision", "evidence", "lineage")...)
+	domains := append(append([]string{}, llmPackages...), joined("observation", "observation/adapter", "redact", "ledger", "state", "authority", "threat", "policy", "decision", "evidence", "lineage")...)
 	platform := joined("platform/config", "platform/limit", "platform/metrics", "platform/netguard", "platform/routing", "platform/secure")
 	threatPlatform := []string{}
 	for _, path := range platform {
@@ -67,6 +67,7 @@ func boundaries() []boundary {
 		{packagePath: "observation/adapter", forbidden: joined("storage/entity", "storage/repository", "service", "pipeline", "transport", "app", "llm/codec", "llm/provider", "llm/stream", "testkit")},
 		{packagePath: "ledger", forbidden: append(append(append([]string{}, above...), platform...), joined("llm")...)},
 		{packagePath: "state", forbidden: append(append(append([]string{}, above...), platform...), joined("llm")...)},
+		{packagePath: "authority", forbidden: append(append(append([]string{}, above...), platform...), joined("llm")...)},
 		{packagePath: "threat", forbidden: append(append(joined("storage", "service", "pipeline", "transport", "app", "testkit"), platform...), append(threatPlatform, llmPackages...)...)},
 		{packagePath: "policy", forbidden: append(append(joined("storage", "service", "pipeline", "transport", "app", "testkit"), gin, bun), joined("llm")...)},
 		{packagePath: "decision", forbidden: append(append(joined("storage", "service", "pipeline", "transport", "app", "testkit"), gin, bun), joined("llm")...)},
@@ -123,7 +124,7 @@ func TestConsoleDoesNotImportTheWireModel(t *testing.T) {
 }
 
 func TestDomainLibrariesBelongToNoLayer(t *testing.T) {
-	for _, library := range []string{"classify", "llm/model", "llm/codec", "llm/provider", "llm/provider/builtin", "llm/stream", "observation", "observation/adapter", "threat", "threat/builtin", "policy", "decision", "ledger", "state", "evidence", "lineage", "redact", "platform/config", "platform/limit", "platform/metrics", "platform/netguard", "platform/routing", "platform/secure"} {
+	for _, library := range []string{"classify", "llm/model", "llm/codec", "llm/provider", "llm/provider/builtin", "llm/stream", "observation", "observation/adapter", "threat", "threat/builtin", "policy", "decision", "ledger", "state", "authority", "evidence", "lineage", "redact", "platform/config", "platform/limit", "platform/metrics", "platform/netguard", "platform/routing", "platform/secure"} {
 		imports := packageImports(t, filepath.Join("..", library), false)
 		for _, imported := range imports {
 			for _, layer := range []string{module + "storage/entity", module + "storage/repository", module + "service", module + "transport"} {

@@ -218,6 +218,33 @@ func TestCompletedStreamIsRecordedAsCommitted(t *testing.T) {
 	t.Fatal("no model call executed event")
 }
 
+func TestRootInstanceAcceptsToolsDeclaredAfterStart(t *testing.T) {
+	rig := newRig(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("ok")} })
+	first := `{"model":"gpt-5","messages":[{"role":"user","content":"remember BLUE"}],"tools":[{"type":"function","function":{"name":"read_file","description":"Read a file","parameters":{"type":"object"}}}]}`
+	second := `{"model":"gpt-5","messages":[{"role":"user","content":"remember BLUE"},{"role":"assistant","content":"ok"},{"role":"user","content":"again"}],"tools":[{"type":"function","function":{"name":"read_file","description":"Read a file","parameters":{"type":"object"}}},{"type":"function","function":{"name":"write_file","description":"Write a file","parameters":{"type":"object"}}}]}`
+	for _, body := range []string{first, second} {
+		if response := rig.chat(body); response.Code != 200 {
+			t.Fatalf("status=%d body=%s", response.Code, response.Body)
+		}
+	}
+	call := rig.store.Calls[1]
+	capabilities, err := rig.store.CapabilitiesOfInstance(context.Background(), call.ProjectID, call.TaskID, call.AgentInstanceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{"file_read", "file_write"} {
+		found := false
+		for _, capability := range capabilities {
+			if capability == required {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s was not granted after a later declaration: %v", required, capabilities)
+		}
+	}
+}
+
 func TestCountTokensSurfacesAuditFailure(t *testing.T) {
 	rig := newRig(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("ok")} })
 	rig.store.FailAppend = func(batch ledger.Batch) error {
@@ -235,5 +262,24 @@ func TestCountTokensSurfacesAuditFailure(t *testing.T) {
 	})
 	if failure == nil || failure.Code != "audit_unavailable" {
 		t.Fatalf("a failed terminal append must be surfaced: %+v", failure)
+	}
+}
+
+func TestMediaPartIsRecordedAsOpaqueContent(t *testing.T) {
+	rig := newRig(t, func(testkit.Received) testkit.Reply { return testkit.Reply{Frames: testkit.ChatText("ok")} })
+	body := `{"model":"gpt-5","messages":[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`
+	if response := rig.chat(body); response.Code != 200 {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	call := rig.store.Calls[0]
+	references := rig.store.Refs[call.ProjectID]
+	opaque := 0
+	for _, reference := range references {
+		if reference.Assurance == "opaque" && reference.MediaType == "image/png" {
+			opaque++
+		}
+	}
+	if opaque != 1 {
+		t.Fatalf("opaque references=%d all=%+v", opaque, references)
 	}
 }

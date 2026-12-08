@@ -52,7 +52,7 @@ func (state *call) recordRequestToolResults() {
 	offset := min(state.offset, len(state.request.Items))
 	for index := offset; index < len(state.request.Items); index++ {
 		item := state.request.Items[index]
-		if item.Kind != model.ItemToolResult {
+		if item.Kind != model.ItemToolResult && item.Kind != model.ItemServerToolResult {
 			continue
 		}
 		content := ""
@@ -61,19 +61,29 @@ func (state *call) recordRequestToolResults() {
 				content += part.Text
 			}
 		}
+		if item.Kind == model.ItemServerToolResult {
+			content = serverToolContent(item)
+		}
 		segment, segmentRow, blob, hasContent := state.recorder.ToolResultContent(content)
 		state.recordToolResult(item.CallID, segment, segmentRow, blob, hasContent, item.IsError)
 	}
 }
 
-func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow ledger.Segment, blob ledger.Blob, hasContent, isError bool) {
+func serverToolContent(item model.Item) string {
+	if item.Server != nil && len(item.Server.Config) > 0 {
+		return string(item.Server.Config)
+	}
+	return ""
+}
+
+func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow ledger.ContentRef, blob ledger.ContentObject, hasContent, isError bool) {
 	if toolCallID == "" {
-		state.recorder.appendUnmatchedResult(resultSegment, isError)
+		state.recorder.appendUnmatchedResult(toolCallID, resultSegment, isError)
 		return
 	}
-	owner, err := state.pipeline.repository.ToolCallByToolCall(state.ctx, state.identity.Project.ID, state.taskID, toolCallID)
+	owner, err := state.pipeline.repository.OpenToolCallByToolCall(state.ctx, state.identity.Project.ID, state.taskID, toolCallID)
 	if err != nil {
-		state.recorder.appendUnmatchedResult(resultSegment, isError)
+		state.recorder.appendUnmatchedResult(toolCallID, resultSegment, isError)
 		return
 	}
 	eventID := ledger.NewID("evt")
@@ -83,7 +93,7 @@ func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow
 			Actor: ledger.ActorTool, Principal: state.principal, CallID: state.record.ID,
 			ActionID: owner.ID, At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
 			Payload: ledger.ToolResultObserved{
-				ActionID: owner.ID, ToolCallID: toolCallID, ResultSegment: resultSegment,
+				ActionID: owner.ID, ToolCallID: toolCallID, ResultContent: resultSegment,
 				IsError: isError, Matched: true,
 			},
 		},
@@ -105,8 +115,8 @@ func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow
 		segmentRow.ProjectID = owner.ProjectID
 		segmentRow.TaskID = owner.TaskID
 		segmentRow.InstanceID = owner.AgentInstanceID
-		batch.Segments = []ledger.Segment{segmentRow}
-		batch.Blobs = []ledger.Blob{blob}
+		batch.ContentRefs = []ledger.ContentRef{segmentRow}
+		batch.Objects = []ledger.ContentObject{blob}
 	}
 	ctx, cancel := persistenceContext()
 	defer cancel()
@@ -130,7 +140,7 @@ func (state *call) newToolResults() []policy.ToolResult {
 	results := []policy.ToolResult{}
 	for index := offset; index < len(state.request.Items); index++ {
 		item := &state.request.Items[index]
-		if item.Kind != model.ItemToolResult {
+		if item.Kind != model.ItemToolResult && item.Kind != model.ItemServerToolResult {
 			continue
 		}
 		text := ""
@@ -138,6 +148,9 @@ func (state *call) newToolResults() []policy.ToolResult {
 			if part.Text != "" {
 				text += part.Text
 			}
+		}
+		if item.Kind == model.ItemServerToolResult {
+			text = serverToolContent(*item)
 		}
 		if len(text) > maxPolicyResultBytes {
 			text = truncatePolicyText(text, maxPolicyResultBytes)
@@ -157,8 +170,8 @@ func (state *call) recordRequest(original *model.Request) {
 	stored := model.CloneRequest(original)
 	stored.Items = append([]model.Item(nil), original.Items[offset:]...)
 	payload, _ := json.Marshal(stored)
-	state.requestSegment = state.recorder.Segment(proposalID, payload, "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
-	state.record.RequestSegment = state.requestSegment
+	state.requestContent = state.recorder.ContentRef(proposalID, "request", payload, "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	state.record.RequestContent = state.requestContent
 	state.record.PreviousResponseID = original.PreviousResponseID
 	state.record.DefinitionFingerprint = state.definitionFingerprint
 	state.record.HistoryPrefix = state.historyPrefix
@@ -167,22 +180,23 @@ func (state *call) recordRequest(original *model.Request) {
 	state.record.ClientAgentID = state.nativeHints.AgentID
 	state.record.ClientParentAgentID = state.nativeHints.ParentAgentID
 	inputs := []ledger.Ref{}
-	if state.requestSegment != "" {
-		inputs = append(inputs, ledger.Ref{Segment: state.requestSegment, Role: "prompt"})
+	if state.requestContent != "" {
+		inputs = append(inputs, ledger.Ref{Content: state.requestContent, Role: "prompt"})
 	}
-	state.recorder.Propose(proposalID, state.requestSegment, inputs)
+	state.recorder.Propose(proposalID, state.requestContent, inputs)
 	state.recorder.ObserveRequest(original.Items, offset, state.callHits)
+	state.recorder.ObserveSystem(model.SystemText(original.System))
 	state.recorder.AssembleTools(original.Tools)
 }
 
 // appendUnmatchedResult records a result that names no known tool call on the current chain.
-func (recorder *Recorder) appendUnmatchedResult(resultSegment string, isError bool) {
+func (recorder *Recorder) appendUnmatchedResult(toolCallID, resultSegment string, isError bool) {
 	recorder.append(ledger.Draft{
 		ID: ledger.NewID("evt"), Kind: ledger.KindToolResultObserved, Boundary: ledger.BoundaryAction,
 		Actor: ledger.ActorTool, Principal: recorder.principal, CallID: recorder.call.ID,
 		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
 		Payload: ledger.ToolResultObserved{
-			ActionID: "", ToolCallID: "", ResultSegment: resultSegment, IsError: isError, Matched: false,
+			ActionID: "", ToolCallID: toolCallID, ResultContent: resultSegment, IsError: isError, Matched: false,
 		},
 	})
 }

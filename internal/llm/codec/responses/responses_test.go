@@ -327,7 +327,7 @@ func TestIncompleteFunctionCallIsTruncatedAtEOF(t *testing.T) {
 }
 
 func TestInstructionsAndInputItemsAreSent(t *testing.T) {
-	request := &model.Request{Model: "m", Instructions: "first", Items: []model.Item{
+	request := &model.Request{Model: "m", System: []model.Item{model.MessageItem(model.RoleSystem, "first")}, Items: []model.Item{
 		model.MessageItem(model.RoleSystem, "second"),
 		model.MessageItem(model.RoleUser, "hi"),
 	}}

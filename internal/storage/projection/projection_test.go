@@ -52,7 +52,7 @@ func TestApplyCallBuildsTheInterval(t *testing.T) {
 func TestEdgesLinkToolInputsToTheAction(t *testing.T) {
 	input := event(ledger.KindToolCallProposed, ledger.ActionProposed{ActionID: "act_tool", ActionType: ledger.ActionTool})
 	input.ActionID = "act_tool"
-	input.Inputs = []ledger.Ref{{Segment: "seg_1"}}
+	input.Inputs = []ledger.Ref{{Content: "seg_1"}}
 	edges := projection.Edges(input)
 	if len(edges) != 1 || edges[0].From != "seg_1" || edges[0].To != "act_tool" || edges[0].Relation != ledger.RelationUsedData {
 		t.Fatalf("edges=%+v", edges)

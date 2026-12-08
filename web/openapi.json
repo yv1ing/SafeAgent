@@ -1,6 +1,123 @@
 {
   "components": {
     "schemas": {
+      "AuthorityApproval": {
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "approver": {
+            "type": "string"
+          },
+          "execution_count": {
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "invocation_hash": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AuthorityCapability": {
+        "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "parent_instance_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AuthorityDelegation": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "child_instance": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "parent_instance": {
+            "type": "string"
+          },
+          "tool_call_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AuthorityState": {
+        "properties": {
+          "approvals": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AuthorityApproval"
+            },
+            "type": "object"
+          },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/AuthorityCapability"
+            },
+            "type": "array"
+          },
+          "delegations": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AuthorityDelegation"
+            },
+            "type": "object"
+          },
+          "head_event": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "ConsoleAPIError": {
         "properties": {
           "code": {
@@ -717,6 +834,9 @@
           "parent_call_id": {
             "type": "string"
           },
+          "parent_source": {
+            "type": "string"
+          },
           "previous_response_id": {
             "type": "string"
           },
@@ -838,6 +958,7 @@
           "losses",
           "attempts",
           "parent_call_id",
+          "parent_source",
           "previous_response_id",
           "created_at",
           "terminated_at"
@@ -1795,6 +1916,7 @@
           "confidence": {
             "type": "number"
           },
+          "content_refs": {},
           "control": {
             "type": "string"
           },
@@ -1823,7 +1945,6 @@
           "origin": {
             "type": "string"
           },
-          "segments": {},
           "severity": {
             "type": "string"
           },
@@ -1856,7 +1977,7 @@
           "event_id",
           "call_id",
           "evidence",
-          "segments",
+          "content_refs",
           "detector_version",
           "catalogue_version",
           "taxonomy_version",
@@ -2118,6 +2239,9 @@
           "parent_instance_id": {
             "type": "string"
           },
+          "parent_source": {
+            "type": "string"
+          },
           "reasons": {},
           "rule_version": {
             "type": "string"
@@ -2143,6 +2267,7 @@
           "agent_instance_id",
           "parent_instance_id",
           "parent_call_id",
+          "parent_source",
           "origin",
           "score",
           "unresolved",
@@ -3406,6 +3531,87 @@
         ],
         "type": "object"
       },
+      "ConsoleTaskContentRefContentView": {
+        "properties": {
+          "confidentiality": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "integrity": {
+            "type": "string"
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "opaque": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "media_type",
+          "integrity",
+          "confidentiality",
+          "content"
+        ],
+        "type": "object"
+      },
+      "ConsoleTaskContentRefView": {
+        "properties": {
+          "agent_instance_id": {
+            "type": "string"
+          },
+          "assurance": {
+            "type": "string"
+          },
+          "confidentiality": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "integrity": {
+            "type": "string"
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "object_hash": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "object_hash",
+          "task_id",
+          "agent_instance_id",
+          "event_id",
+          "role",
+          "media_type",
+          "size",
+          "integrity",
+          "confidentiality",
+          "assurance"
+        ],
+        "type": "object"
+      },
       "ConsoleTaskDetailView": {
         "properties": {
           "agents": {
@@ -3435,6 +3641,12 @@
           "calls": {
             "items": {
               "$ref": "#/components/schemas/ConsoleCallView"
+            },
+            "type": "array"
+          },
+          "content": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleTaskContentRefView"
             },
             "type": "array"
           },
@@ -3471,12 +3683,6 @@
             },
             "type": "array"
           },
-          "segments": {
-            "items": {
-              "$ref": "#/components/schemas/ConsoleTaskSegmentView"
-            },
-            "type": "array"
-          },
           "summary": {
             "$ref": "#/components/schemas/ConsoleTaskSummaryView"
           },
@@ -3506,7 +3712,7 @@
           "calls",
           "events",
           "findings",
-          "segments",
+          "content",
           "edges",
           "tool_calls",
           "tool_results",
@@ -3660,72 +3866,6 @@
         ],
         "type": "object"
       },
-      "ConsoleTaskSegmentContentView": {
-        "properties": {
-          "confidentiality": {
-            "type": "string"
-          },
-          "content": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "integrity": {
-            "type": "string"
-          },
-          "media_type": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "media_type",
-          "integrity",
-          "confidentiality",
-          "content"
-        ],
-        "type": "object"
-      },
-      "ConsoleTaskSegmentView": {
-        "properties": {
-          "agent_instance_id": {
-            "type": "string"
-          },
-          "confidentiality": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "integrity": {
-            "type": "string"
-          },
-          "media_type": {
-            "type": "string"
-          },
-          "size": {
-            "type": "integer"
-          },
-          "source_event": {
-            "type": "string"
-          },
-          "task_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "task_id",
-          "agent_instance_id",
-          "media_type",
-          "size",
-          "integrity",
-          "confidentiality",
-          "source_event"
-        ],
-        "type": "object"
-      },
       "ConsoleTaskSummaryView": {
         "properties": {
           "agent_count": {
@@ -3856,10 +3996,10 @@
           "agent_instance_id": {
             "type": "string"
           },
-          "arguments_hash": {
+          "arguments_content": {
             "type": "string"
           },
-          "arguments_segment": {
+          "arguments_hash": {
             "type": "string"
           },
           "created_at": {
@@ -3938,7 +4078,7 @@
           "name",
           "kind",
           "execution",
-          "arguments_segment",
+          "arguments_content",
           "arguments_hash",
           "target",
           "sink",
@@ -3974,7 +4114,7 @@
           "model_call_id": {
             "type": "string"
           },
-          "result_segment": {
+          "result_content": {
             "type": "string"
           },
           "status": {
@@ -4002,7 +4142,7 @@
           "agent_instance_id",
           "model_call_id",
           "tool_call_id",
-          "result_segment",
+          "result_content",
           "is_error",
           "matched_tool_call_id",
           "status",
@@ -4515,30 +4655,6 @@
         ],
         "type": "object"
       },
-      "EvidenceApproval": {
-        "properties": {
-          "approver": {
-            "type": "string"
-          },
-          "execution_count": {
-            "type": "integer"
-          },
-          "expires_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "invocation_hash": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
       "EvidenceBundle": {
         "properties": {
           "agent_instance_ids": {
@@ -4547,15 +4663,15 @@
             },
             "type": "array"
           },
-          "approvals": {
-            "items": {
-              "$ref": "#/components/schemas/EvidenceApproval"
-            },
-            "type": "array"
-          },
           "checkpoints": {
             "items": {
               "$ref": "#/components/schemas/EvidenceCheckpoint"
+            },
+            "type": "array"
+          },
+          "content": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceContentRef"
             },
             "type": "array"
           },
@@ -4577,15 +4693,24 @@
           "policy": {
             "$ref": "#/components/schemas/EvidencePolicy"
           },
-          "segments": {
-            "items": {
-              "$ref": "#/components/schemas/EvidenceSegment"
-            },
-            "type": "array"
-          },
           "states": {
             "items": {
               "$ref": "#/components/schemas/StateState"
+            },
+            "type": "array"
+          },
+          "task_authority": {
+            "$ref": "#/components/schemas/AuthorityState"
+          },
+          "task_checkpoints": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceCheckpoint"
+            },
+            "type": "array"
+          },
+          "task_events": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerEvent"
             },
             "type": "array"
           },
@@ -4619,8 +4744,38 @@
           "signature": {
             "type": "string"
           },
+          "task_id": {
+            "type": "string"
+          },
           "to_seq": {
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "EvidenceContentRef": {
+        "properties": {
+          "assurance": {
+            "type": "string"
+          },
+          "confidentiality": {
+            "type": "string"
+          },
+          "content": {
+            "format": "base64",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "integrity": {
+            "type": "string"
+          },
+          "media_type": {
+            "type": "string"
+          },
+          "object_hash": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -4654,27 +4809,6 @@
           "rules": {},
           "version": {
             "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "EvidenceSegment": {
-        "properties": {
-          "confidentiality": {
-            "type": "string"
-          },
-          "content": {
-            "format": "base64",
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "integrity": {
-            "type": "string"
-          },
-          "media_type": {
-            "type": "string"
           }
         },
         "type": "object"
@@ -4848,10 +4982,10 @@
       },
       "LedgerRef": {
         "properties": {
-          "role": {
+          "content": {
             "type": "string"
           },
-          "segment": {
+          "role": {
             "type": "string"
           }
         },
@@ -4875,30 +5009,6 @@
             "type": "string"
           },
           "type": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "StateApproval": {
-        "properties": {
-          "approver": {
-            "type": "string"
-          },
-          "execution_count": {
-            "type": "integer"
-          },
-          "expires_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "invocation_hash": {
-            "type": "string"
-          },
-          "state": {
             "type": "string"
           }
         },
@@ -4980,12 +5090,6 @@
           "agent_key_id": {
             "type": "string"
           },
-          "approvals": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/StateApproval"
-            },
-            "type": "object"
-          },
           "capabilities": {
             "items": {
               "$ref": "#/components/schemas/StateCapability"
@@ -4996,9 +5100,6 @@
             "type": "integer"
           },
           "coverage": {
-            "type": "number"
-          },
-          "coverage_threshold": {
             "type": "number"
           },
           "definition_id": {
@@ -8997,7 +9098,7 @@
         ]
       }
     },
-    "/console/api/projects/{project_id}/tasks/{task_id}/blast/{segment_id}": {
+    "/console/api/projects/{project_id}/tasks/{task_id}/blast/{content_id}": {
       "get": {
         "operationId": "getTaskBlast",
         "parameters": [
@@ -9019,7 +9120,7 @@
           },
           {
             "in": "path",
-            "name": "segment_id",
+            "name": "content_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -9135,6 +9236,67 @@
         "responses": {
           "204": {
             "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/console/api/projects/{project_id}/tasks/{task_id}/content/{content_id}": {
+      "get": {
+        "operationId": "getTaskContent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "content_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleTaskContentRefContentView"
+                }
+              }
+            },
+            "description": "OK"
           },
           "default": {
             "content": {
@@ -9342,67 +9504,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConsoleRedactionIndexView"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleAPIError"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "tags": [
-          "tasks"
-        ]
-      }
-    },
-    "/console/api/projects/{project_id}/tasks/{task_id}/segments/{segment_id}": {
-      "get": {
-        "operationId": "getTaskSegment",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "segment_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsoleTaskSegmentContentView"
                 }
               }
             },

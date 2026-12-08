@@ -33,7 +33,7 @@ cleanup_register cleanup
 
 send() {
   local client=$1 model=$2 key=$3 file=$4 body=$5
-  gateway_send "$client" "$model" "$key" "$file" "$body" false 60
+  gateway_send_retry 3 "$file" "$client" "$model" "$key" "$file" "$body" false 60
 }
 
 body() {
@@ -130,22 +130,22 @@ if [ -z "$redacted_call" ]; then
 else
   admin_detail=$(api_get "/projects/$SAFEAGENT_PROJECT/calls/$redacted_call")
   task_id=$(jq -r '.call.task_id // empty' <<<"$admin_detail")
-  segment_id=$(jq -r '[.events[] | select(.kind == "model.call.proposed") | .inputs[]] | first // empty' <<<"$admin_detail")
-  if [ -z "$task_id" ] || [ -z "$segment_id" ]; then
-    fail "the redacted call has no request segment to inspect"
+  content_id=$(jq -r '[.events[] | select(.kind == "model.call.proposed") | .inputs[]] | first // empty' <<<"$admin_detail")
+  if [ -z "$task_id" ] || [ -z "$content_id" ]; then
+    fail "the redacted call has no request content to inspect"
   else
-    admin_segment=$(api_get "/projects/$SAFEAGENT_PROJECT/tasks/$task_id/segments/$segment_id")
-    admin_text=$(jq -r '.content // empty' <<<"$admin_segment")
-    member_status=$(api_status "$user_jar" GET "/projects/$SAFEAGENT_PROJECT/tasks/$task_id/segments/$segment_id")
+    admin_content=$(api_get "/projects/$SAFEAGENT_PROJECT/tasks/$task_id/content/$content_id")
+    admin_text=$(jq -r '.content // empty' <<<"$admin_content")
+    member_status=$(api_status "$user_jar" GET "/projects/$SAFEAGENT_PROJECT/tasks/$task_id/content/$content_id")
     if [[ "$admin_text" == *"alice@example.com"* && "$member_status" = "403" ]]; then
-      pass "an administrator can read raw segment content and a member cannot"
+      pass "an administrator can read raw content reference body and a member cannot"
     else
-      fail "raw segment access is not administrator-only (member=$member_status)"
+      fail "raw content access is not administrator-only (member=$member_status)"
     fi
-    if api_get "/projects/$SAFEAGENT_PROJECT/operations?limit=50" | jq -e '[.items[].action] | index("readTaskSegment") != null' >/dev/null; then
-      pass "raw segment access is written to the operation log"
+    if api_get "/projects/$SAFEAGENT_PROJECT/operations?limit=50" | jq -e '[.items[].action] | index("readTaskContent") != null' >/dev/null; then
+      pass "raw content access is written to the operation log"
     else
-      fail "raw segment access was not written to the operation log"
+      fail "raw content access was not written to the operation log"
     fi
   fi
 fi

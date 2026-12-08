@@ -22,6 +22,7 @@ const (
 	DefaultStreamReviewBytes      = 8 << 10
 	DefaultCoverageThreshold      = 0.9
 	MaximumRetentionDays          = 3650
+	MaximumAuxiliaryRetentionDays = 90
 	MaximumOutputTokens           = 1 << 20
 	MaximumRequestsPerMinute      = 1_000_000
 	MaximumConcurrency            = 100_000
@@ -115,7 +116,7 @@ func (input ProjectInput) normalize() (ProjectInput, error) {
 	if input.RetentionDays < 1 || input.RetentionDays > MaximumRetentionDays {
 		return input, access.Invalid("invalid_retention_days")
 	}
-	if input.AuxiliaryRetentionDays != nil && (*input.AuxiliaryRetentionDays < 0 || *input.AuxiliaryRetentionDays > MaximumRetentionDays) {
+	if input.AuxiliaryRetentionDays != nil && (*input.AuxiliaryRetentionDays < 0 || *input.AuxiliaryRetentionDays > MaximumAuxiliaryRetentionDays) {
 		return input, access.Invalid("invalid_retention_days")
 	}
 	if input.RequestsPerMinute < 0 || input.RequestsPerMinute > MaximumRequestsPerMinute ||

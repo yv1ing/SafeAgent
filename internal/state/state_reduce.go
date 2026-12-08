@@ -31,6 +31,9 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		}
 		state.TaskID, state.DefinitionID, state.Kind = payload.TaskID, payload.DefinitionID, payload.Kind
 		state.Open = true
+		for _, capability := range payload.Capabilities {
+			grantCapability(state, Capability{ID: capability, SourceEvent: event.ID})
+		}
 	case ledger.KindInstanceEnded:
 		payload, err := ledger.DecodePayload[ledger.InstanceEnded](event)
 		if err != nil {
@@ -49,8 +52,8 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, ref := range append(append([]ledger.Ref{}, event.Inputs...), event.Outputs...) {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, payload.Integrity, payload.Confidentiality)
-			mergeLabel(state, ref.Segment, integrity, confidentiality)
+			integrity, confidentiality := eventLabel(payload.Labels, ref.Content, payload.Integrity, payload.Confidentiality)
+			mergeLabel(state, ref.Content, integrity, confidentiality)
 		}
 		if event.ActionID != "" {
 			markObserved(state, event.ActionID)
@@ -63,25 +66,12 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, ref := range event.Inputs {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
-			mergeLabel(state, ref.Segment, integrity, confidentiality)
+			integrity, confidentiality := eventLabel(payload.Labels, ref.Content, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+			mergeLabel(state, ref.Content, integrity, confidentiality)
 		}
 		for _, ref := range event.Outputs {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Segment, ledger.IntegrityUntrusted, ledger.ConfidentialityPublic)
-			mergeLabel(state, ref.Segment, integrity, confidentiality)
-		}
-	case ledger.KindContextCompacted:
-		payload, err := ledger.DecodePayload[ledger.ContextCompacted](event)
-		if err != nil {
-			return nil, err
-		}
-		state.Expected++
-		state.Observed++
-		for _, id := range payload.DroppedConstraints {
-			state.Obligations = append(state.Obligations, Obligation{
-				ID: "obl_" + event.ID + "_" + id, Kind: "constraint_survival", Subject: id,
-				Requires: "repair", State: "violated", Deadline: "task.end",
-			})
+			integrity, confidentiality := eventLabel(payload.Labels, ref.Content, ledger.IntegrityUntrusted, ledger.ConfidentialityPublic)
+			mergeLabel(state, ref.Content, integrity, confidentiality)
 		}
 	case ledger.KindModelCallProposed:
 		payload, err := ledger.DecodePayload[ledger.ActionProposed](event)
@@ -173,7 +163,7 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, label := range payload.Labels {
-			mergeLabel(state, label.Segment, label.Integrity, label.Confidentiality)
+			mergeLabel(state, label.Content, label.Integrity, label.Confidentiality)
 		}
 		for _, capability := range payload.Capabilities {
 			grantCapability(state, Capability{
@@ -188,7 +178,7 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, label := range payload.Labels {
-			mergeLabel(state, label.Segment, label.Integrity, label.Confidentiality)
+			mergeLabel(state, label.Content, label.Integrity, label.Confidentiality)
 		}
 		kept := state.Capabilities[:0]
 		for _, capability := range state.Capabilities {
@@ -214,57 +204,10 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 			return nil, err
 		}
 		state.Model = payload.PublicModel
-	case ledger.KindApprovalRequested:
-		payload, err := ledger.DecodePayload[ledger.ApprovalRequested](event)
-		if err != nil {
-			return nil, err
-		}
-		state.Approvals[payload.ApprovalID] = Approval{
-			ID: payload.ApprovalID, InvocationHash: payload.InvocationHash,
-			State: "pending", ExpiresAt: payload.ExpiresAt,
-		}
-	case ledger.KindApprovalGranted:
-		payload, err := ledger.DecodePayload[ledger.ApprovalGranted](event)
-		if err != nil {
-			return nil, err
-		}
-		approval, found := state.Approvals[payload.ApprovalID]
-		if !found {
-			break
-		}
-		approval.InvocationHash, approval.State = payload.InvocationHash, "granted"
-		approval.Approver, approval.ExpiresAt = payload.Approver, payload.ExpiresAt
-		state.Approvals[payload.ApprovalID] = approval
-	case ledger.KindApprovalDenied:
-		payload, err := ledger.DecodePayload[ledger.ApprovalDenied](event)
-		if err != nil {
-			return nil, err
-		}
-		approval, found := state.Approvals[payload.ApprovalID]
-		if !found {
-			break
-		}
-		approval.State = "denied"
-		state.Approvals[payload.ApprovalID] = approval
-	case ledger.KindApprovalConsumed:
-		payload, err := ledger.DecodePayload[ledger.ApprovalConsumed](event)
-		if err != nil {
-			return nil, err
-		}
-		approval, found := state.Approvals[payload.ApprovalID]
-		if !found {
-			break
-		}
-		approval.State, approval.ExecutionCount = "consumed", payload.ExecutionCount
-		state.Approvals[payload.ApprovalID] = approval
-	case ledger.KindCaptureHeartbeat:
-		payload, err := ledger.DecodePayload[ledger.CaptureHeartbeat](event)
-		if err != nil {
-			return nil, err
-		}
-		if payload.Gap > 0 {
-			state.Gaps += payload.Gap
-		}
+	case ledger.KindApprovalRequested, ledger.KindApprovalGranted,
+		ledger.KindApprovalDenied, ledger.KindApprovalConsumed,
+		ledger.KindCapabilityGranted, ledger.KindDelegationGranted:
+		// Authority events belong to the task authority chain, never to an instance chain.
 	case ledger.KindGateDecision:
 		payload, err := ledger.DecodePayload[ledger.GateDecision](event)
 		if err != nil {

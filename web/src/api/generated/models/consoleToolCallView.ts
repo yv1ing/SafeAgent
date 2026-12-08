@@ -9,8 +9,8 @@ import type { ConsoleToolCallViewExecution } from './consoleToolCallViewExecutio
 
 export interface ConsoleToolCallView {
   agent_instance_id: string;
+  arguments_content: string;
   arguments_hash: string;
-  arguments_segment: string;
   created_at: string;
   delegation_instance_id: string;
   ended_at: string;

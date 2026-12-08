@@ -9,34 +9,52 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 )
 
-func (recorder *Recorder) segment(eventID string, content []byte, mediaType, integrity, confidentiality string) string {
+func (recorder *Recorder) recordContent(eventID, role string, content []byte, mediaType, integrity, confidentiality string) string {
 	if len(content) == 0 {
 		return ""
 	}
-	id := ledger.ContentHash(content)
+	hash := ledger.ContentHash(content)
+	id := ledger.NewID("cnt")
+	now := time.Now().UTC()
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
-	if existing, found := recorder.segments[id]; found {
-		if integrityRank(integrity) > integrityRank(existing.Integrity) {
-			existing.Integrity = integrity
+	if _, found := recorder.objects[hash]; !found {
+		recorder.objects[hash] = ledger.ContentObject{
+			ProjectID: recorder.call.ProjectID, Hash: hash, Bytes: content,
+			MediaType: mediaType, Size: int64(len(content)), CreatedAt: now,
 		}
-		if confidentialityRank(confidentiality) > confidentialityRank(existing.Confidentiality) {
-			existing.Confidentiality = confidentiality
-		}
-		recorder.segments[id] = existing
-		return id
 	}
-	recorder.segments[id] = ledger.Segment{
-		ID: id, ProjectID: recorder.call.ProjectID, TaskID: recorder.taskID, InstanceID: recorder.instanceID,
-		MediaType: mediaType, BytesRef: id, Size: int64(len(content)),
-		Integrity: integrity, Confidentiality: confidentiality, SourceEvent: eventID, CreatedAt: time.Now().UTC(),
+	recorder.refs[id] = ledger.ContentRef{
+		ID: id, ProjectID: recorder.call.ProjectID, ObjectHash: hash,
+		TaskID: recorder.taskID, InstanceID: recorder.instanceID, EventID: eventID, Role: role,
+		MediaType: mediaType, Size: int64(len(content)),
+		Integrity: integrity, Confidentiality: confidentiality,
+		Assurance: "observed", RetentionClass: "task", CreatedAt: now,
 	}
-	recorder.blobs[id] = ledger.Blob{Hash: id, Bytes: content, MediaType: mediaType, CreatedAt: time.Now().UTC()}
 	return id
 }
 
-func (recorder *Recorder) Segment(eventID string, content []byte, mediaType, integrity, confidentiality string) string {
-	return recorder.segment(eventID, content, mediaType, integrity, confidentiality)
+func (recorder *Recorder) ContentRef(eventID, role string, content []byte, mediaType, integrity, confidentiality string) string {
+	return recorder.recordContent(eventID, role, content, mediaType, integrity, confidentiality)
+}
+
+// OpaqueRef records content the gateway cannot extract as text, such as an image or a provider-native
+// object. It has no object bytes but still carries the boundary, origin and labels.
+func (recorder *Recorder) OpaqueRef(eventID, role, mediaType, integrity, confidentiality string) string {
+	if mediaType == "" {
+		mediaType = "application/octet-stream"
+	}
+	id := ledger.NewID("cnt")
+	now := time.Now().UTC()
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	recorder.refs[id] = ledger.ContentRef{
+		ID: id, ProjectID: recorder.call.ProjectID, TaskID: recorder.taskID,
+		InstanceID: recorder.instanceID, EventID: eventID, Role: role, MediaType: mediaType,
+		Integrity: integrity, Confidentiality: confidentiality,
+		Assurance: "opaque", RetentionClass: "task", CreatedAt: now,
+	}
+	return id
 }
 
 func (recorder *Recorder) toolAction(toolCallID string) string {
@@ -66,9 +84,9 @@ func boundaryForGate(gate string) ledger.Boundary {
 
 func labelsForItem(item model.Item) (string, string) {
 	switch item.Kind {
-	case model.ItemToolResult:
+	case model.ItemToolResult, model.ItemServerToolResult:
 		return ledger.IntegrityUntrusted, ledger.ConfidentialityPrivate
-	case model.ItemToolCall:
+	case model.ItemToolCall, model.ItemServerToolCall:
 		return ledger.IntegrityTrusted, ledger.ConfidentialityPublic
 	}
 	switch item.Role {
@@ -154,7 +172,7 @@ func (recorder *Recorder) usedSegments(arguments, target string) []string {
 	return used
 }
 
-func containsSegment(values []string, value string) bool {
+func containsContent(values []string, value string) bool {
 	for _, candidate := range values {
 		if candidate == value {
 			return true
@@ -181,10 +199,10 @@ func (recorder *Recorder) markObserved(segment string) {
 	recorder.observed = append(recorder.observed, segment)
 }
 
-func segmentIDs(refs []ledger.Ref) []string {
+func contentIDs(refs []ledger.Ref) []string {
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
-		ids = append(ids, ref.Segment)
+		ids = append(ids, ref.Content)
 	}
 	return ids
 }

@@ -165,16 +165,16 @@ type Target struct {
 }
 
 type ToolCall struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Kind         string   `json:"kind"`
-	Arguments    Value    `json:"arguments"`
-	Input        any      `json:"input,omitempty"`
-	InputShown   any      `json:"input_shown,omitempty"`
-	Target       Target   `json:"target,omitempty"`
-	TargetShown  Target   `json:"target_shown,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	Sink         Sink     `json:"sink"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Kind        string   `json:"kind"`
+	Arguments   Value    `json:"arguments"`
+	Input       any      `json:"input,omitempty"`
+	InputShown  any      `json:"input_shown,omitempty"`
+	Target      Target   `json:"target,omitempty"`
+	TargetShown Target   `json:"target_shown,omitempty"`
+	Effects     []string `json:"effects,omitempty"`
+	Sink        Sink     `json:"sink"`
 }
 
 type ToolResult struct {

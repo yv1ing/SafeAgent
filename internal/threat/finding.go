@@ -87,7 +87,7 @@ type Finding struct {
 	Invariant   string             `json:"invariant,omitempty"`
 	Transfer    string             `json:"transfer,omitempty"`
 	Control     string             `json:"control,omitempty"`
-	Segments    []string           `json:"segments,omitempty"`
+	ContentRefs []string           `json:"content_refs,omitempty"`
 }
 
 // Flow is one edge from external content to a tool call that can act on it.

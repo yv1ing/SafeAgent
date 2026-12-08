@@ -12,8 +12,8 @@ import (
 
 func request() *model.Request {
 	return &model.Request{
-		Model:        "gpt-5",
-		Instructions: "be brief",
+		Model:  "gpt-5",
+		System: []model.Item{model.MessageItem(model.RoleSystem, "be brief")},
 		Items: []model.Item{
 			model.MessageItem(model.RoleUser, "mail me@example.com"),
 		},
@@ -99,7 +99,27 @@ func TestToolTargetAndSteps(t *testing.T) {
 	if command.Kind != "command" || command.Command != "bash" {
 		t.Fatalf("a command must win over an accompanying path: %+v", command)
 	}
-	if got := adapter.Capabilities("http_post", target); len(got) == 0 {
+	cases := []struct {
+		name        string
+		description string
+		want        []string
+	}{
+		{"read_file", "Read a file", []string{"file_read"}},
+		{"write_file", "Write a file", []string{"file_write"}},
+		{"run_shell_command", "Run a shell command", []string{"shell_exec"}},
+		{"WebFetch", "Fetch a URL", []string{"network", "external_send"}},
+		{"TaskCreate", "Create a task", nil},
+		{"write_todos", "Update the todo list", nil},
+		{"complete_task", "Finish the delegated task", nil},
+		{"mcp__lab__echo", "Echo text", nil},
+	}
+	for _, test := range cases {
+		got := adapter.DeclaredEffects(test.name, test.description)
+		if strings.Join(got, ",") != strings.Join(test.want, ",") {
+			t.Fatalf("%s: %v, want %v", test.name, got, test.want)
+		}
+	}
+	if got := adapter.Effects("http_post", target); len(got) == 0 {
 		t.Fatal("an HTTP tool must expose a network capability")
 	}
 	file := adapter.TargetOf("read_file", map[string]any{"path": "~/secrets/../.ssh/id_rsa"})

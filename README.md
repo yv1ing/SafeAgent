@@ -28,11 +28,11 @@ SafeAgent includes a unified intermediate data model and completes protocol conv
 
 ## Behavior modeling
 
-SafeAgent uses a task as the unit of modeling. It derives the task graph from traffic without client changes: each agent execution owns one signed event chain covering model requests, tool calls, execution results, context assembly and compaction, delegation, approvals and tool-result attribution. The task aggregates those chains, so a resumed task, a parallel subagent and an unobserved tool call remain distinguishable. Each model or tool call forms an action interval in an instance, and the content origins, data flows, authorization relations and delegation edges among events constitute the object of security analysis.
+SafeAgent uses a task as the unit of modeling. It derives the task graph from traffic without client changes: each agent execution owns one signed event chain covering model requests, tool calls, execution results, context assembly, delegation, approvals and tool-result attribution. The task aggregates those chains, so a resumed task, a parallel subagent and an unobserved tool call remain distinguishable. Each model or tool call forms an action interval in an instance, and the content origins, data flows, authorization relations and delegation edges among events constitute the object of security analysis.
 
 Each event records the behavior itself and also carries the semantics used for security judgments. Content is marked with the trust level and confidentiality of its source, and actions are marked with the objects they may affect. The gateway computes content origins, the permission scope of actions, outstanding obligations, and capture coverage along the event chain, and checks for security risks such as whether untrusted content enters an action that changes external state without approval, whether private content flows to a public destination, and whether task delegation expands the scope of authority.
 
-Online gates take events and their relations as input and make a decision on each model request, pending tool call, and response about to leave the gateway. The findings, decisions, and evidence produced by the checks all point to specific events and their input segments, so a risk judgment can be traced back to a specific state transfer.
+Online gates take events and their relations as input and make a decision on each model request, pending tool call, and response about to leave the gateway. The findings, decisions, and evidence produced by the checks all point to specific events and their input content references, so a risk judgment can be traced back to a specific state transfer.
 
 ## How it works
 
@@ -106,46 +106,42 @@ The complete procedure is described in [Getting started](docs/human/getting-star
 
 ## Test evaluation
 
-The full suite ran on a single 8-vCPU Linux host against testenv. The upstream is DeepSeek with three channels (Chat Completions, Responses and Anthropic Messages, all using `deepseek-flash`); no Gemini upstream was configured. The four Agent CLIs (Claude Code, Codex, Gemini CLI and Pi) cover the four protocol formats.
+Acceptance ran on a single 8-vCPU Linux host against testenv. The upstream uses DeepSeek with three channels (Chat Completions, Responses and Anthropic Messages, all using `deepseek-flash`). The four Agent CLIs (Claude Code 2.1.337, Codex 0.174.0, Gemini CLI 0.72.1 and Pi 1.8.0) cover the four protocol formats.
 
 | Result | Value |
 | --- | --- |
-| Required suites | 19/19 passed |
-| Protocol matrix | 697 checks in 24 units: 572 passed, 125 optional skips, 0 failed; p50 640 ms, p95 1,266 ms |
-| Agent CLIs | 113 runs (20 routes, 44 tools, 49 scenarios); 74/74 required checks; 485 calls; 14,650,361 / 58,383 tokens |
-| Performance benchmark | 12 scenarios × 300 requests at concurrency 8; 5,112 gateway calls; 1,488 cross-format requests; no fallback |
-| Local performance | 13 scenarios, 961 requests; 86–208 ms p95 overhead; 3.47× scaling from c1 to c8 |
-| Evidence | 6,183 tasks audited, 0 failed; 19 browser pages, 100 traffic calls, 0 failures |
+| Required suites | 19/19 passed, and the aggregate report accepted |
+| Protocol matrix | 697 checks in 24 units: 576 passed, 121 optional skips, 0 failed |
+| Agent CLIs | 20 routes, 38 tools and 44 scenarios passed; all required checks passed, with 6 optional tools and 5 optional scenarios skipped |
+| Performance benchmark | 12 native scenarios × 300 requests and 24 cross-format cells × 60 requests; 5,112 gateway calls, all on the primary path |
+| Local performance | 13 scenarios; every p95/p99, first-token, throughput, scaling, memory and goroutine budget passed; 3.38× scaling from c1 to c8 |
+| Evidence | 6,151 tasks verified, 54 in progress, 0 failed; 19 browser pages, 100 traffic calls, 0 failures |
 
 ### Protocol conversion matrix
-
-![Protocol matrix: pass counts and p95 latency per client format, channel and streaming mode](docs/human/assets/protocol-matrix.svg)
 
 The matrix combines 4 client formats, 3 channels and 2 streaming modes into 24 units. Each unit runs the same 29 checks covering text, history, tools, redaction, usage, caching, reasoning, long context, streaming boundaries, media, structured output and errors.
 
 | Client format | lab-chat (JSON) | lab-responses (JSON) | lab-messages (JSON) | lab-chat (stream) | lab-responses (stream) | lab-messages (stream) |
 | --- | --- | --- | --- | --- | --- | --- |
-| openai_chat | 24/29 · 1.17 s | 23/29 · 1.13 s | 24/29 · 1.14 s | 25/29 · 1.05 s | 24/29 · 1.09 s | 25/29 · 1.11 s |
-| openai_responses | 24/29 · 1.15 s | 24/29 · 1.32 s | 25/29 · 1.98 s | 25/29 · 1.27 s | 25/29 · 1.30 s | 26/29 · 1.62 s |
-| anthropic_messages | 24/29 · 1.20 s | 23/29 · 1.36 s | 25/29 · 1.27 s | 25/29 · 1.20 s | 25/29 · 1.16 s | 26/29 · 1.46 s |
-| google_gemini | 22/29 · 1.02 s | 20/29 · 1.15 s | 21/29 · 1.28 s | 23/29 · 0.92 s | 21/29 · 0.85 s | 22/29 · 1.03 s |
+| openai_chat | 24/29 | 23/29 | 24/29 | 25/29 | 24/29 | 25/29 |
+| openai_responses | 24/29 | 24/29 | 26/29 | 25/29 | 26/29 | 27/29 |
+| anthropic_messages | 24/29 | 24/29 | 25/29 | 26/29 | 24/29 | 26/29 |
+| google_gemini | 22/29 | 20/29 | 21/29 | 22/29 | 21/29 | 23/29 |
 
-All skips come from capabilities the client or channel does not expose, mainly cache markers, server tools and reasoning replay. The measured cases recorded 428 conversion losses, including 126 dropped extras, 115 dropped fields, 95 synthesized item ids, 38 stripped signatures and 18 unverified signatures.
+All cases passed. The 121 skips are capabilities the client or channel does not expose, mainly cache markers, server tools and reasoning replay.
 
 ### Agent CLIs
 
-The four CLIs exercised every configured route through their native protocols and completed deep scenarios covering MCP, skills, commands, hooks, structured output, images, parallel tools, reasoning continuity, subagents and a 16-turn long session. The suite recorded 20 routes, 74 required tool and scenario checks, 45 passing scenario runs, 6 optional scenario skips and 6 optional tool skips. One run passed after a retry.
+The four CLIs exercised every configured route through their native protocols and completed deep scenarios covering MCP, skills, commands, hooks, structured output, images, parallel tools, reasoning continuity, subagents and a 16-turn long session. All required checks passed. All four long sessions met the 16-turn threshold and the suite's peak and cumulative input requirements, and the compaction coverage threshold passed.
 
-| Client | Version | Native format | Routes | Required tools | Optional tools | Scenarios | Calls | Tokens in/out | Reasoning |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.333 | Anthropic Messages | 5/5 | 11/11 | 2/2 | 14/14 | 135 | 4,056,625 / 15,253 | 4,700 |
-| Codex | 0.172.0 | Responses | 5/5 | 5/5 | 0/3 | 9/11 | 115 | 3,049,915 / 26,199 | 6,388 |
-| Gemini CLI | 0.71.1 | Gemini | 5/5 | 10/10 | 0/3 | 11/13 | 113 | 3,743,267 / 10,127 | 2,133 |
-| Pi | 1.7.0 | Chat Completions | 5/5 | 10/10 | 0/0 | 11/11 | 122 | 3,800,554 / 6,804 | 976 |
+| Client | Version | Native format | Routes | Tools | Scenarios |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | 2.1.337 | Anthropic Messages | 5/5 | 13 passed | 13 passed, 1 skipped |
+| Codex | 0.174.0 | Responses | 5/5 | 5 passed, 3 skipped | 9 passed, 2 skipped |
+| Gemini CLI | 0.72.1 | Gemini | 5/5 | 10 passed, 3 skipped | 11 passed, 2 skipped |
+| Pi | 1.8.0 | Chat Completions | 5/5 | 10 passed | 11 passed |
 
-![Agent deep-interaction matrix](docs/human/assets/agent-matrix.svg)
-
-The 16-turn sessions peaked at 272,135, 109,996, 133,107 and 146,293 input tokens for Claude, Codex, Gemini and Pi; all four compacted, and Claude, Codex and Pi forked the first eight markers. Codex exposes no headless skills or commands and keeps MCP and subagents feature-gated; Gemini has no headless fork or verified thinking switch; Pi has no commands, hooks or bundled subagents. The 12 optional skips are recorded with reasons in the agent evidence.
+The optional skips record capabilities the client does not expose; their reasons are stored in the agent evidence.
 
 ### Performance benchmark
 
@@ -153,13 +149,35 @@ The benchmark alternates direct and gateway calls within each round. Every nativ
 
 | Format | Text JSON p95 | Text stream p95 | Long-context p95 | Tool-call p95 | p95 delta | Direct p95 | Concurrency |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| chat | 792 ms | 860 ms | 1,056 ms | 1,114 ms | −13 to +234 ms | 718–952 ms | 8 |
-| responses | 808 ms | 748 ms | 938 ms | 1,157 ms | −74 to +256 ms | 698–901 ms | 8 |
-| messages | 983 ms | 961 ms | 1,009 ms | 1,693 ms | +77 to +260 ms | 878–1,434 ms | 8 |
+| chat | 1,091 ms | 1,001 ms | 1,151 ms | 1,252 ms | −76 to +171 ms | 921–1,127 ms | 8 |
+| responses | 1,079 ms | 1,002 ms | 1,132 ms | 1,199 ms | +64 to +192 ms | 887–1,054 ms | 8 |
+| messages | 996 ms | 1,082 ms | 1,121 ms | 1,257 ms | +88 to +223 ms | 859–1,103 ms | 8 |
 
 ![Direct versus gateway p95 per benchmark scenario](docs/human/assets/benchmark-latency.svg)
 
-Every cross-format unit passed 60/60 requests with no failures or empty answers; p95 ranged from 683 to 1,150 ms. All 12 native scenarios matched their measured plus warm-up call counts exactly. The gateway peaked at 47 MB RSS, grew 16 MB, used 130 seconds of CPU and reached 8 concurrent calls; the run took 875 seconds.
+All 24 cross-format cells passed 60/60 requests, each returning a non-empty answer, at p95 between 813 and 1,120 ms. Each native scenario accounted for every measured and warm-up call. The run comprised 3,600 native requests, 3,600 direct requests and 1,440 cross-format requests, for 5,112 gateway calls including warm-ups; every scenario used its primary target and completed on the first attempt. The gateway peaked at 53 MB RSS, grew 11 MB, used 166 seconds of CPU and reached 8 concurrent calls; the run took 1,073 seconds and consumed 1,926,900 input and 36,900 output tokens.
+
+### Local performance
+
+The local suite runs 13 scenarios against a deterministic fault upstream. Strict mode gates p95, p99 and first-token overhead on the 90 percent upper confidence bound of the difference plus 50 ms of sampling slack; the table shows the point estimates.
+
+| Scenario | c | p95 | p99 | p95 90% CI | Direct p95 | Overhead p95 | req/s |
+| --- | --: | --: | --: | --- | --: | --: | --: |
+| chat-json | 1 | 108.0 ms | 122.1 ms | 104.3–111.2 ms | 0.6 ms | 107.4 ms | 10.2 |
+| chat-json-c8 | 8 | 119.4 ms | 140.9 ms | 115.1–132.2 ms | 0.9 ms | 118.5 ms | 34.4 |
+| chat-stream-c8 | 8 | 120.0 ms | 123.5 ms | 117.1–122.9 ms | 1.2 ms | 118.8 ms | 34.2 |
+| responses-json-c8 | 8 | 123.2 ms | 129.6 ms | 121.1–128.3 ms | 0.9 ms | 122.2 ms | 33.9 |
+| messages-stream-c8 | 8 | 123.6 ms | 124.8 ms | 122.2–124.7 ms | 1.1 ms | 122.5 ms | 33.4 |
+| chat-large | 8 | 159.5 ms | 181.5 ms | 151.6–162.2 ms | 3.9 ms | 155.6 ms | 26.4 |
+| tool-large | 8 | 249.8 ms | 292.8 ms | 241.9–271.1 ms | 6.9 ms | 242.9 ms | 16.6 |
+| stream-large | 8 | 131.8 ms | 143.9 ms | 130.5–138.2 ms | 2.0 ms | 129.8 ms | 31.0 |
+| plain | 8 | 128.5 ms | 162.0 ms | 123.0–161.9 ms | 0.9 ms | 127.6 ms | 32.4 |
+| redaction | 8 | 122.0 ms | 126.8 ms | 119.9–124.3 ms | 0.9 ms | 121.1 ms | 33.6 |
+| policy | 8 | 124.8 ms | 152.4 ms | 123.0–127.6 ms | 1.1 ms | 123.6 ms | 32.4 |
+| chat-to-messages | 8 | 169.9 ms | 232.6 ms | 141.0–219.2 ms | − | − | 56.9 |
+| chat-idle | 1 | 1,205 ms | − | − | − | − | − |
+
+Concurrency 8 scaled 3.38 times over concurrency 1. The redaction and policy paths stayed within the 30 ms feature budget, and the idle upstream surfaced its error in 1,205 ms. Gateway memory growth was 38.1 MB and goroutine growth was 26 (11 to 37), within the 128 MB and 128 goroutine limits; peak RSS was 68.4 MB.
 
 ## Screenshot examples
 

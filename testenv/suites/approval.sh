@@ -147,11 +147,12 @@ grant_session() {
   fi
   local events
   events=$(task_detail "$task")
-  if jq -e '[.events[] | select(.kind == "approval.consumed")] | length == 1' <<<"$events" >/dev/null &&
+  if jq -e '[.events[] | select(.kind == "approval.granted")] | length == 1' <<<"$events" >/dev/null &&
+    jq -e '[.events[] | select(.kind == "approval.consumed")] | length == 1' <<<"$events" >/dev/null &&
     jq -e '[.events[] | select(.kind == "tool.call.authorized")] | length >= 1' <<<"$events" >/dev/null; then
-    pass "the task records approval consumption and authorization"
+    pass "the task authority chain records the grant and its single consumption"
   else
-    fail "the task lacks approval consumption or authorization"
+    fail "the task lacks the authority grant, consumption or authorization"
   fi
   http=$(gateway_send chat "$side_route" "$key" "$LAB_RUNTIME/approval/grant-replay.json" "$side_body" false 60 -H "X-Claude-Code-Session-Id: $session")
   if [ "$http" = "403" ] && jq -e '.error.code == "approval_required"' "$LAB_RUNTIME/approval/grant-replay.json" >/dev/null; then

@@ -43,6 +43,7 @@ export interface ConsoleCallView {
   outcome?: ConsoleCallViewOutcome;
   output_tokens: number;
   parent_call_id: string;
+  parent_source: string;
   previous_response_id: string;
   public_model: string;
   purpose: ConsoleCallViewPurpose;

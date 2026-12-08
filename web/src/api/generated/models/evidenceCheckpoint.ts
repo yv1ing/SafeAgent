@@ -14,5 +14,6 @@ export interface EvidenceCheckpoint {
   merkle_root?: string;
   prev_hash?: string;
   signature?: string;
+  task_id?: string;
   to_seq?: number;
 }

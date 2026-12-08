@@ -1,6 +1,9 @@
 package model
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Item is one message, reasoning block, tool invocation, tool result or provider-native object.
 // Items carry a stable ordinal so concurrent stream items keep their original order. A message
@@ -48,7 +51,7 @@ type Part struct {
 type Request struct {
 	Source               Format             `json:"source,omitempty"`
 	Model                string             `json:"model"`
-	Instructions         string             `json:"instructions,omitempty"`
+	System               []Item             `json:"system,omitempty"`
 	Items                []Item             `json:"items"`
 	Tools                []Tool             `json:"tools,omitempty"`
 	ToolChoice           *ToolChoice        `json:"tool_choice,omitempty"`
@@ -182,6 +185,10 @@ func CloneRequest(request *Request) *Request {
 	clone.PresencePenalty = clonePointer(request.PresencePenalty)
 	clone.Seed = clonePointer(request.Seed)
 	clone.Raw = request.Raw.Clone()
+	clone.System = make([]Item, len(request.System))
+	for index, item := range request.System {
+		clone.System[index] = item.Clone()
+	}
 	clone.Items = make([]Item, len(request.Items))
 	for index, item := range request.Items {
 		clone.Items[index] = item.Clone()
@@ -325,4 +332,18 @@ func cloneMap[K comparable, V any](value map[K]V) map[K]V {
 		clone[key] = entry
 	}
 	return clone
+}
+
+// SystemText returns the effective system prompt carried by System items. Codecs use it for the
+// Responses instructions field; the original items remain the complete representation.
+func SystemText(items []Item) string {
+	texts := make([]string, 0, len(items))
+	for _, item := range items {
+		for _, part := range item.Parts {
+			if part.Text != "" {
+				texts = append(texts, part.Text)
+			}
+		}
+	}
+	return strings.Join(texts, "\n\n")
 }

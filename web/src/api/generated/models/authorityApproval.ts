@@ -6,11 +6,14 @@
  * OpenAPI spec version: 0.2.0
  */
 
-export interface EvidenceApproval {
+export interface AuthorityApproval {
+  action_id?: string;
+  agent_instance_id?: string;
   approver?: string;
   execution_count?: number;
   expires_at?: string;
   id?: string;
   invocation_hash?: string;
+  reason?: string;
   state?: string;
 }

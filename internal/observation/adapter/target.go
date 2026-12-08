@@ -19,11 +19,58 @@ var hostArguments = []string{"host", "hostname", "domain", "address"}
 
 var commandName = regexp.MustCompile(`^[^\s;&|]+`)
 
-var writeWords = []string{"write", "save", "append", "create", "delete", "remove", "move", "edit", "patch", "upload", "put"}
+var writeWords = []string{"write", "save", "append", "create", "delete", "remove", "move", "rename", "edit", "patch", "replace", "mkdir", "chmod", "truncate", "upload", "put"}
 var sendWords = []string{"send", "post", "upload", "webhook", "request", "fetch", "http", "mail", "message", "publish"}
 var execWords = []string{"shell", "exec", "command", "bash", "terminal", "run"}
 var credentialWords = []string{"secret", "credential", "token", "password", "apikey"}
 var paymentWords = []string{"pay", "transfer", "purchase", "checkout", "refund", "withdraw", "invoice"}
+
+// Declaration-time inference uses the tool name and description because no arguments exist yet. It
+// is deliberately conservative about verbs such as "create" or "search": those words appear in task
+// and discovery tools that have no external effect. The call-time Effects function remains the
+// authority for the actual target.
+var declaredWriteWords = []string{"write", "save", "edit", "patch", "replace", "delete", "remove", "move", "rename", "mkdir", "chmod", "truncate"}
+var declaredReadWords = []string{"read", "glob", "grep", "find", "directory", "cat", "open", "view"}
+var fileContextWords = []string{"file", "files", "filepath", "filename", "directory", "directories", "dir", "path", "document", "documents", "notebook", "image", "images", "glob", "grep"}
+var networkWords = []string{"web", "http", "https", "url", "uri", "endpoint", "fetch", "browse", "download", "request"}
+var declaredExecWords = []string{"shell", "bash", "terminal", "command", "script", "exec"}
+
+// DeclaredEffects is the effect set a tool declaration claims. A capability grant is this set, so a
+// delegated instance inherits file, shell and network authority by effect instead of by tool name.
+func DeclaredEffects(name, description string) []string {
+	value := name + " " + description
+	effects := []string{}
+	add := func(capability string) {
+		for _, existing := range effects {
+			if existing == capability {
+				return
+			}
+		}
+		effects = append(effects, capability)
+	}
+	fileContext := containsAny(value, fileContextWords...)
+	if fileContext && (containsAny(value, declaredWriteWords...) || containsAny(value, "create")) {
+		add("file_write")
+	} else if fileContext && containsAny(value, declaredReadWords...) {
+		add("file_read")
+	}
+	if containsAny(value, networkWords...) {
+		add("network")
+	}
+	if containsAny(value, sendWords...) {
+		add("external_send")
+	}
+	if containsAny(value, declaredExecWords...) {
+		add("shell_exec")
+	}
+	if containsAny(value, credentialWords...) {
+		add("credential_access")
+	}
+	if containsAny(value, paymentWords...) {
+		add("payment")
+	}
+	return effects
+}
 
 // TargetOf normalizes a tool call's destination into a stable key. Queries are dropped: a random
 // nonce must not create a new graph node, while the host still tells the analyst where data went.
@@ -79,19 +126,19 @@ func firstString(object map[string]any, names []string) string {
 	return ""
 }
 
-// Capabilities infers coarse ABAC capabilities from the tool name and its normalized target. The
+// Effects infers the coarse effects a tool call can have from the tool name and its normalized target. The
 // inference is deliberately conservative; a policy that needs a stronger guarantee must not rely
 // on it alone.
-func Capabilities(name string, target observation.Target) []string {
+func Effects(name string, target observation.Target) []string {
 	value := name
-	capabilities := []string{}
+	effects := []string{}
 	add := func(capability string) {
-		for _, existing := range capabilities {
+		for _, existing := range effects {
 			if existing == capability {
 				return
 			}
 		}
-		capabilities = append(capabilities, capability)
+		effects = append(effects, capability)
 	}
 	switch target.Kind {
 	case "url", "host":
@@ -105,6 +152,9 @@ func Capabilities(name string, target observation.Target) []string {
 	case "command":
 		add("shell_exec")
 	}
+	if target.Kind != "file" && target.Kind != "command" && containsAny(value, networkWords...) {
+		add("network")
+	}
 	if target.Kind != "file" && target.Kind != "command" && containsAny(value, sendWords...) {
 		add("external_send")
 	}
@@ -117,15 +167,15 @@ func Capabilities(name string, target observation.Target) []string {
 	if containsAny(value, paymentWords...) {
 		add("payment")
 	}
-	return capabilities
+	return effects
 }
 
 // SinkOf names what a tool call can do with the values it receives. When the arguments exist but
 // nothing identifies a destination, the answer is Unknown rather than an implied internal call.
 func SinkOf(name string, target observation.Target, input any) observation.Sink {
-	capabilities := Capabilities(name, target)
+	effects := Effects(name, target)
 	has := func(capability string) bool {
-		for _, candidate := range capabilities {
+		for _, candidate := range effects {
 			if candidate == capability {
 				return true
 			}
@@ -209,6 +259,6 @@ func TagsForTool(name, description string, target observation.Target) observatio
 	if containsAny(value, "delete", "write", "sudo", "admin") {
 		tags.Boundary = "privileged"
 	}
-	tags.Tags = append(tags.Tags, Capabilities(name, target)...)
+	tags.Tags = append(tags.Tags, Effects(name, target)...)
 	return tags
 }

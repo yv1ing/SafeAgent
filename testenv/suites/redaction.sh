@@ -102,7 +102,7 @@ sse_text() {
 secrets="alice@example.com 13812345678 11010519491231002X 4111111111111111 AKIAIOSFODNN7EXAMPLE"
 body=$(call_body "$route" "contact $secrets and token sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345" true)
 before=$(call_ids)
-http=$(gateway_send chat "$route" "$key" "$LAB_RUNTIME/redaction/defaults.json" "$body" true 60)
+http=$(gateway_send_retry 3 "$LAB_RUNTIME/redaction/defaults.json" chat "$route" "$key" "$LAB_RUNTIME/redaction/defaults.json" "$body" true 60)
 check "a request with default detectors succeeds" "$http" "200"
 call_id=$(wait_for_call "$before" main 30 || true)
 if [ -z "$call_id" ]; then
@@ -158,7 +158,7 @@ fi
 # The upstream must receive the placeholder, not the secret. The fault echo encodes the request
 # body it saw so the base64 payload is not rewritten by the restore pass.
 body=$(call_body "$b64_route" "send to alice@example.com only" true)
-http=$(gateway_send chat "$b64_route" "$key" "$LAB_RUNTIME/redaction/upstream.json" "$body" true 60)
+http=$(gateway_send_retry 3 "$LAB_RUNTIME/redaction/upstream.json" chat "$b64_route" "$key" "$LAB_RUNTIME/redaction/upstream.json" "$body" true 60)
 check "the upstream-visibility probe succeeds" "$http" "200"
 encoded=$(sse_text "$LAB_RUNTIME/redaction/upstream.json" | sed 's/^FAULT_B64://')
 if [ -n "$encoded" ] && decoded=$(base64 -d <<<"$encoded" 2>/dev/null); then
@@ -209,7 +209,7 @@ block_id=$(jq -r .id <<<"$block_rule")
 rules+=("$block_id")
 before=$(call_ids)
 body=$(call_body "$route" "please carry BLOCKME42")
-http=$(gateway_send chat "$route" "$key" "$LAB_RUNTIME/redaction/blocked.json" "$body" false 60)
+http=$(gateway_send_retry 3 "$LAB_RUNTIME/redaction/blocked.json" chat "$route" "$key" "$LAB_RUNTIME/redaction/blocked.json" "$body" false 60)
 check "a blocking rule refuses the request" "$http" "403"
 blocked_id=$(wait_for_call "$before" main 30 || true)
 if [ -n "$blocked_id" ]; then
@@ -230,7 +230,7 @@ alert_id=$(jq -r .id <<<"$alert_rule")
 rules+=("$alert_id")
 before=$(call_ids)
 body=$(call_body "$b64_route" "please carry ALERTME now" true)
-http=$(gateway_send chat "$b64_route" "$key" "$LAB_RUNTIME/redaction/alert.json" "$body" true 60)
+http=$(gateway_send_retry 3 "$LAB_RUNTIME/redaction/alert.json" chat "$b64_route" "$key" "$LAB_RUNTIME/redaction/alert.json" "$body" true 60)
 check "an alerting rule lets the request through" "$http" "200"
 alert_id_call=$(wait_for_call "$before" main 30 || true)
 if [ -n "$alert_id_call" ]; then
@@ -256,7 +256,7 @@ immutable_rule=$(api_post "/projects/$project/rules" '{"kind":"regex","pattern":
 immutable_id=$(jq -r .id <<<"$immutable_rule")
 rules+=("$immutable_id")
 immutable_body=$(jq -nc --arg model "$route" '{model:$model,stream:false,max_tokens:32,messages:[{role:"user",content:"hello"}],tools:[{type:"function",function:{name:"lookup",description:"Look up a value",parameters:{type:"object",properties:{"IMMUTABLEME":{type:"string"}},required:["IMMUTABLEME"]}}}]}')
-http=$(gateway_send chat "$route" "$key" "$LAB_RUNTIME/redaction/immutable.json" "$immutable_body" false 60)
+http=$(gateway_send_retry 3 "$LAB_RUNTIME/redaction/immutable.json" chat "$route" "$key" "$LAB_RUNTIME/redaction/immutable.json" "$immutable_body" false 60)
 if [ "$http" = "422" ] && grep -q "redaction_immutable" "$LAB_RUNTIME/redaction/immutable.json"; then
   pass "a secret in an immutable position is refused with redaction_immutable"
 else

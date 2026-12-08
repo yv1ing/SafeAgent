@@ -102,14 +102,11 @@ func (scorer Scorer) Resolve(input ResolveInput) Resolution {
 	}
 	if newUserMessage(scorer.Secret, parent, call) {
 		if parent.TaskState == TaskEnded {
-			if hasRejoinEvidence(top) {
-				return rejoinParent(top, candidates)
-			}
 			return Resolution{
 				CallID:  call.CallID,
 				NewTask: true, NewTurn: true, NewInstance: true,
 				Origin: OriginNone, Candidates: candidates,
-				Reasons:     appendReason(top.Reasons, Reason{Code: "task_terminal", Detail: "the linked task ended and no content or explicit reference reconnects it", Weight: 0}),
+				Reasons:     appendReason(top.Reasons, Reason{Code: "task_terminal", Detail: "the linked task ended; a continuation starts a new task", Weight: 0}),
 				RuleVersion: RuleVersion,
 			}
 		}
@@ -436,7 +433,7 @@ func originOf(candidate Candidate) Origin {
 		}
 	}
 	for _, reason := range candidate.Reasons {
-		if strings.HasPrefix(reason.Code, "native_") {
+		if reason.Weight > 0 && strings.HasPrefix(reason.Code, "native_") {
 			return OriginNative
 		}
 	}
@@ -444,32 +441,6 @@ func originOf(candidate Candidate) Origin {
 		return OriginContent
 	}
 	return OriginNone
-}
-
-// hasRejoinEvidence accepts only explicit provider links or content lineage. A shared native
-// session is a hint, not enough to reopen a task that already ended.
-func hasRejoinEvidence(candidate Candidate) bool {
-	for _, reason := range candidate.Reasons {
-		if reason.Weight <= 0 {
-			continue
-		}
-		switch reason.Code {
-		case "exact_previous_response", "exact_tool_result", "history_prefix",
-			"retained_input", "promoted_output", "child_coverage", "delegation_prompt":
-			return true
-		}
-	}
-	return false
-}
-
-func rejoinParent(parent Candidate, candidates []Candidate) Resolution {
-	resolution := Resolution{
-		TaskID: parent.Record.TaskID, InstanceID: parent.Record.InstanceID,
-		NewTurn: true, Rejoined: true, Origin: originOf(parent), Score: parent.Score,
-		Candidates: candidates, Reasons: appendReason(parent.Reasons, Reason{Code: "task_rejoined", Detail: parent.Record.CallID, Weight: 0}),
-		RuleVersion: RuleVersion,
-	}
-	return resolution
 }
 
 func hasReason(candidate Candidate, code string) bool {

@@ -75,6 +75,9 @@ func (store *Store) attachRouteTargets(ctx context.Context, targets []entity.Rou
 	if err := store.DB.NewSelect().Model(&channels).Where("id IN (?)", bun.In(channelIDs)).Scan(ctx); err != nil {
 		return nil, err
 	}
+	if err := store.openChannels(channels); err != nil {
+		return nil, err
+	}
 	models := []entity.Model{}
 	if err := store.DB.NewSelect().Model(&models).Where("id IN (?)", bun.In(modelIDs)).Scan(ctx); err != nil {
 		return nil, err

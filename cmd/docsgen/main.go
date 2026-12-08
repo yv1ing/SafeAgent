@@ -61,6 +61,11 @@ func eventReference() []byte {
 	for _, kind := range ledger.Kinds() {
 		fmt.Fprintf(&builder, "| `%s` |\n", kind)
 	}
+	builder.WriteString("\n## Task authority kinds\n\n| Kind |\n| --- |\n")
+	for _, kind := range ledger.TaskKinds() {
+		fmt.Fprintf(&builder, "| `%s` |\n", kind)
+	}
+	builder.WriteString("\n`capability.granted` carries an effect id (`file_read`, `file_write`, `shell_exec`, `network`, `external_send`, `credential_access`, `payment`), not a tool name. A tool with no inferred effect needs no capability event.\n")
 	builder.WriteString("\n## Boundaries\n\n| Boundary |\n| --- |\n")
 	for _, boundary := range ledger.Boundaries() {
 		fmt.Fprintf(&builder, "| `%s` |\n", boundary)

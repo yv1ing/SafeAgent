@@ -78,14 +78,14 @@
 | POST | `/console/api/projects/{project_id}/tasks/{task_id}/annotations` | `createTaskAnnotation` | tasks |
 | POST | `/console/api/projects/{project_id}/tasks/{task_id}/approvals/{approval_id}/deny` | `denyApproval` | tasks |
 | POST | `/console/api/projects/{project_id}/tasks/{task_id}/approvals/{approval_id}/grant` | `grantApproval` | tasks |
-| GET | `/console/api/projects/{project_id}/tasks/{task_id}/blast/{segment_id}` | `getTaskBlast` | tasks |
+| GET | `/console/api/projects/{project_id}/tasks/{task_id}/blast/{content_id}` | `getTaskBlast` | tasks |
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/bundle` | `getTaskBundle` | tasks |
 | POST | `/console/api/projects/{project_id}/tasks/{task_id}/close` | `closeTask` | tasks |
+| GET | `/console/api/projects/{project_id}/tasks/{task_id}/content/{content_id}` | `getTaskContent` | tasks |
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/coverage` | `getTaskCoverage` | tasks |
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/events` | `getTaskEvents` | tasks |
 | POST | `/console/api/projects/{project_id}/tasks/{task_id}/rebuild` | `rebuildTask` | tasks |
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/redactions` | `getTaskRedactions` | tasks |
-| GET | `/console/api/projects/{project_id}/tasks/{task_id}/segments/{segment_id}` | `getTaskSegment` | tasks |
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/why/{event_id}` | `getTaskWhy` | tasks |
 | GET | `/console/api/providers` | `listProviders` | providers |
 | POST | `/console/api/providers` | `createProvider` | providers |

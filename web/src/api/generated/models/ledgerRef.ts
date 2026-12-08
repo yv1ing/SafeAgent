@@ -7,6 +7,6 @@
  */
 
 export interface LedgerRef {
+  content?: string;
   role?: string;
-  segment?: string;
 }

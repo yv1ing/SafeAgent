@@ -34,13 +34,14 @@ type TurnEnded struct {
 }
 
 type InstanceStarted struct {
-	TaskID           string `json:"task_id"`
-	TurnID           string `json:"turn_id"`
-	DefinitionID     string `json:"definition_id"`
-	Kind             string `json:"kind"`
-	ParentInstanceID string `json:"parent_instance_id,omitempty"`
-	DelegationCallID string `json:"delegation_call_id,omitempty"`
-	Origin           string `json:"origin"`
+	TaskID           string   `json:"task_id"`
+	TurnID           string   `json:"turn_id"`
+	DefinitionID     string   `json:"definition_id"`
+	Kind             string   `json:"kind"`
+	ParentInstanceID string   `json:"parent_instance_id,omitempty"`
+	DelegationCallID string   `json:"delegation_call_id,omitempty"`
+	Origin           string   `json:"origin"`
+	Capabilities     []string `json:"capabilities,omitempty"`
 }
 
 type InstanceEnded struct {
@@ -73,7 +74,6 @@ type LineageResolved struct {
 	Origin           string          `json:"origin"`
 	Score            float64         `json:"score"`
 	Delegation       bool            `json:"delegation,omitempty"`
-	Rejoined         bool            `json:"rejoined,omitempty"`
 	Reasons          []LineageReason `json:"reasons,omitempty"`
 	RuleVersion      string          `json:"rule_version"`
 }
@@ -116,18 +116,11 @@ type RedactionHit struct {
 
 type ContextAssembled struct {
 	Kind     string     `json:"kind"`
-	Segments []string   `json:"segments"`
+	Content  []string   `json:"content"`
 	Labels   []LabelRef `json:"labels,omitempty"`
 	Tools    []string   `json:"tools,omitempty"`
 	Registry string     `json:"registry_hash,omitempty"`
 	CallID   string     `json:"call_id,omitempty"`
-}
-
-type ContextCompacted struct {
-	Before              string   `json:"before"`
-	After               string   `json:"after"`
-	DroppedConstraints  []string `json:"dropped_constraints,omitempty"`
-	RetainedConstraints []string `json:"retained_constraints,omitempty"`
 }
 
 type ActionType string
@@ -147,10 +140,10 @@ type ActionProposed struct {
 	ToolKind              string                 `json:"tool_kind,omitempty"`
 	ToolExecution         string                 `json:"tool_execution,omitempty"`
 	ArgumentsHash         string                 `json:"arguments_hash,omitempty"`
-	ArgumentsSegment      string                 `json:"arguments_segment,omitempty"`
+	ArgumentsContent      string                 `json:"arguments_content,omitempty"`
 	Target                string                 `json:"target,omitempty"`
 	Sink                  string                 `json:"sink,omitempty"`
-	InputSegments         []string               `json:"input_segments,omitempty"`
+	InputContent          []string               `json:"input_content,omitempty"`
 	RequiredCapabilities  []string               `json:"required_capabilities,omitempty"`
 	InvocationHash        string                 `json:"invocation_hash,omitempty"`
 	Operation             classify.Operation     `json:"operation,omitempty"`
@@ -168,7 +161,7 @@ type ActionProposed struct {
 	PublicModel           string                 `json:"public_model,omitempty"`
 	Stream                bool                   `json:"stream,omitempty"`
 	ParentCallID          string                 `json:"parent_call_id,omitempty"`
-	RequestSegment        string                 `json:"request_segment,omitempty"`
+	RequestContent        string                 `json:"request_content,omitempty"`
 	Attempt               int                    `json:"attempt,omitempty"`
 	ChannelID             string                 `json:"channel_id,omitempty"`
 	ChannelName           string                 `json:"channel_name,omitempty"`
@@ -232,8 +225,8 @@ type ActionExecuted struct {
 	HistoryPrefix    string           `json:"history_prefix,omitempty"`
 	Losses           []Loss           `json:"losses,omitempty"`
 	Repairs          []Repair         `json:"repairs,omitempty"`
-	OutputSegments   []string         `json:"output_segments,omitempty"`
-	ResponseSegment  string           `json:"response_segment,omitempty"`
+	OutputContent    []string         `json:"output_content,omitempty"`
+	ResponseContent  string           `json:"response_content,omitempty"`
 	Committed        bool             `json:"committed,omitempty"`
 	Partial          bool             `json:"partial,omitempty"`
 	Truncated        bool             `json:"truncated,omitempty"`
@@ -250,7 +243,7 @@ type ToolUnobserved struct {
 type ToolResultObserved struct {
 	ActionID      string `json:"action_id"`
 	ToolCallID    string `json:"tool_call_id"`
-	ResultSegment string `json:"result_segment,omitempty"`
+	ResultContent string `json:"result_content,omitempty"`
 	IsError       bool   `json:"is_error,omitempty"`
 	Matched       bool   `json:"matched"`
 }
@@ -266,7 +259,7 @@ type DelegationSpawn struct {
 }
 
 type LabelRef struct {
-	Segment         string `json:"segment"`
+	Content         string `json:"content"`
 	Integrity       string `json:"integrity"`
 	Confidentiality string `json:"confidentiality"`
 }
@@ -275,7 +268,7 @@ type DelegationReturn struct {
 	ChildInstance  string     `json:"child_instance"`
 	ParentInstance string     `json:"parent_instance"`
 	TaskID         string     `json:"task_id"`
-	ResultSegments []string   `json:"result_segments,omitempty"`
+	ResultContent  []string   `json:"result_content,omitempty"`
 	Labels         []LabelRef `json:"labels,omitempty"`
 	Consumed       []string   `json:"consumed_capabilities,omitempty"`
 }
@@ -325,16 +318,22 @@ type ApprovalConsumed struct {
 	ExecutionCount int64  `json:"execution_count"`
 }
 
-type ResponseDeleted struct {
-	ResponseID string `json:"response_id"`
+type CapabilityGranted struct {
+	InstanceID     string `json:"agent_instance_id"`
+	ParentInstance string `json:"parent_instance_id,omitempty"`
+	Capability     string `json:"capability"`
+	Source         string `json:"source"`
 }
 
-type CaptureHeartbeat struct {
-	Recorder  string     `json:"recorder"`
-	Placement string     `json:"placement"`
-	Coverage  []Boundary `json:"coverage"`
-	Sequence  int64      `json:"sequence"`
-	Gap       int64      `json:"gap,omitempty"`
+type DelegationGranted struct {
+	ParentInstance string   `json:"parent_instance"`
+	ChildInstance  string   `json:"child_instance"`
+	ToolCallID     string   `json:"tool_call_id,omitempty"`
+	Capabilities   []string `json:"capabilities"`
+}
+
+type ResponseDeleted struct {
+	ResponseID string `json:"response_id"`
 }
 
 type GateDecision struct {

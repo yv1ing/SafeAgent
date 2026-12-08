@@ -239,7 +239,7 @@ if [ -n "$sibling_call" ]; then
 fi
 if [ -n "$sibling_call" ] &&
   jq -e '[.events[] | select(.kind == "tool.call.proposed") | .payload.tool_call_id | select(. == "call_2")] | length == 0' <<<"$sibling_detail" >/dev/null &&
-  jq -e '[.events[] | select(.kind == "model.call.executed") | select(.payload.response_segment != "")] | length > 0' <<<"$sibling_detail" >/dev/null; then
+  jq -e '[.events[] | select(.kind == "model.call.executed") | select(.payload.response_content != "")] | length > 0' <<<"$sibling_detail" >/dev/null; then
   pass "the audit response excludes the held sibling"
 else
   fail "sibling audit: $sibling_detail"

@@ -59,12 +59,13 @@ type Call struct {
 	ResponseStore          bool                   `json:"response_store"`
 	ResponseDeletedAt      *time.Time             `json:"response_deleted_at,omitempty"`
 	ParentCallID           string                 `json:"parent_call_id"`
+	ParentSource           string                 `json:"parent_source"`
 	PreviousResponseID     string                 `json:"previous_response_id"`
 	ConversationHash       string                 `json:"conversation_hash"`
 	HistoryPrefix          string                 `json:"history_prefix"`
 	DefinitionFingerprint  string                 `json:"definition_fingerprint"`
-	RequestSegment         string                 `json:"request_segment"`
-	ResponseSegment        string                 `json:"response_segment"`
+	RequestContent         string                 `json:"request_content"`
+	ResponseContent        string                 `json:"response_content"`
 	TaskState              string                 `bun:"task_state,scanonly" json:"-"`
 	ToolCallIDs            []string               `bun:"tool_call_ids,type:jsonb" json:"tool_call_ids"`
 	EventCount             int64                  `json:"event_count"`

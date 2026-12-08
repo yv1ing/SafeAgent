@@ -120,8 +120,8 @@ func TestEndedTaskRejoinsThroughContentLineage(t *testing.T) {
 	child.HistoryPrefix = "conversation"
 
 	got := NewScorer(testSecret()).Resolve(ResolveInput{Call: child, Candidates: []CallRecord{parent}})
-	if !got.Rejoined || got.NewTask || !got.NewTurn || got.TaskID != "tsk_1" || got.Unresolved {
-		t.Fatalf("got %+v, want a content rejoin of the ended task", got)
+	if !got.NewTask || !got.NewTurn || !got.NewInstance || got.Unresolved {
+		t.Fatalf("got %+v, want a new task after the linked task ended", got)
 	}
 }
 
@@ -366,5 +366,18 @@ func TestSameSessionToolContinuationWithoutContentOverlap(t *testing.T) {
 	got := NewScorer(testSecret()).Resolve(ResolveInput{Call: child, Candidates: []CallRecord{parent}})
 	if got.NewTask || got.TaskID != "tsk_1" || got.NewTurn || got.Unresolved {
 		t.Fatalf("got %+v, want the same turn of the session task", got)
+	}
+}
+
+func TestOriginIgnoresNegativeNativeEvidence(t *testing.T) {
+	candidate := Candidate{
+		Score: 0.8,
+		Reasons: []Reason{
+			{Code: "native_session_mismatch", Weight: -0.5},
+			{Code: "content_retained", Weight: 0.35},
+		},
+	}
+	if got := originOf(candidate); got != OriginContent {
+		t.Fatalf("origin=%s, want content", got)
 	}
 }

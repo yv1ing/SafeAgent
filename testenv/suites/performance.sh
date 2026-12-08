@@ -208,6 +208,25 @@ scenario_fail=0
 scenarios="$out/scenarios.jsonl"
 : > "$scenarios"
 
+compare_pair() {
+  local label=$1 peer_report=$2 report=$3 budget_p95=$4 budget_p99=$5 budget_ttft=$6 status=0
+  if [ "$strict" = "1" ]; then
+    "$out/loadgen" compare --hard-performance --require-ci --require-paired --require-usage \
+      --max-p95-ratio 1.0 --max-p95-add-ms "$budget_p95" \
+      --max-p99-ratio 1.0 --max-p99-add-ms "$budget_p99" \
+      --max-first-token-add-ms "$budget_ttft" --min-throughput-ratio "$min_throughput_ratio" \
+      --max-error-delta-pp "$(jq -r '.performance.maxErrorRate * 100' "$acceptance")" \
+      --max-token-delta-ratio 0.2 --min-requests 20 --ci-slack-ms 50 \
+      --checks "$out/checks-$label.json" \
+      "$peer_report" "$report" > "$out/compare-$label.log" 2>&1 || status=$?
+  else
+    printf '[]\n' > "$out/checks-$label.json"
+    "$out/loadgen" compare --max-p95-ratio 1.0 --max-p95-add-ms "$budget_p95" \
+      "$peer_report" "$report" > "$out/compare-$label.log" 2>&1 || true
+  fi
+  return "$status"
+}
+
 run_native() {
   local label=$1 format=$2 stream=$3 concurrency=$4
   local direct_override=${5:-} workload=${6:-text} prompt=${7:-"Reply with exactly: OK"}
@@ -278,7 +297,6 @@ run_native() {
     fail "performance $label gateway throughput is $gateway_rps req/s (minimum $min_gateway_rps)"
     scenario_fail=$((scenario_fail + 1))
   fi
-  local strict_status=0
   local budget_p95=$max_p95_add budget_p99=$max_p99_add budget_ttft=$max_ttft_add
   case "$label" in
     chat-large | tool-large)
@@ -287,26 +305,15 @@ run_native() {
       budget_ttft=$large_ttft_add
       ;;
   esac
-  if [ "$strict" = "1" ]; then
-    "$out/loadgen" compare --hard-performance --require-ci --require-paired --require-usage \
-      --max-p95-ratio 1.0 --max-p95-add-ms "$budget_p95" \
-      --max-p99-ratio 1.0 --max-p99-add-ms "$budget_p99" \
-      --max-first-token-add-ms "$budget_ttft" --min-throughput-ratio "$min_throughput_ratio" \
-      --max-error-delta-pp "$(jq -r '.performance.maxErrorRate * 100' "$acceptance")" \
-      --max-token-delta-ratio 0.2 --min-requests 20 --ci-slack-ms 50 \
-      "$peer_report" "$report" >> "$out/compare-$label.log" 2>&1 || strict_status=$?
-    if [ "$strict_status" = "0" ]; then
-      pass "performance $label overhead budget"
-      scenario_pass=$((scenario_pass + 1))
-    else
-      fail "performance $label overhead budget; see $out/compare-$label.log"
-      scenario_fail=$((scenario_fail + 1))
-    fi
+  if compare_pair "$label" "$peer_report" "$report" "$budget_p95" "$budget_p99" "$budget_ttft"; then
+    pass "performance $label overhead budget"
+    scenario_pass=$((scenario_pass + 1))
   else
-    "$out/loadgen" compare --max-p95-ratio 1.0 --max-p95-add-ms "$max_p95_add" \
-      "$peer_report" "$report" > "$out/compare-$label.log" 2>&1 || true
+    fail "performance $label overhead budget; see $out/compare-$label.log"
+    scenario_fail=$((scenario_fail + 1))
   fi
-  jq -nc --slurpfile gateway "$report" --slurpfile direct "$peer_report" --argjson audit "$audit" \
+  jq -nc --slurpfile gateway "$report" --slurpfile direct "$peer_report" \
+    --slurpfile comparison "$out/checks-$label.json" --argjson audit "$audit" \
     --arg label "$label" --arg format "$format" --arg workload "$workload" --argjson stream "$stream" --argjson concurrency "$concurrency" '
     ($gateway[0]) as $g | ($direct[0]) as $d
     | {label:$label,format:$format,workload:$workload,stream:$stream,concurrency:$concurrency,requests:$g.requests,
@@ -320,7 +327,7 @@ run_native() {
          p99_ms:($g.latency_ms.p99_ms - $d.latency_ms.p99_ms),
          p95_ratio:(if $d.latency_ms.p95_ms > 0 then ($g.latency_ms.p95_ms / $d.latency_ms.p95_ms) else 0 end),
          throughput_ratio:(if $d.throughput_rps > 0 then ($g.throughput_rps / $d.throughput_rps) else 0 end)},
-       paired:($g.paired // null), audit:$audit}' >> "$scenarios"
+       comparison:$comparison[0], paired:($g.paired // null), audit:$audit}' >> "$scenarios"
 }
 
 run_native chat-json chat false 1
@@ -367,7 +374,15 @@ run_feature() {
     fail "performance $label audit coverage: $(jq -c . <<<"$audit")"
     scenario_fail=$((scenario_fail + 1))
   fi
-  jq -nc --slurpfile gateway "$report" --slurpfile direct "$peer_report" --argjson audit "$audit" \
+  if compare_pair "$label" "$peer_report" "$report" "$max_p95_add" "$max_p99_add" "$max_ttft_add"; then
+    pass "performance $label overhead budget"
+    scenario_pass=$((scenario_pass + 1))
+  else
+    fail "performance $label overhead budget; see $out/compare-$label.log"
+    scenario_fail=$((scenario_fail + 1))
+  fi
+  jq -nc --slurpfile gateway "$report" --slurpfile direct "$peer_report" \
+    --slurpfile comparison "$out/checks-$label.json" --argjson audit "$audit" \
     --arg label "$label" '
     ($gateway[0]) as $g | ($direct[0]) as $d
     | {label:$label,format:"chat",stream:false,concurrency:8,requests:$g.requests,
@@ -381,7 +396,7 @@ run_feature() {
          p99_ms:($g.latency_ms.p99_ms - $d.latency_ms.p99_ms),
          p95_ratio:(if $d.latency_ms.p95_ms > 0 then ($g.latency_ms.p95_ms / $d.latency_ms.p95_ms) else 0 end),
          throughput_ratio:(if $d.throughput_rps > 0 then ($g.throughput_rps / $d.throughput_rps) else 0 end)},
-       paired:($g.paired // null), audit:$audit}' >> "$scenarios"
+       comparison:$comparison[0], paired:($g.paired // null), audit:$audit}' >> "$scenarios"
 }
 
 run_feature plain "Reply with exactly: OK"
