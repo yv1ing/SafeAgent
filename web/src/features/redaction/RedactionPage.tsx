@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useListDetectors } from '../../api/generated/detectors/detectors';
 import type { ConsoleRuleView } from '../../api/generated/models';
 import { useListRules } from '../../api/generated/rules/rules';
-import { useCurrentUser, useProjectId } from '../../app/context';
+import { useProjectId, useProjectPermissions } from '../../app/context';
 import { Callout } from '../../components/feedback/Callout';
 import { ConfirmDialog } from '../../components/form/ConfirmDialog';
 import { DataTable, TableSkeleton } from '../../components/data/DataTable';
@@ -26,8 +26,8 @@ const actionTone = { replace: 'accent', block: 'danger', alert: 'warning' } as c
 export function RedactionPage() {
   const { t } = useLocale();
   const projectId = useProjectId();
-  const user = useCurrentUser();
-  const admin = user.administrator;
+  const { canConfigure } = useProjectPermissions();
+  const admin = canConfigure;
   const rules = useListRules(projectId);
   const detectors = useListDetectors();
   const mutations = useRuleMutations(projectId);

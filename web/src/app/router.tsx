@@ -46,6 +46,10 @@ const MonitorPage = lazyRouteComponent(
   () => import('../features/monitor/MonitorPage'),
   'MonitorPage',
 );
+const ApprovalsPage = lazyRouteComponent(
+  () => import('../features/approvals/ApprovalsPage'),
+  'ApprovalsPage',
+);
 const PoliciesPage = lazyRouteComponent(
   () => import('../features/policies/PoliciesPage'),
   'PoliciesPage',
@@ -209,6 +213,11 @@ const routeTree = rootRoute.addChildren([
           getParentRoute: () => projectRoute,
           path: 'activity',
           component: ProjectActivityPage,
+        }),
+        createRoute({
+          getParentRoute: () => projectRoute,
+          path: 'approvals',
+          component: ApprovalsPage,
         }),
         createRoute({
           getParentRoute: () => projectRoute,

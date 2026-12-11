@@ -171,6 +171,9 @@ func (applier *applier) request(request *model.Request) error {
 	return applier.raw(request.Raw, "raw")
 }
 
+// metadata redacts values and never rewrites keys. A key is a caller-chosen identifier that the
+// upstream may use for routing or billing, so replacing it would change the request's meaning; a key
+// that matches a rule is refused instead, exactly like a model name or a tool name.
 func (applier *applier) metadata(request *model.Request) error {
 	if len(request.Metadata) == 0 {
 		return nil
@@ -180,17 +183,18 @@ func (applier *applier) metadata(request *model.Request) error {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	redacted := make(map[string]string, len(keys))
+	values := make([]string, len(keys))
 	for index, key := range keys {
 		path := "metadata[" + strconv.Itoa(index) + "]"
-		redactedKey := applier.text(key, path+".key")
-		if _, taken := redacted[redactedKey]; taken && !applier.result.Blocked {
-			return ErrImmutablePosition
+		if err := applier.immutable(key); err != nil {
+			return err
 		}
-		redacted[redactedKey] = applier.text(request.Metadata[key], path+".value")
+		values[index] = applier.text(request.Metadata[key], path)
 	}
 	if !applier.dry {
-		request.Metadata = redacted
+		for index, key := range keys {
+			request.Metadata[key] = values[index]
+		}
 	}
 	return nil
 }

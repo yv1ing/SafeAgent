@@ -45,6 +45,9 @@ func (pipeline *Pipeline) Serve(ctx context.Context, input Request, writer Write
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	state, refusal := pipeline.admit(ctx, input, writer)
+	if state != nil {
+		defer state.guardSettlement()
+	}
 	if refusal != nil {
 		pipeline.refuse(state, input.Kind, writer, refusal)
 		return

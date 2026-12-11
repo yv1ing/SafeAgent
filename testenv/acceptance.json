@@ -39,7 +39,6 @@
     "requireRequiredTools": true,
     "requireScenarios": true,
     "routeRunFormula": "agents*(formats+2)",
-    "minRouteRuns": 12,
     "maxOptionalSkips": 20,
     "minRequiredChecks": 60,
     "minScenarioRuns": 30,

@@ -2,6 +2,7 @@ package pipeline_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/capability"
 	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/pipeline"
 	"github.com/yv1ing/SafeAgent/internal/platform/limit"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 	"github.com/yv1ing/SafeAgent/internal/testkit"
 )
 
@@ -47,8 +50,10 @@ func newRigSettings(t *testing.T, upstreamFormat string, script func(testkit.Rec
 	limiter := limit.New(nil)
 	var sequence int
 	var mu sync.Mutex
+	keys := signing.New("test", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
 	service := pipeline.New(store, []byte(testkit.InstanceSecret), pipeline.Options{
 		Settings: settings, Providers: store.Registry, Selector: selector, Limiter: limiter,
+		Issuer: capability.NewIssuer(keys),
 		IDs: func() string {
 			mu.Lock()
 			defer mu.Unlock()
@@ -109,7 +114,7 @@ func TestPipelineRecordsOneTaskAndRestoresRedaction(t *testing.T) {
 			t.Fatalf("missing %s in %v", required, eventKinds(events))
 		}
 	}
-	if report := ledger.VerifyChain(events, []byte(testkit.InstanceSecret)); report.Status != ledger.StatusVerified {
+	if report := ledger.VerifyChain(events); report.Status != ledger.StatusVerified {
 		t.Fatalf("chain is broken: %+v", report)
 	}
 	if call.RedactionValues == 0 {

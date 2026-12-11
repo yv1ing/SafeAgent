@@ -21,7 +21,8 @@ function stripFence(value) {
 }
 
 function structuredValue(agent, parsed, directory) {
-  if (agent === 'claude' && parsed.structured != null) return parsed.structured;
+  if ((agent === 'claude' || agent === 'agy') && parsed.structured != null)
+    return parsed.structured;
   if (agent === 'codex') return readJSONFile(directory, 'structured.json');
   try {
     return JSON.parse(stripFence(parsed.text));

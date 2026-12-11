@@ -9,4 +9,5 @@
 export type GetConfigurationImpactParams = {
   channel_id?: string;
   model_id?: string;
+  provider_id?: string;
 };

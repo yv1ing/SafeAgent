@@ -74,6 +74,7 @@ type LineageResolved struct {
 	Origin           string          `json:"origin"`
 	Score            float64         `json:"score"`
 	Delegation       bool            `json:"delegation,omitempty"`
+	Duplicate        bool            `json:"duplicate,omitempty"`
 	Reasons          []LineageReason `json:"reasons,omitempty"`
 	RuleVersion      string          `json:"rule_version"`
 }
@@ -86,17 +87,19 @@ type LineageUnresolved struct {
 }
 
 type ContentObserved struct {
-	Source          string         `json:"source"`
-	Role            string         `json:"role,omitempty"`
-	MediaType       string         `json:"media_type,omitempty"`
-	Integrity       string         `json:"integrity"`
-	Confidentiality string         `json:"confidentiality"`
-	Labels          []LabelRef     `json:"labels,omitempty"`
-	Preview         string         `json:"preview,omitempty"`
-	CallID          string         `json:"call_id,omitempty"`
-	ToolCallID      string         `json:"tool_call_id,omitempty"`
-	IsError         bool           `json:"is_error,omitempty"`
-	Redactions      []RedactionHit `json:"redactions,omitempty"`
+	Source          string           `json:"source"`
+	Role            string           `json:"role,omitempty"`
+	MediaType       string           `json:"media_type,omitempty"`
+	Integrity       string           `json:"integrity"`
+	Confidentiality string           `json:"confidentiality"`
+	Provenance      *LabelProvenance `json:"provenance,omitempty"`
+	Taint           []string         `json:"taint,omitempty"`
+	Labels          []LabelRef       `json:"labels,omitempty"`
+	Preview         string           `json:"preview,omitempty"`
+	CallID          string           `json:"call_id,omitempty"`
+	ToolCallID      string           `json:"tool_call_id,omitempty"`
+	IsError         bool             `json:"is_error,omitempty"`
+	Redactions      []RedactionHit   `json:"redactions,omitempty"`
 }
 
 type RedactionHit struct {
@@ -259,9 +262,21 @@ type DelegationSpawn struct {
 }
 
 type LabelRef struct {
-	Content         string `json:"content"`
-	Integrity       string `json:"integrity"`
-	Confidentiality string `json:"confidentiality"`
+	Content         string           `json:"content"`
+	Integrity       string           `json:"integrity"`
+	Confidentiality string           `json:"confidentiality"`
+	Provenance      *LabelProvenance `json:"provenance,omitempty"`
+	Taint           []string         `json:"taint,omitempty"`
+}
+
+// LabelProvenance is the recorded origin of a labelled value. SourceRefs names every content
+// reference the value was derived from, so a reader can walk back to the inputs of a join.
+type LabelProvenance struct {
+	Origin     string   `json:"origin,omitempty"`
+	SourceRefs []string `json:"source_refs,omitempty"`
+	CallID     string   `json:"call_id,omitempty"`
+	InstanceID string   `json:"instance_id,omitempty"`
+	Depth      int      `json:"depth,omitempty"`
 }
 
 type DelegationReturn struct {
@@ -319,10 +334,49 @@ type ApprovalConsumed struct {
 }
 
 type CapabilityGranted struct {
-	InstanceID     string `json:"agent_instance_id"`
-	ParentInstance string `json:"parent_instance_id,omitempty"`
-	Capability     string `json:"capability"`
-	Source         string `json:"source"`
+	InstanceID     string           `json:"agent_instance_id"`
+	ParentInstance string           `json:"parent_instance_id,omitempty"`
+	Capability     string           `json:"capability"`
+	Source         string           `json:"source"`
+	Token          *CapabilityToken `json:"token,omitempty"`
+}
+
+// CapabilityToken is the signed authority to perform one class of action. Its signature is checked
+// during replay, so an event that names a token the signature does not cover is rejected.
+type CapabilityToken struct {
+	ID          string           `json:"id"`
+	ProjectID   string           `json:"project_id"`
+	TaskID      string           `json:"task_id"`
+	InstanceID  string           `json:"agent_instance_id"`
+	Capability  string           `json:"capability"`
+	Constraints TokenConstraints `json:"constraints,omitempty"`
+	IntentHash  string           `json:"intent_hash,omitempty"`
+	ParentToken string           `json:"parent_token,omitempty"`
+	ApprovalID  string           `json:"approval_id,omitempty"`
+	IssuedAt    time.Time        `json:"issued_at"`
+	ExpiresAt   time.Time        `json:"expires_at"`
+	KeyID       string           `json:"key_id"`
+	Signature   string           `json:"signature"`
+}
+
+type TokenConstraints struct {
+	Tools      []string `json:"tools,omitempty"`
+	Sinks      []string `json:"sinks,omitempty"`
+	Labels     []string `json:"labels,omitempty"`
+	MaxUses    int64    `json:"max_uses,omitempty"`
+	CallBudget int64    `json:"call_budget,omitempty"`
+}
+
+type CapabilityConsumed struct {
+	TokenID    string `json:"token_id"`
+	InstanceID string `json:"agent_instance_id"`
+	Capability string `json:"capability"`
+	ActionID   string `json:"action_id,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	Sink       string `json:"sink,omitempty"`
+	Label      string `json:"label,omitempty"`
+	IntentHash string `json:"intent_hash,omitempty"`
+	Uses       int64  `json:"uses"`
 }
 
 type DelegationGranted struct {

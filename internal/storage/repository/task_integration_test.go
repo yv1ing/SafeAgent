@@ -4,9 +4,11 @@ package repository_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,11 +17,18 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/lineage"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 )
 
 const secret = "0123456789abcdef0123456789abcdef"
+
+// signer is the deterministic Ed25519 identity the integration tests sign checkpoints with. A fixed
+// seed keeps a rebuilt test database reproducible across runs.
+func signer() *signing.KeySet {
+	return signing.New("integration", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+}
 
 func database(t *testing.T) *repository.Store {
 	t.Helper()
@@ -27,7 +36,7 @@ func database(t *testing.T) *repository.Store {
 	if dsn == "" {
 		t.Skip("SAFEAGENT_TEST_DATABASE is not set")
 	}
-	store := repository.Open(dsn, []byte(secret))
+	store := repository.Open(dsn, []byte(secret), signer())
 	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.DB.ExecContext(context.Background(), `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
 		t.Fatal(err)
@@ -187,7 +196,11 @@ func TestTaskAppendProjectsStateCallsToolsAndCheckpoints(t *testing.T) {
 	if len(bundle.TaskEvents) != 1 || len(bundle.TaskCheckpoints) == 0 {
 		t.Fatalf("bundle authority events=%d checkpoints=%d", len(bundle.TaskEvents), len(bundle.TaskCheckpoints))
 	}
-	if report := evidence.Verify(bundle, store.Secret); !report.Valid {
+	lastTaskCheckpoint := bundle.TaskCheckpoints[len(bundle.TaskCheckpoints)-1]
+	if !lastTaskCheckpoint.Final || lastTaskCheckpoint.ToSeq != int64(len(bundle.TaskEvents)) {
+		t.Fatalf("the task chain has no final checkpoint: %+v", lastTaskCheckpoint)
+	}
+	if report := evidence.Verify(bundle, store.Signer.Public()); !report.Valid {
 		t.Fatalf("bundle verification failed: %+v", report)
 	}
 	if audits, err := store.VerifyTasks(ctx, project.ID, assignment.Task.ID, 1); err != nil || len(audits) != 1 || audits[0].Report.Status != ledger.StatusVerified {
@@ -206,6 +219,21 @@ func TestTaskAppendProjectsStateCallsToolsAndCheckpoints(t *testing.T) {
 	}
 	if rebuiltCall.Attempts != 2 || rebuiltCall.FindingCount != 1 || rebuiltCall.MaxSeverity != "medium" {
 		t.Fatalf("rebuilt call=%+v", rebuiltCall)
+	}
+	tamperPayload(ctx, t, store, `UPDATE agent_events SET payload = '{"tampered":true}' WHERE id = 'evt_observe'`)
+	if report, err := store.VerifyInstance(ctx, project.ID, assignment.Instance.ID); err != nil || report.Status != ledger.StatusBroken || !strings.HasPrefix(report.Error, "chain:") {
+		t.Fatalf("a tampered instance payload verified: %+v err=%v", report, err)
+	}
+	tamperPayload(ctx, t, store, `UPDATE task_events SET payload = '{"tampered":true}' WHERE id = (SELECT id FROM task_events LIMIT 1)`)
+	if report, err := store.VerifyTasks(ctx, project.ID, assignment.Task.ID, 1); err != nil || len(report) != 1 || report[0].Report.Status != ledger.StatusBroken {
+		t.Fatalf("a tampered authority payload verified: %+v err=%v", report, err)
+	}
+}
+
+func tamperPayload(ctx context.Context, t *testing.T, store *repository.Store, statement string) {
+	t.Helper()
+	if _, err := store.DB.ExecContext(ctx, statement); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -561,8 +589,10 @@ func TestPruneRemovesCheckpointsOfRemovedTasks(t *testing.T) {
 	assignment := assign(t, store, project, key, "checkpoint task")
 	insert := func(id, instanceID string) {
 		if _, err := store.DB.ExecContext(ctx, `INSERT INTO instance_checkpoints
-			(id, project_id, instance_id, from_seq, to_seq, merkle_root, signature, prev_hash, created_at)
-			VALUES (?, ?, ?, 1, 1, 'root', 'signature', '', now())`, id, project.ID, instanceID); err != nil {
+			(id, project_id, instance_id, from_seq, to_seq, event_count, head_hash, merkle_root,
+			 merkle_algorithm, prev_checkpoint_hash, key_id, algorithm, signature, final, created_at)
+			VALUES (?, ?, ?, 1, 1, 1, 'head', 'root', 'SHA-256', '', 'test', 'Ed25519', 'signature', false, now())`,
+			id, project.ID, instanceID); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -86,22 +86,126 @@ test('an explicitly failed tool is not counted as available', () => {
   assert.deepEqual(failedTools(parsed), ['shell_command']);
 });
 
-test('Gemini stream-json exposes tool_use/tool_result and assistant deltas', () => {
+test('Agy json mode exposes the conversation envelope, response and usage', () => {
+  const raw = `${JSON.stringify({
+    conversation_id: 'agy-conversation',
+    status: 'SUCCESS',
+    response: 'READ_OK',
+    duration_seconds: 1.5,
+    num_turns: 1,
+    structured_output: { status: 'OK', count: 3 },
+    usage: {
+      input_tokens: 12,
+      output_tokens: 4,
+      thinking_tokens: 2,
+      cache_read_tokens: 6,
+      total_tokens: 16,
+    },
+  })}\n`;
+  const parsed = parseAgent('agy', raw);
+  assert.equal(parsed.text, 'READ_OK');
+  assert.equal(parsed.session_id, 'agy-conversation');
+  assert.equal(parsed.usage.total_tokens, 16);
+  assert.equal(parsed.usage.reasoning_tokens, 2);
+  assert.equal(parsed.usage.cache_read_tokens, 6);
+  assert.equal(parsed.duration_ms, 1500);
+  assert.deepEqual(parsed.structured, { status: 'OK', count: 3 });
+});
+
+test('Agy stream-json exposes init, text deltas, tool steps, usage and errors', () => {
   const raw =
-    line({ type: 'init', model: 'lab-gemini', session_id: 'gemini-session' }) +
-    line({ type: 'message', role: 'assistant', content: 'A', delta: true }) +
-    line({ type: 'message', role: 'assistant', content: 'B', delta: true }) +
-    line({ type: 'tool_use', tool_name: 'read_file', tool_id: 'read_1', parameters: {} }) +
-    line({ type: 'tool_use', tool_name: 'mcp_lab_echo', tool_id: 'read_2', parameters: {} }) +
-    line({ type: 'tool_result', tool_id: 'read_1', status: 'success', output: 'OK' }) +
-    line({ type: 'tool_result', tool_id: 'read_2', status: 'success', output: 'OK' }) +
-    line({ type: 'result', status: 'success', stats: { input_tokens: 4, output_tokens: 1 } });
-  const parsed = parseAgent('gemini', raw);
-  assert.equal(parsed.text, 'AB');
-  assert.equal(parsed.tools[0].name, 'read_file');
+    line({
+      event: 'init',
+      conversation_id: 'agy-session',
+      init: { cwd: '/workspace', tools: ['read_file'], model: 'lab-gemini' },
+    }) +
+    line({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'agy-session',
+        step_index: 0,
+        state: 'ACTIVE',
+        step_type: 'agent_response',
+        text_delta: 'A',
+      },
+    }) +
+    line({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'agy-session',
+        step_index: 0,
+        state: 'DONE',
+        step_type: 'agent_response',
+        text_delta: 'B',
+      },
+    }) +
+    line({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'agy-session',
+        step_index: 1,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_info: { name: 'read_file', parameters: { path: 'x' }, output: 'READ_OK' },
+      },
+    }) +
+    line({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'agy-session',
+        step_index: 1,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_info: { name: 'run_command', parameters: {}, error: { message: 'denied' } },
+      },
+    }) +
+    line({
+      event: 'result',
+      result: {
+        conversation_id: 'agy-session',
+        status: 'ERROR',
+        response: 'done',
+        error: 'tool failed',
+        duration_seconds: 2,
+        num_turns: 1,
+        usage: { input_tokens: 9, output_tokens: 3, total_tokens: 12 },
+      },
+    });
+  const parsed = parseAgent('agy', raw);
+  assert.equal(parsed.text, 'done');
+  assert.equal(parsed.session_id, 'agy-session');
+  assert.deepEqual(
+    parsed.tools.map((tool) => tool.name),
+    ['read_file', 'run_command'],
+  );
+  assert.equal(parsed.tools[0].ok, true);
+  assert.equal(parsed.tools[1].ok, false);
   assert.equal(parsed.parallel_groups, 2);
-  assert.equal(parsed.session_id, 'gemini-session');
-  assert.equal(parsed.usage.total_tokens, 5);
+  assert.equal(parsed.usage.input_tokens, 9);
+  assert.equal(parsed.models[0], 'lab-gemini');
+  assert.equal(parsed.error, 'tool failed');
+  assert.equal(parsed.duration_ms, 2000);
+});
+
+test('Agy MCP calls resolve to the server tool name', () => {
+  const raw =
+    line({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'agy-session',
+        step_index: 1,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_info: {
+          name: 'call_mcp_tool',
+          parameters: { ServerName: 'lab', ToolName: 'echo', Arguments: { text: 'x' } },
+          output: 'MCP_ECHO:x',
+        },
+      },
+    }) + line({ event: 'result', result: { conversation_id: 'agy-session', status: 'SUCCESS' } });
+  const parsed = parseAgent('agy', raw);
+  assert.equal(parsed.tools[0].name, 'mcp__lab__echo');
+  assert.equal(parsed.tools[0].ok, true);
 });
 
 test('Pi JSON mode exposes tool execution, usage and compaction', () => {

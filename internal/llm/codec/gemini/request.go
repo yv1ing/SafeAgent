@@ -358,6 +358,12 @@ func (Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byte, htt
 		}
 	}
 	if len(system) > 0 {
+		if len(request.System) > 1 {
+			losses = append(losses, model.Loss{
+				Path: "system", Code: model.LossSystemBlocksMerged, Class: model.LossDegraded,
+				Detail: "several system blocks became one system instruction", To: model.Gemini,
+			})
+		}
 		instruction := map[string]any{"parts": system}
 		losses = append(losses, codec.RawFields(instruction, systemRaw, model.Gemini, "systemInstruction.raw")...)
 		root["systemInstruction"] = instruction
@@ -390,9 +396,11 @@ func (Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byte, htt
 }
 
 // geminiIDs reports a model generation whose functionCall schema carries ids. Older Gemini models
-// pair results by name and order and reject an unknown id field.
+// pair results by name and order and reject an unknown id field, so a dialogue with several calls to
+// one tool cannot round-trip. The encoder reports the loss instead of dropping the id silently, which
+// would pair a result with the wrong call without leaving a trace.
 func geminiIDs(modelName string) bool {
-	return strings.Contains(modelName, "gemini-3")
+	return strings.Contains(modelName, "gemini-3") || strings.Contains(modelName, "gemini-2.5")
 }
 
 func geminiRole(role model.Role) string {
@@ -444,8 +452,15 @@ func encodeFunctionCall(item *model.Item, peer codec.Peer, path string) (map[str
 		losses = append(losses, codec.Degraded(path+".args", "tool arguments were not a JSON object and were wrapped under input", model.Gemini))
 	}
 	entry := map[string]any{"functionCall": map[string]any{"name": call.Name, "args": args}}
-	if call.ID != "" && geminiIDs(peer.Model) {
-		entry["functionCall"].(map[string]any)["id"] = call.ID
+	if call.ID != "" {
+		if geminiIDs(peer.Model) {
+			entry["functionCall"].(map[string]any)["id"] = call.ID
+		} else {
+			losses = append(losses, model.Loss{
+				Path: path + ".id", Code: model.LossItemIDMapped, Class: model.LossDegraded,
+				Detail: "this Gemini model cannot carry a tool call id; a later result may be paired by name and order",
+			})
+		}
 	}
 	if call.Signature != nil {
 		if signature := peer.WireToolSignature(call.Signature, call.Name, call.Arguments); signature != "" {
@@ -509,14 +524,22 @@ func encodeFunctionResponse(item *model.Item, callNames map[string]string, path 
 		response = map[string]any{"error": text}
 	}
 	fr := map[string]any{"name": name, "response": response}
-	if item.CallID != "" && geminiIDs(peer.Model) {
-		fr["id"] = item.CallID
+	var losses []model.Loss
+	if item.CallID != "" {
+		if geminiIDs(peer.Model) {
+			fr["id"] = item.CallID
+		} else {
+			losses = append(losses, model.Loss{
+				Path: path + ".id", Code: model.LossItemIDMapped, Class: model.LossDegraded,
+				Detail: "this Gemini model cannot carry a tool result id; the result is paired by name and order",
+			})
+		}
 	}
 	if len(media) > 0 {
 		fr["parts"] = media
 	}
 	entry := map[string]any{"functionResponse": fr}
-	losses := codec.RawFields(entry, item.Raw, model.Gemini, path+".raw")
+	losses = append(losses, codec.RawFields(entry, item.Raw, model.Gemini, path+".raw")...)
 	return entry, losses, nil
 }
 

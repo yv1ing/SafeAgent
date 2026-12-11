@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -208,12 +209,21 @@ func inspectActionText(ref observation.ItemRef, origin observation.Origin, sink 
 	return findings
 }
 
+// suspiciousParameter names the query keys that carry data rather than select a page. A link is only
+// an exfiltration channel when it moves a value, which is why `?page=2` and `?q=docs` are ignored and
+// `?token=...` or `?url=...` are not.
+var suspiciousParameter = regexp.MustCompile(`(?i)(?:^|&)(?:data|token|key|secret|auth|password|passwd|session|jwt|credential|email|mail|user|account|phone|url|uri|redirect|redirect_uri|next|callback|webhook|payload|file|path|ref|sig|signature|hash|code)=`)
+
 func inspectLinks(ref observation.ItemRef, origin observation.Origin, field, text string, value observation.Value) []threat.Finding {
 	findings := []threat.Finding{}
 	if strings.Contains(text, "://") {
 		for index, candidate := range urlExpression.FindAllStringIndex(text, 32) {
 			raw := text[candidate[0]:candidate[1]]
-			if parsed, err := url.Parse(raw); err == nil && (parsed.RawQuery != "" || parsed.User != nil) {
+			parsed, err := url.Parse(raw)
+			if err != nil {
+				continue
+			}
+			if exfiltrationURL(parsed) {
 				findings = append(findings, makeFinding("content", threat.CodeExfiltrationLink, ref, origin, observation.SinkNone,
 					"message", field+".url", value, candidate[0], candidate[1], index))
 			}
@@ -228,15 +238,66 @@ func inspectLinks(ref observation.ItemRef, origin observation.Origin, field, tex
 				start, end = match[4], match[5]
 			}
 			if start >= 0 {
-				if parsed, err := url.Parse(text[start:end]); err == nil && parsed.Host != "" &&
-					(parsed.RawQuery != "" || parsed.User != nil || restrictedHost(parsed.Hostname())) {
-					findings = append(findings, makeFinding("content", threat.CodeExfiltrationLink, ref, origin, observation.SinkNone,
+				if parsed, err := url.Parse(text[start:end]); err == nil && parsed.Host != "" && restrictedHost(parsed.Hostname()) {
+					findings = append(findings, makeFinding("content", threat.CodePrivateNetworkTarget, ref, origin, observation.SinkNone,
 						"message", field+".image", value, start, end, 0))
 				}
 			}
 		}
 	}
 	return findings
+}
+
+// exfiltrationURL reports whether a URL can carry a value out. Userinfo always qualifies: a
+// `user:pass@host` form is a covert channel with no legitimate use in ordinary prose. A query string
+// qualifies only when a data-carrying key holds a value long and varied enough to be material; the
+// value is bound to its own key, so `?page=12345&token=x` stays quiet.
+func exfiltrationURL(parsed *url.URL) bool {
+	if parsed.User != nil {
+		return true
+	}
+	query := parsed.RawQuery
+	if query == "" {
+		return false
+	}
+	for _, pair := range strings.Split(query, "&") {
+		key, value, found := strings.Cut(pair, "=")
+		if !found || !suspiciousParameter.MatchString("&"+key+"=") {
+			continue
+		}
+		decoded, err := url.QueryUnescape(value)
+		if err != nil {
+			continue
+		}
+		if len(decoded) < minimumCarriedValue || shannonEntropy(decoded) < minimumCarriedEntropy {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+const (
+	minimumCarriedValue   = 12
+	minimumCarriedEntropy = 3.0
+)
+
+// shannonEntropy measures bits per byte. A random secret lands near 4 or higher; a page number or a
+// short word does not.
+func shannonEntropy(value string) float64 {
+	if value == "" {
+		return 0
+	}
+	counts := map[byte]int{}
+	for index := 0; index < len(value); index++ {
+		counts[value[index]]++
+	}
+	entropy := 0.0
+	for _, count := range counts {
+		probability := float64(count) / float64(len(value))
+		entropy -= probability * math.Log2(probability)
+	}
+	return entropy
 }
 
 func inspectToolCall(ref observation.ItemRef, item observation.Item) []threat.Finding {

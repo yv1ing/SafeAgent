@@ -17,14 +17,17 @@ services:
       retries: 20
 
   safeagent:
-    build:
-      context: .
+    build: .
     image: safeagent:latest
     restart: always
     depends_on:
       postgres:
         condition: service_healthy
     ports:
-      - 8080:8080
+      - "8080:8080"
     volumes:
       - ./config.toml:/app/config.toml:ro
+      # The signing pair signs every checkpoint and evidence bundle. Keep the private key owner-only;
+      # the public key travels with each exported bundle.
+      - ./signing.pem:/etc/safeagent/signing.pem:ro
+      - ./signing.pub:/etc/safeagent/signing.pub:ro

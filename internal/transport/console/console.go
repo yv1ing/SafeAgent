@@ -37,6 +37,7 @@ type Services struct {
 	Operations *service.OperationService
 	Guard      *guard.Service
 	Policy     *service.PolicyService
+	Approval   *service.ApprovalService
 	Monitor    *service.MonitorService
 	Task       *service.TaskService
 	Agent      *service.AgentService
@@ -99,6 +100,7 @@ func (console *Console) register() {
 	console.registerStats()
 	console.registerOperations()
 	console.registerPolicies()
+	console.registerApprovals()
 	console.registerDecisionModel()
 	console.registerMonitor()
 }

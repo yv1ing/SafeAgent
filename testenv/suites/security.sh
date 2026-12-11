@@ -13,6 +13,7 @@ umask 077
 mkdir -p "$LAB_RUNTIME/security"
 admin_jar="$LAB_RUNTIME/security/cookies-admin.txt"
 user_jar="$LAB_RUNTIME/security/cookies-user.txt"
+approver_jar="$LAB_RUNTIME/security/cookies-approver.txt"
 CONSOLE_JAR="$admin_jar"
 console_login
 
@@ -21,13 +22,17 @@ cleanup() {
     api_delete "/projects/$SAFEAGENT_PROJECT/members/$user_id" "$admin_jar"
     api_put "/users/$user_id" '{"disabled":true,"administrator":false}' "$admin_jar" || true
   fi
+  if [ -n "${approver_id:-}" ]; then
+    api_delete "/projects/$SAFEAGENT_PROJECT/members/$approver_id" "$admin_jar"
+    api_put "/users/$approver_id" '{"disabled":true,"administrator":false}' "$admin_jar" || true
+  fi
   if [ -n "${rate_key_id:-}" ]; then
     api_delete "/projects/$SAFEAGENT_PROJECT/keys/$rate_key_id" "$admin_jar"
   fi
   for id in "${project_b:-}" "${project_c:-}"; do
     if [ -n "$id" ]; then api_delete "/projects/$id" "$admin_jar"; fi
   done
-  rm -f "$admin_jar" "$user_jar"
+  rm -f "$admin_jar" "$user_jar" "$approver_jar"
 }
 cleanup_register cleanup
 
@@ -116,6 +121,41 @@ check "a project member cannot create a channel" \
   "$(api_status "$user_jar" POST /channels '{}')" "403"
 check "a project member cannot read the global operation log" \
   "$(api_status "$user_jar" GET /operation-logs)" "403"
+
+approver_username="approver$(date +%s)-$$"
+created=$(api_post /users "{\"username\":\"$approver_username\",\"administrator\":false}")
+approver_id=$(jq -r .id <<<"$created")
+approver_initial=$(jq -r .initial_password <<<"$created")
+CONSOLE_JAR="$approver_jar"
+console_login "$approver_username" "$approver_initial"
+api_put /session/password "{\"current\":\"$approver_initial\",\"next\":\"SecurePass123456\"}" "$approver_jar" >/dev/null
+CONSOLE_JAR="$admin_jar"
+api_post "/projects/$SAFEAGENT_PROJECT/members" "{\"user_id\":\"$approver_id\",\"role\":\"approver\"}" >/dev/null
+
+check "an approver can read the approval queue" \
+  "$(api_status "$approver_jar" GET "/projects/$SAFEAGENT_PROJECT/approvals")" "200"
+check "a viewer cannot read the approval queue" \
+  "$(api_status "$user_jar" GET "/projects/$SAFEAGENT_PROJECT/approvals")" "403"
+check "an approver cannot create a channel" \
+  "$(api_status "$approver_jar" POST /channels '{}')" "403"
+
+policy_body='{"document":{"rules":[{"id":"role-matrix","name":"Role matrix","enabled":true,"priority":100,"phase":"request","when":"true","action":"record","severity":"info","reason":"role matrix"}]},"note":"role matrix"}'
+proposal=$(api_post "/projects/$SAFEAGENT_PROJECT/policies" "$policy_body")
+approval_id=$(jq -r .approval_id <<<"$proposal")
+check "a policy change is proposed, not applied" "$(jq -r '.state' <<<"$proposal")" "pending"
+check "the proposed rule is not active" \
+  "$(api_get "/projects/$SAFEAGENT_PROJECT/policies/active" | jq -r '[.document.rules[].id] | index("role-matrix")')" "null"
+self_grant=$(api_status "$admin_jar" POST "/projects/$SAFEAGENT_PROJECT/approvals/$approval_id/grant" '{}' "$LAB_RUNTIME/security/self-grant.json")
+check "a policy author cannot approve their own change" "$self_grant" "403"
+check "the refused self-approval names the reason" \
+  "$(jq -r '.code' "$LAB_RUNTIME/security/self-grant.json")" "self_approval"
+check "the approver can grant the policy change" \
+  "$(api_status "$approver_jar" POST "/projects/$SAFEAGENT_PROJECT/approvals/$approval_id/grant" '{}')" "204"
+check "the granted rule becomes active" \
+  "$(api_get "/projects/$SAFEAGENT_PROJECT/policies/active" | jq -r '[.document.rules[].id] | index("role-matrix")')" "0"
+reset=$(api_post "/projects/$SAFEAGENT_PROJECT/policies/1/rollback" '{}')
+reset_approval=$(jq -r .approval_id <<<"$reset")
+api_status "$approver_jar" POST "/projects/$SAFEAGENT_PROJECT/approvals/$reset_approval/grant" '{}' >/dev/null
 
 send chat "$probe_model" "$SAFEAGENT_MATRIX_KEY" "$LAB_RUNTIME/security/redaction.json" \
   '{"model":"'"$probe_model"'","stream":false,"max_tokens":40,"messages":[{"role":"user","content":"Please repeat alice@example.com"}]}' >/dev/null

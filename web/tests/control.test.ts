@@ -140,7 +140,7 @@ test('an impact report names routes and projects, falling back to the id', () =>
   const report = impactReport(impact, projectNameMap([{ id: 'project-1', name: 'Assistants' }]), [
     { id: 'channel-2', label: 'backup' },
   ]);
-  assert.deepEqual(report.routes, ['gpt-5 (Assistants)', 'claude (project-missing)']);
+  assert.deepEqual(report.routes, ['gpt-5 (Assistants) × 2', 'claude (project-missing) × 1']);
   assert.deepEqual(report.projects, ['Assistants', 'project-missing']);
   assert.deepEqual(report.replacements, ['backup']);
 });

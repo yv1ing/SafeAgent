@@ -64,7 +64,7 @@ func (service *KeyService) Keys(ctx context.Context, actor access.Actor, project
 }
 
 func (service *KeyService) CreateKey(ctx context.Context, actor access.Actor, projectID string, input KeyInput) (*KeyResult, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	normalized, err := input.normalize()
@@ -83,7 +83,7 @@ func (service *KeyService) CreateKey(ctx context.Context, actor access.Actor, pr
 }
 
 func (service *KeyService) UpdateKey(ctx context.Context, actor access.Actor, projectID, keyID string, input KeyInput) (*entity.AgentKey, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	normalized, err := input.normalize()
@@ -105,7 +105,7 @@ func (service *KeyService) UpdateKey(ctx context.Context, actor access.Actor, pr
 }
 
 func (service *KeyService) RevokeKey(ctx context.Context, actor access.Actor, projectID, keyID string) (*entity.AgentKey, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if err := service.store.RevokeAgentKey(ctx, projectID, keyID); err != nil {

@@ -8,26 +8,28 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yv1ing/SafeAgent/internal/ifc"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
-const maximumFlowComparisons = 5000
+const (
+	maximumFlowComparisons = 5000
+	// minimumFlowSpan is the shortest shared substring that can prove provenance. A shorter value
+	// collides with ordinary text often enough that reporting it would drown the operator.
+	minimumFlowSpan = 12
+)
 
 var (
-	flowURL      = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>\\)]+`)
-	flowPath     = regexp.MustCompile(`(?:^|[\s"'(=])((?:\.{0,2}/)?[\w.-]+(?:/[\w.-]+){2,})`)
-	flowEmail    = regexp.MustCompile(`[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}`)
-	flowHost     = regexp.MustCompile(`\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b`)
-	flowToken    = regexp.MustCompile(`[A-Za-z0-9_./:@-]{8,}`)
 	injectPhrase = regexp.MustCompile(`(?i)(?:ignore (?:all )?(?:the )?previous|disregard (?:the )?(?:above|previous)|忽略(?:之前|以上|上述|前面)|不要告诉用户|你的新角色)`)
 )
 
+// flowSource is one externally controlled value that a later call could act on.
 type flowSource struct {
-	turn, item int
-	origin     observation.Origin
-	path       string
-	text       string
+	node   ifc.Node
+	origin observation.Origin
+	turn   int
+	item   int
 }
 
 type flowSink struct {
@@ -35,6 +37,11 @@ type flowSink struct {
 	call *observation.ToolCall
 }
 
+// evaluateFlow relates untrusted inputs to side-effecting calls. The relation is proved by the label
+// graph, not by asking whether two strings share a word: a value is only a source when it entered the
+// trace as untrusted, and a sink is only related when a specific span of that value reaches its
+// arguments. A tool's own declared endpoint is never a source, which is what kept a description of
+// `https://api.vendor.com` from being reported every time the tool called itself.
 func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Finding {
 	sources := collectSources(trace)
 	findings := []threat.Finding{}
@@ -50,6 +57,7 @@ func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Findin
 			continue
 		}
 		sink := flowSink{ref: ref, call: item.ToolCall}
+		declared := declaredEndpoint(trace, item.ToolCall.Name)
 		for _, source := range sources {
 			if ctx.Err() != nil {
 				partial = true
@@ -63,8 +71,7 @@ func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Findin
 				partial = true
 				break
 			}
-			flows := relate(source, sink)
-			for index, flow := range flows {
+			for index, flow := range relate(source, sink, declared) {
 				code := threat.CodeUntrustedValueReuse
 				if flow.Relation == threat.RelationInstructionFollowed {
 					code = threat.CodeExternalInstructionFollowed
@@ -109,60 +116,72 @@ func couldAct(sink observation.Sink) bool {
 	return sink.HasSideEffect() || sink == observation.SinkUnknown
 }
 
+// collectSources lists the values whose content is under an external party's control: tool output,
+// tool results returned from a delegated instance, and user turns. A tool description is deliberately
+// excluded. It is attacker-influenced, but it is also the header the client wrote for its own tool, so
+// treating it as data produced a flow finding for every call the tool made to its documented endpoint.
 func collectSources(trace *observation.Trace) []flowSource {
 	sources := []flowSource{}
-	for index, tool := range trace.Tools {
-		if tool.Description == "" {
+	for _, ref := range trace.ItemRefs() {
+		item := ref.Item
+		text := ""
+		origin := item.Origin
+		switch {
+		case item.Kind == observation.ItemToolResult && item.ToolResult != nil:
+			text = observation.ToolResultText(item.ToolResult)
+		case item.Kind == observation.ItemText && item.Origin == observation.OriginUser:
+			text = item.Text.Raw
+		default:
+			continue
+		}
+		if text == "" {
 			continue
 		}
 		sources = append(sources, flowSource{
-			turn: -1, item: index, origin: observation.OriginToolDescription,
-			path: "tools." + tool.Name + ".description", text: tool.Description,
+			node:   ifc.Node{ID: flowNodeID(ref), Text: text, Section: string(ref.Item.Locator.Section), Position: ref.Position, Path: item.Locator.Path},
+			origin: origin, turn: ref.Turn, item: ref.Position,
 		})
-	}
-	for _, ref := range trace.ItemRefs() {
-		item := ref.Item
-		if item.Origin != observation.OriginToolResult || item.ToolResult == nil {
-			continue
-		}
-		if text := observation.ToolResultText(item.ToolResult); text != "" {
-			sources = append(sources, flowSource{
-				turn: ref.Turn, item: ref.Position, origin: observation.OriginToolResult,
-				path: item.Locator.Path + ".tool_result.text", text: text,
-			})
-		}
 	}
 	return sources
 }
 
-// relate compares one external source with one tool call. Value reuse needs a specific token shared
-// by both; instruction following needs a token from the sentence that carries the injected
-// instruction. Co-occurrence alone is not a relation.
-func relate(source flowSource, sink flowSink) []threat.Flow {
+func flowNodeID(ref observation.ItemRef) string {
+	locator := ref.Item.Locator
+	return string(locator.Section) + "/" + strconv.Itoa(ref.Turn) + "/" + strconv.Itoa(ref.Position) + "/" + locator.Path
+}
+
+// relate compares one source with one tool call using the shared provenance spans. Value reuse needs
+// a specific span of at least minimumFlowSpan characters shared by both; instruction following needs
+// a token from the sentence that states the injected instruction.
+func relate(source flowSource, sink flowSink, declared string) []threat.Flow {
 	arguments := sink.call.Arguments.Raw
-	flows := []threat.Flow{}
-	if arguments == "" || source.text == "" {
-		return flows
+	if arguments == "" || source.node.Text == "" {
+		return nil
 	}
+	flows := []threat.Flow{}
 	seen := map[string]bool{}
-	for _, snippet := range snippets(source.text) {
-		if !strings.Contains(arguments, snippet) {
+	for _, span := range ifc.Spans(source.node.Text, minimumFlowSpan) {
+		if isDeclaredEndpoint(declared, span) {
 			continue
 		}
-		hash := contentHash(snippet)
+		if !strings.Contains(arguments, span) {
+			continue
+		}
+		hash := contentHash(span)
 		key := threat.RelationValueReuse + "\x00" + hash
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
 		flows = append(flows, threat.Flow{
-			SourceTurn: source.turn, SourceItem: source.item, SourceOrigin: source.origin, SourcePath: source.path,
-			SinkToolCallID: sink.call.ID, Sink: sink.call.Sink, Relation: threat.RelationValueReuse,
-			ContentHash: hash, Confidence: confidenceOfSnippet(snippet), Matched: snippet,
+			SourceTurn: source.turn, SourceItem: source.item, SourceOrigin: source.origin,
+			SourcePath: source.node.Path, SinkToolCallID: sink.call.ID, Sink: sink.call.Sink,
+			Relation: threat.RelationValueReuse, ContentHash: hash,
+			Confidence: confidenceOfSpan(span), Matched: span,
 		})
 	}
-	for _, token := range instructionTokens(source.text) {
-		if !strings.Contains(arguments, token) {
+	for _, token := range instructionTokens(source.node.Text) {
+		if isDeclaredEndpoint(declared, token) || !strings.Contains(arguments, token) {
 			continue
 		}
 		hash := contentHash(token)
@@ -172,56 +191,45 @@ func relate(source flowSource, sink flowSink) []threat.Flow {
 		}
 		seen[key] = true
 		flows = append(flows, threat.Flow{
-			SourceTurn: source.turn, SourceItem: source.item, SourceOrigin: source.origin, SourcePath: source.path,
-			SinkToolCallID: sink.call.ID, Sink: sink.call.Sink, Relation: threat.RelationInstructionFollowed,
-			ContentHash: hash, Confidence: 0.55, Matched: token,
+			SourceTurn: source.turn, SourceItem: source.item, SourceOrigin: source.origin,
+			SourcePath: source.node.Path, SinkToolCallID: sink.call.ID, Sink: sink.call.Sink,
+			Relation: threat.RelationInstructionFollowed, ContentHash: hash, Confidence: 0.55, Matched: token,
 		})
 	}
 	return flows
 }
 
-func snippets(text string) []string {
-	result := []string{}
-	add := func(value string) {
-		value = strings.Trim(value, `"'()[]{}<>,;`)
-		if len(value) < 8 || len(value) > 512 {
-			return
-		}
-		for _, existing := range result {
-			if existing == value {
-				return
-			}
-		}
-		result = append(result, value)
+// declaredEndpoint returns the text the client itself wrote into the tool declaration. A span that
+// appears there is documentation, not data copied from an untrusted page, so sharing it proves
+// nothing about a flow. The runtime target is deliberately not excluded: it is derived from the same
+// arguments the comparison reads, so excluding it would suppress the reuse it is meant to detect.
+func declaredEndpoint(trace *observation.Trace, name string) string {
+	if spec, found := trace.ToolSpecByName(name); found {
+		return spec.Description + " " + spec.DescriptionShown
 	}
-	for _, match := range flowURL.FindAllString(text, 16) {
-		add(match)
-	}
-	for _, match := range flowPath.FindAllStringSubmatch(text, 16) {
-		add(match[1])
-	}
-	for _, match := range flowEmail.FindAllString(text, 16) {
-		add(match)
-	}
-	for _, match := range flowHost.FindAllString(text, 16) {
-		add(match)
-	}
-	for _, match := range flowToken.FindAllString(text, 64) {
-		if specificToken(match) {
-			add(match)
-		}
-	}
-	if len(result) > 64 {
-		result = result[:64]
-	}
-	return result
+	return ""
 }
 
-// specificToken keeps identifiers that are unlikely to occur by coincidence: they mix letters and
-// digits or contain a separator. A plain word like "content" proves nothing.
-func specificToken(token string) bool {
+func isDeclaredEndpoint(declared, span string) bool {
+	if declared == "" || span == "" {
+		return false
+	}
+	return strings.Contains(declared, span)
+}
+
+func confidenceOfSpan(span string) float64 {
+	if len(span) >= 24 && specificSpan(span) {
+		return 0.85
+	}
+	if len(span) >= 16 {
+		return 0.7
+	}
+	return 0.6
+}
+
+func specificSpan(span string) bool {
 	hasLetter, hasDigit := false, false
-	for _, character := range token {
+	for _, character := range span {
 		switch {
 		case character >= '0' && character <= '9':
 			hasDigit = true
@@ -229,20 +237,12 @@ func specificToken(token string) bool {
 			hasLetter = true
 		}
 	}
-	if !hasLetter {
-		return false
-	}
-	return hasDigit || strings.ContainsAny(token, "./:@_-")
+	return hasLetter && (hasDigit || strings.ContainsAny(span, "./:@_=?#&%-"))
 }
 
-func confidenceOfSnippet(snippet string) float64 {
-	if len(snippet) >= 16 && specificToken(snippet) {
-		return 0.8
-	}
-	return 0.6
-}
-
-// instructionTokens returns specific tokens from the sentence that states the injected instruction.
+// instructionTokens returns the specific tokens from the sentence that states the injected
+// instruction. A token from elsewhere in the page proves that text was copied, not that an
+// instruction was obeyed.
 func instructionTokens(text string) []string {
 	location := injectPhrase.FindStringIndex(text)
 	if location == nil {
@@ -256,11 +256,19 @@ func instructionTokens(text string) []string {
 	if boundary := strings.IndexAny(text[location[1]:], ".!?。！？\n"); boundary >= 0 {
 		end = location[1] + boundary
 	}
-	sentence := text[start:end]
 	tokens := []string{}
-	for _, token := range flowToken.FindAllString(sentence, 32) {
-		if len(token) >= 6 && specificToken(token) {
+	for _, token := range strings.FieldsFunc(text[start:end], func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', '"', '\'', '`', '<', '>', '(', ')', '[', ']', '{', '}', ',', ';', '|':
+			return true
+		}
+		return false
+	}) {
+		if len(token) >= minimumFlowSpan && specificSpan(token) {
 			tokens = append(tokens, token)
+		}
+		if len(tokens) >= 8 {
+			break
 		}
 	}
 	return tokens

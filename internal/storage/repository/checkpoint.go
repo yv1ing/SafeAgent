@@ -5,36 +5,130 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/uptrace/bun"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
 
-func saveCheckpoint(ctx context.Context, tx bun.Tx, instanceID string, events []ledger.Event, secret []byte) (*entity.Checkpoint, error) {
-	if len(events) == 0 {
+// saveCheckpoint signs one instance range and stores it. The final flag marks the last checkpoint of
+// a closed chain: a verifier treats a final checkpoint that does not reach the chain head as
+// evidence that the tail was removed.
+func saveCheckpoint(ctx context.Context, tx bun.Tx, instanceID string, events []ledger.Event, keys *signing.KeySet, final bool) (*entity.Checkpoint, error) {
+	if len(events) == 0 || keys == nil {
 		return nil, nil
 	}
-	previous := new(entity.Checkpoint)
-	err := tx.NewSelect().Model(previous).Where("instance_id = ?", instanceID).Order("to_seq DESC").Limit(1).Scan(ctx)
 	var prior *evidence.Checkpoint
-	if err == nil {
-		prior = &evidence.Checkpoint{ID: previous.ID, InstanceID: previous.InstanceID, FromSeq: previous.FromSeq, ToSeq: previous.ToSeq, MerkleRoot: previous.MerkleRoot, Signature: previous.Signature, PrevHash: previous.PrevHash, CreatedAt: previous.CreatedAt}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	previous, err := latestCheckpoint(ctx, tx, "instance_checkpoints", "instance_id", instanceID)
+	if err != nil {
 		return nil, err
 	}
-	checkpoint := evidence.NewCheckpoint(instanceID, events, secret, prior)
+	if previous != nil {
+		prior = previous
+	}
+	checkpoint, err := evidence.NewCheckpoint(events[0].ProjectID, evidence.ScopeInstance, events[0].TaskID, instanceID, events, keys, prior, final)
+	if err != nil {
+		return nil, err
+	}
 	row := &entity.Checkpoint{
-		ID: checkpoint.ID, ProjectID: events[0].ProjectID, InstanceID: checkpoint.InstanceID,
-		FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq,
-		MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature, PrevHash: checkpoint.PrevHash,
-		CreatedAt: checkpoint.CreatedAt,
+		ID: checkpoint.ID, ProjectID: checkpoint.ProjectID, InstanceID: checkpoint.InstanceID,
+		TaskID: checkpoint.TaskID, FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq,
+		EventCount: checkpoint.EventCount, HeadHash: checkpoint.HeadHash,
+		MerkleRoot: checkpoint.MerkleRoot, MerkleAlgorithm: checkpoint.MerkleAlgorithm,
+		PrevCheckpointHash: checkpoint.PrevCheckpointHash,
+		KeyID:              checkpoint.KeyID, Algorithm: checkpoint.Algorithm,
+		Signature: checkpoint.Signature, Final: checkpoint.Final, CreatedAt: checkpoint.CreatedAt,
 	}
 	if _, err := tx.NewInsert().Model(row).Exec(ctx); err != nil {
 		return nil, err
 	}
 	return row, nil
+}
+
+func saveTaskCheckpoint(ctx context.Context, tx bun.Tx, projectID, taskID string, events []ledger.Event, keys *signing.KeySet, final bool) (*entity.TaskCheckpoint, error) {
+	if len(events) == 0 || keys == nil {
+		return nil, nil
+	}
+	var prior *evidence.Checkpoint
+	previous, err := latestCheckpoint(ctx, tx, "task_checkpoints", "task_id", taskID)
+	if err != nil {
+		return nil, err
+	}
+	if previous != nil {
+		prior = previous
+	}
+	checkpoint, err := evidence.NewCheckpoint(projectID, evidence.ScopeTask, taskID, "", events, keys, prior, final)
+	if err != nil {
+		return nil, err
+	}
+	row := &entity.TaskCheckpoint{
+		ID: checkpoint.ID, ProjectID: checkpoint.ProjectID, TaskID: taskID,
+		FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq,
+		EventCount: checkpoint.EventCount, HeadHash: checkpoint.HeadHash,
+		MerkleRoot: checkpoint.MerkleRoot, MerkleAlgorithm: checkpoint.MerkleAlgorithm,
+		PrevCheckpointHash: checkpoint.PrevCheckpointHash,
+		KeyID:              checkpoint.KeyID, Algorithm: checkpoint.Algorithm,
+		Signature: checkpoint.Signature, Final: checkpoint.Final, CreatedAt: checkpoint.CreatedAt,
+	}
+	if _, err := tx.NewInsert().Model(row).Exec(ctx); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// latestCheckpoint reads the newest checkpoint of one chain so the next one can link to it. The
+// table and column names come from callers in this package, never from input.
+func latestCheckpoint(ctx context.Context, tx bun.Tx, table, column, id string) (*evidence.Checkpoint, error) {
+	var row struct {
+		ID                 string    `bun:"id"`
+		ProjectID          string    `bun:"project_id"`
+		TaskID             string    `bun:"task_id"`
+		InstanceID         string    `bun:"instance_id"`
+		FromSeq            int64     `bun:"from_seq"`
+		ToSeq              int64     `bun:"to_seq"`
+		EventCount         int64     `bun:"event_count"`
+		HeadHash           string    `bun:"head_hash"`
+		MerkleRoot         string    `bun:"merkle_root"`
+		MerkleAlgorithm    string    `bun:"merkle_algorithm"`
+		PrevCheckpointHash string    `bun:"prev_checkpoint_hash"`
+		KeyID              string    `bun:"key_id"`
+		Algorithm          string    `bun:"algorithm"`
+		Signature          string    `bun:"signature"`
+		Final              bool      `bun:"final"`
+		CreatedAt          time.Time `bun:"created_at"`
+	}
+	query := "SELECT id, project_id, " + checkpointScopeColumn(table) + ", from_seq, to_seq, event_count, head_hash, merkle_root, merkle_algorithm, prev_checkpoint_hash, key_id, algorithm, signature, final, created_at FROM " + table + " WHERE " + column + " = ? ORDER BY to_seq DESC LIMIT 1"
+	err := tx.NewRaw(query, id).Scan(ctx, &row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	scope := evidence.ScopeInstance
+	checkpoint := &evidence.Checkpoint{
+		ID: row.ID, ProjectID: row.ProjectID, FromSeq: row.FromSeq, ToSeq: row.ToSeq,
+		EventCount: row.EventCount, HeadHash: row.HeadHash, MerkleRoot: row.MerkleRoot,
+		MerkleAlgorithm: row.MerkleAlgorithm, PrevCheckpointHash: row.PrevCheckpointHash,
+		KeyID: row.KeyID, Algorithm: row.Algorithm, Signature: row.Signature,
+		Final: row.Final, CreatedAt: row.CreatedAt, Scope: scope,
+	}
+	if table == "task_checkpoints" {
+		checkpoint.Scope, checkpoint.TaskID = evidence.ScopeTask, row.TaskID
+	} else {
+		checkpoint.InstanceID = row.InstanceID
+	}
+	return checkpoint, nil
+}
+
+func checkpointScopeColumn(table string) string {
+	if table == "task_checkpoints" {
+		return "task_id"
+	}
+	return "instance_id"
 }
 
 func toEntityEvent(event ledger.Event) *entity.AgentEvent {
@@ -49,6 +143,7 @@ func toEntityEvent(event ledger.Event) *entity.AgentEvent {
 		Principal: event.Principal, CallID: event.CallID, ActionID: event.ActionID, OccurredAt: event.At,
 		Inputs: inputs, Outputs: outputs, Checks: checks,
 		Capture: capture, Payload: event.Payload, PrevHash: event.PrevHash, Hash: event.Hash,
+		SchemaVersion: event.Schema,
 	}
 }
 
@@ -62,7 +157,7 @@ func fromEntityEvent(row *entity.AgentEvent) (ledger.Event, error) {
 		InstanceID: row.InstanceID, Seq: row.Seq,
 		Kind: ledger.Kind(row.Kind), Boundary: ledger.Boundary(row.Boundary), Actor: ledger.Actor(row.Actor),
 		Principal: row.Principal, CallID: row.CallID, ActionID: row.ActionID, At: row.OccurredAt,
-		Payload: payload, PrevHash: row.PrevHash, Hash: row.Hash,
+		Payload: payload, PrevHash: row.PrevHash, Hash: row.Hash, Schema: row.SchemaVersion,
 	}
 	if err := json.Unmarshal(row.Inputs, &event.Inputs); err != nil {
 		return ledger.Event{}, err

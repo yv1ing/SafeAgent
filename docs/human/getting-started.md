@@ -2,11 +2,11 @@
 
 [中文](getting-started_zh.md) · English
 
-This guide takes a checkout through gateway startup, console initialization, and the first agent request.
+This guide starts from a checkout and walks through gateway startup, console initialization and the first agent request.
 
 ## Prerequisites
 
-Running with Docker needs only Docker Engine. Building from source additionally needs Go 1.27.4 or newer, Node.js 22 or newer, GNU Make, and a PostgreSQL 17 instance with the database created in advance.
+Running with Docker needs only Docker Engine. Building from source additionally needs Go 1.27.5 or newer, Node.js 22 or newer, GNU Make, and a PostgreSQL 17 instance with the database created in advance.
 
 ## Configuration
 
@@ -16,9 +16,9 @@ Copy the example configuration:
 cp config.example.toml config.toml
 ```
 
-Generate the instance key with `openssl rand -base64 32` and set it here, then follow either the Docker or the source section below for the remaining values.
+Generate the encryption key with `openssl rand -base64 32` and set it as `encryption_key`. Generate the signing pair with `openssl genpkey -algorithm ED25519 -out signing.pem` and `openssl pkey -in signing.pem -pubout -out signing.pub`; point `signing_key_file` and `signing_public_file` at those files, and set `signing_key_id` to the identifier written into checkpoints. Follow either the Docker or the source section below for the remaining values.
 
-> `instance_key` must be a standard base64 encoding of 32 bytes. It signs task event chains and encrypts channel credentials. If it is lost, saved credentials and existing task chains cannot be recovered, so keep a separate backup.
+> `encryption_key` must be a standard base64 encoding of 32 bytes. It encrypts stored credentials and content. The Ed25519 private key signs checkpoints and evidence bundles; it must not be group or world readable. Back up both: a lost encryption key makes stored content unreadable, and a lost signing key prevents new attestations under that identity, while an existing bundle still verifies against the public key it carries.
 
 Set `secure_cookies` to `false` only when the console is accessed over plain HTTP; other environments should use HTTPS and keep the default `true`.
 
@@ -34,7 +34,7 @@ database_url = "postgres://safeagent:change-me@postgres:5432/safeagent?sslmode=d
 secure_cookies = false
 ```
 
-The compose file publishes port 8080 on all interfaces; change the database password in `docker-compose.prod.yml` and `database_url` before starting the stack.
+The compose file publishes port 8080 on all interfaces; change the database password in `docker-compose.prod.yml` and `database_url` before starting the stack. Mount the signing files into the container at the configured paths and make them readable by the container user, while the private key stays owner-only.
 
 Start the stack:
 
@@ -65,7 +65,7 @@ build/bin/safeagent -config config.toml serve
 
 On the first start against an empty database, the service initializes the schema and prints the administrator account and password once. With Docker, run `docker compose -f docker-compose.prod.yml logs safeagent` to see it. The console is at <http://127.0.0.1:8080/console/>.
 
-Sign in, change the password as prompted, and create a project. A new project enables the common redaction detectors and starts with an empty policy.
+Sign in, change the password as prompted, and create a project. A new project enables all built-in redaction detectors and starts with an empty policy.
 
 Providers, channels, and models are global configuration. Routes, keys, policy, and redaction rules belong to a project.
 
@@ -85,7 +85,6 @@ All targets in a route must use the same model type, and the route prefers a tar
 
 Issue a key on the project's Agent keys page. The full key is displayed once.
 
-<!-- prettier-ignore -->
 | Agent protocol     | Base URL                   | Key location                        |
 | ------------------ | -------------------------- | ----------------------------------- |
 | Chat Completions   | `http://127.0.0.1:8080/v1` | `Authorization: Bearer <key>`       |
@@ -93,7 +92,7 @@ Issue a key on the project's Agent keys page. The full key is displayed once.
 | Anthropic Messages | `http://127.0.0.1:8080`    | `x-api-key: <key>`                  |
 | Gemini             | `http://127.0.0.1:8080`    | `x-goog-api-key: <key>`, or `?key=` |
 
-Most clients support a custom base URL, so Claude Code, Codex, Gemini CLI, and a plain HTTP client can use the same endpoint. No client change is required: the gateway derives tasks and agent instances from request content and optional native identifiers that the client already sends.
+Most clients support a custom base URL, so Claude Code, Codex, the agy CLI, and a plain HTTP client can use the same endpoint. No client change is required: the gateway derives tasks and agent instances from request content and optional native identifiers that the client already sends.
 
 ## Send the first request
 
@@ -110,4 +109,4 @@ The request appears on the project's Calls and Tasks pages; the task detail show
 
 - [Architecture design](architecture.md): request processing, protocol conversion, tasks, and evidence.
 - [Related research](landscape.md): related systems, papers, and standards.
-- [Test evaluation](../../README.md): coverage and metrics from the latest complete run.
+- [Test evaluation](../../README.md): acceptance results and metrics.

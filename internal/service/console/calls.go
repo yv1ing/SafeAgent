@@ -122,7 +122,11 @@ func (service *CallService) Detail(ctx context.Context, actor access.Actor, proj
 		}
 	}
 	if call.AgentInstanceID != "" {
-		for _, instance := range mustInstances(ctx, service.store, projectID, call.TaskID) {
+		instances, err := service.store.InstancesOfTask(ctx, projectID, call.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		for _, instance := range instances {
 			if instance.ID == call.AgentInstanceID {
 				detail.Instance = &instance
 				break
@@ -161,17 +165,6 @@ type CallAttempt struct {
 	Code             string
 	DurationMillis   int
 	FirstTokenMillis int
-}
-
-func mustInstances(ctx context.Context, store *repository.Store, projectID, taskID string) []entity.AgentInstance {
-	if taskID == "" {
-		return nil
-	}
-	instances, err := store.InstancesOfTask(ctx, projectID, taskID)
-	if err != nil {
-		return nil
-	}
-	return instances
 }
 
 func Attempts(events []ledger.Event) []CallAttempt {

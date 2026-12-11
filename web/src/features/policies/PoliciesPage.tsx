@@ -7,7 +7,8 @@ import {
   useSavePolicy,
   useValidatePolicy,
 } from '../../api/generated/policies/policies';
-import { useCurrentUser, useProjectId } from '../../app/context';
+import { useProjectId, useProjectPermissions } from '../../app/context';
+import { Callout } from '../../components/feedback/Callout';
 import { Page } from '../../components/layout/Page';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { QueryState } from '../../components/feedback/QueryState';
@@ -25,7 +26,7 @@ function pretty(document: unknown) {
 export function PoliciesPage() {
   const { t, locale } = useLocale();
   const projectId = useProjectId();
-  const user = useCurrentUser();
+  const { canConfigure } = useProjectPermissions();
   const active = useGetActivePolicy(projectId);
   const versions = useListPolicies(projectId);
   const save = useSavePolicy();
@@ -37,7 +38,7 @@ export function PoliciesPage() {
     () => draft ?? (active.data ? pretty(active.data.document) : ''),
     [draft, active.data],
   );
-  const admin = user.administrator;
+  const admin = canConfigure;
 
   const refresh = async () => {
     await Promise.all([active.refetch(), versions.refetch()]);
@@ -59,6 +60,9 @@ export function PoliciesPage() {
         description={t.policies.description}
         actions={<span className="text-xs text-muted">{t.policies.denyOverrides}</span>}
       />
+      {(versions.data?.items ?? []).some((version) => version.state === 'pending') && (
+        <Callout tone="info">{t.policies.submittedHint}</Callout>
+      )}
       <QueryState query={active} loading={<Skeleton className="h-72" />}>
         {() => (
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
@@ -148,8 +152,22 @@ export function PoliciesPage() {
                     <li key={version.id} className="flex flex-col gap-1 px-3 py-2 text-xs">
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-medium">v{version.version}</span>
-                        <Badge tone={current ? 'success' : 'neutral'}>
-                          {current ? t.policies.active : t.policies.historical}
+                        <Badge
+                          tone={
+                            current
+                              ? 'success'
+                              : version.state === 'pending'
+                                ? 'warning'
+                                : 'neutral'
+                          }
+                        >
+                          {current
+                            ? t.policies.active
+                            : version.state === 'pending'
+                              ? t.policies.pending
+                              : version.state === 'rejected'
+                                ? t.policies.rejected
+                                : t.policies.historical}
                         </Badge>
                         <span className="ml-auto text-faint">
                           {formatDate(version.created_at, locale)}
@@ -161,7 +179,7 @@ export function PoliciesPage() {
                         size="sm"
                         variant="ghost"
                         className="self-start"
-                        disabled={!admin || current}
+                        disabled={!admin || current || version.state !== 'active'}
                         loading={rollback.isPending}
                         onClick={async () => {
                           try {

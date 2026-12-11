@@ -14,12 +14,13 @@ export function AddMemberDialog({
 }: {
   members: ConsoleMemberView[];
   pending: boolean;
-  onSubmit: (userId: string) => void;
+  onSubmit: (input: { userId: string; role: string }) => void;
   onClose: () => void;
 }) {
   const { t } = useLocale();
   const users = useListUsers();
   const [userId, setUserId] = useState('');
+  const [role, setRole] = useState('viewer');
   const candidates = (users.data ?? []).filter(
     (user) => !user.disabled && !members.some((member) => member.user_id === user.id),
   );
@@ -31,7 +32,7 @@ export function AddMemberDialog({
       submitLabel={t.members.add}
       pending={pending}
       disabled={userId === ''}
-      onSubmit={() => onSubmit(userId)}
+      onSubmit={() => onSubmit({ userId, role })}
     >
       <Field
         label={t.members.user}
@@ -44,6 +45,20 @@ export function AddMemberDialog({
             onValueChange={setUserId}
             placeholder={t.members.user}
             options={candidates.map((user) => ({ value: user.id, label: user.username }))}
+          />
+        )}
+      </Field>
+      <Field label={t.members.role} hint={t.members.roleHint}>
+        {(id) => (
+          <Select
+            id={id}
+            value={role}
+            onValueChange={setRole}
+            options={[
+              { value: 'viewer', label: t.members.roles.viewer },
+              { value: 'approver', label: t.members.roles.approver },
+              { value: 'admin', label: t.members.roles.admin },
+            ]}
           />
         )}
       </Field>

@@ -16,7 +16,9 @@ func (store *Store) ActivePolicy(ctx context.Context, projectID string) (*entity
 
 func activePolicy(ctx context.Context, db bun.IDB, projectID string) (*entity.PolicyVersion, error) {
 	policy := new(entity.PolicyVersion)
-	err := db.NewSelect().Model(policy).Where("project_id = ?", projectID).Order("version DESC").Limit(1).Scan(ctx)
+	err := db.NewSelect().Model(policy).
+		Where("project_id = ? AND state = 'active'", projectID).
+		Order("version DESC").Limit(1).Scan(ctx)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -56,6 +58,9 @@ func (store *Store) SavePolicyVersion(ctx context.Context, policy *entity.Policy
 			return err
 		}
 		policy.Version = version
+		if policy.State == "" {
+			policy.State = entity.PolicyStateActive
+		}
 		if _, err := transaction.NewInsert().Model(policy).Exec(ctx); err != nil {
 			return err
 		}
@@ -66,7 +71,7 @@ func (store *Store) SavePolicyVersion(ctx context.Context, policy *entity.Policy
 
 func (store *Store) ActivePolicies(ctx context.Context) ([]entity.PolicyVersion, error) {
 	policies := []entity.PolicyVersion{}
-	err := store.DB.NewRaw(`SELECT DISTINCT ON (project_id) * FROM policy_versions ORDER BY project_id, version DESC`).Scan(ctx, &policies)
+	err := store.DB.NewRaw(`SELECT DISTINCT ON (project_id) * FROM policy_versions WHERE state = 'active' ORDER BY project_id, version DESC`).Scan(ctx, &policies)
 	return policies, err
 }
 

@@ -22,6 +22,7 @@ export interface EvidenceBundle {
   events?: LedgerEvent[];
   manifest?: EvidenceManifest;
   policy?: EvidencePolicy;
+  project_id?: string;
   states?: StateState[];
   task_authority?: AuthorityState;
   task_checkpoints?: EvidenceCheckpoint[];

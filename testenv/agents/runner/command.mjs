@@ -71,22 +71,24 @@ function codexCommand(options, model, session, prompt, container) {
   return args.join(' ');
 }
 
-function geminiCommand(options, model, session, prompt, image) {
+function agyCommand(options, agent, model, session, prompt, image, container) {
   const text = image ? `"@color.png $(cat ${prompt})"` : `"$(cat ${prompt})"`;
   const args = [
-    'gemini',
-    '-p',
-    text,
-    '-m',
-    shellQuote(model),
-    '--approval-mode=yolo',
+    'agy',
+    '--settings',
+    `${container}/.agy/settings.json`,
+    '--model',
+    'safeagent',
     '--output-format',
     'stream-json',
-    '--skip-trust',
+    '--print-timeout',
+    '0s',
+    '--dangerously-skip-permissions',
   ];
-  if (session.mode === 'new') args.push('--session-id', shellQuote(session.id));
-  if (session.mode === 'resume') args.push('--resume', shellQuote(session.id));
-  if (options.mcp === 'gemini') args.push('--allowed-mcp-server-names', 'lab');
+  if (options.structured) args.push('--json-schema', `${container}/schema.json`);
+  if (options.reasoning === agent) args.push('--effort', 'high');
+  if (session.mode === 'resume') args.push('--conversation', '"$AGY_CONVERSATION"');
+  args.push('-p', text);
   return args.join(' ');
 }
 
@@ -124,7 +126,7 @@ function piCommand(options, model, key, session, prompt, image, container) {
 function commandFor(agent, options, model, key, session, prompt, image, container) {
   if (agent === 'claude') return claudeCommand(options, model, session, prompt, image, container);
   if (agent === 'codex') return codexCommand(options, model, session, prompt, container);
-  if (agent === 'gemini') return geminiCommand(options, model, session, prompt, image);
+  if (agent === 'agy') return agyCommand(options, agent, model, session, prompt, image, container);
   return piCommand(options, model, key, session, prompt, image, container);
 }
 
@@ -146,9 +148,6 @@ export function renderScript({ agent, scenario, model, key, sessionId, container
   const image = Boolean(options.image);
   const turns = scenario.turns ?? [];
   const lines = ['#!/bin/sh', 'cd "$(dirname "$0")"', 'set +e'];
-  if (agent === 'gemini' && options.geminiSkill) {
-    lines.push('gemini skills link "$PWD/.gemini/skills/lab-marker" >/dev/null 2>&1');
-  }
   let session = { mode: turns.length > 1 ? 'new' : 'none', id: sessionId };
   for (let index = 0; index < turns.length; index++) {
     const turn = index + 1;
@@ -168,6 +167,11 @@ export function renderScript({ agent, scenario, model, key, sessionId, container
     if (agent === 'codex' && session.mode === 'new') {
       lines.push(
         `THREAD=$(jq -r 'select(.type=="thread.started") | .thread_id' ${prefix}.jsonl 2>/dev/null | head -1)`,
+      );
+    }
+    if (agent === 'agy' && session.mode === 'new') {
+      lines.push(
+        `AGY_CONVERSATION=$(jq -r 'select(.event=="init") | .conversation_id' ${prefix}.jsonl 2>/dev/null | head -1)`,
       );
     }
     if (session.mode === 'new') session = { mode: 'resume', id: sessionId };

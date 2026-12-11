@@ -13,13 +13,17 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 )
 
 type Config struct {
 	Listen            string   `toml:"listen"`
 	MetricsListen     string   `toml:"metrics_listen"`
 	DatabaseURL       string   `toml:"database_url"`
-	InstanceKey       string   `toml:"instance_key"`
+	EncryptionKey     string   `toml:"encryption_key"`
+	SigningKeyFile    string   `toml:"signing_key_file"`
+	SigningPublicFile string   `toml:"signing_public_file"`
+	SigningKeyID      string   `toml:"signing_key_id"`
 	SecureCookies     bool     `toml:"secure_cookies"`
 	PublicOrigin      string   `toml:"public_origin"`
 	MaxRequestBytes   int64    `toml:"max_request_bytes"`
@@ -51,18 +55,30 @@ func defaults() Config {
 	}
 }
 
-// Key decodes the 32-byte instance key. It is the only secret the process needs to start: it
-// signs ledger chains and seals channel and decision-model credentials.
+// Key decodes the 32-byte encryption key. It seals channel credentials, decision-model keys and
+// content objects; event hashes need no key and checkpoints are signed with the Ed25519 key.
 func (configuration Config) Key() ([]byte, error) {
-	encoded := strings.TrimSpace(configuration.InstanceKey)
+	encoded := strings.TrimSpace(configuration.EncryptionKey)
 	if encoded == "" {
-		return nil, errors.New("instance_key is required; set it in the configuration file")
+		return nil, errors.New("encryption_key is required; set it in the configuration file")
 	}
 	key, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(key) != 32 {
-		return nil, fmt.Errorf("instance_key must be 32 bytes encoded as standard base64")
+		return nil, fmt.Errorf("encryption_key must be 32 bytes encoded as standard base64")
 	}
 	return key, nil
+}
+
+// Signer loads the Ed25519 identity. Every audit claim the process makes is anchored in this key,
+// so a missing or loosely permissioned file stops the process instead of degrading to unsigned data.
+func (configuration Config) Signer() (*signing.KeySet, error) {
+	if strings.TrimSpace(configuration.SigningKeyID) == "" {
+		return nil, errors.New("signing_key_id is required; set it in the configuration file")
+	}
+	if configuration.SigningKeyFile == "" || configuration.SigningPublicFile == "" {
+		return nil, errors.New("signing_key_file and signing_public_file are required")
+	}
+	return signing.Load(configuration.SigningKeyID, configuration.SigningKeyFile, configuration.SigningPublicFile)
 }
 
 func Load(path string) (Config, error) {
@@ -75,6 +91,9 @@ func Load(path string) (Config, error) {
 		return configuration, err
 	}
 	if _, err := configuration.Key(); err != nil {
+		return configuration, err
+	}
+	if _, err := configuration.Signer(); err != nil {
 		return configuration, err
 	}
 	if configuration.PublicOrigin != "" {

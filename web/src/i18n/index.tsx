@@ -61,5 +61,7 @@ export function errorMessage(t: Messages, error: unknown) {
 }
 
 export function findingLabel(t: Messages, code: string) {
-  return code in t.findingCodes ? t.findingCodes[code as keyof Messages['findingCodes']] : code;
+  return code in t.findingCodes
+    ? t.findingCodes[code as keyof Messages['findingCodes']]
+    : t.findingCodes.unknown;
 }

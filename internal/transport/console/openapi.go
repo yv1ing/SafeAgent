@@ -2,6 +2,7 @@ package console
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -14,6 +15,8 @@ import (
 )
 
 const contractDescription = "Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1."
+
+const roleExtension = "x-safeagent-role"
 
 var specification = sync.OnceValues(Specification)
 
@@ -70,6 +73,25 @@ func Specification() ([]byte, error) {
 		if err := reflector.AddOperation(operation); err != nil {
 			return nil, err
 		}
+		pathItem := reflector.SpecEns().Paths.MapOfPathItemValues[apiPrefix+entry.path]
+		method := strings.ToLower(entry.method)
+		registered, found := pathItem.MapOfOperationValues[method]
+		if !found {
+			return nil, fmt.Errorf("operation %s %s was not registered", entry.method, entry.path)
+		}
+		registered.WithMapOfAnythingItem(roleExtension, minimumRole(entry))
+		if entry.method != http.MethodGet {
+			required := true
+			description := "Set to 1 on every state-changing request."
+			schema := openapi3.Schema{}
+			schema.WithType(openapi3.SchemaTypeString).WithEnum("1")
+			registered.Parameters = append(registered.Parameters, openapi3.ParameterOrRef{Parameter: &openapi3.Parameter{
+				Name: requestMarker, In: openapi3.ParameterInHeader, Required: &required,
+				Description: &description,
+				Schema:      &openapi3.SchemaOrRef{Schema: &schema},
+			}})
+		}
+		pathItem.MapOfOperationValues[method] = registered
 	}
 	specification.SetAPIKeySecurity("session", sessionCookie, openapi.InCookie, "Console session")
 	encoded, err := json.Marshal(specification)
@@ -81,6 +103,43 @@ func Specification() ([]byte, error) {
 		return nil, err
 	}
 	return json.MarshalIndent(contract, "", "  ")
+}
+
+// minimumRole declares the narrowest console role an operation requires. Role checks live in the
+// service layer; this only keeps the contract aligned with them.
+func minimumRole(entry endpoint) string {
+	if entry.anonymous {
+		return "anonymous"
+	}
+	switch entry.operation {
+	case "deleteProject", "createProject":
+		return "administrator"
+	case "getDecisionModel", "updateDecisionModel":
+		return "admin"
+	}
+	if strings.HasPrefix(entry.path, "/projects/{project_id}") {
+		if strings.Contains(entry.path, "/approvals") {
+			return "approver"
+		}
+		if entry.method == http.MethodGet {
+			if strings.Contains(entry.path, "/content/") || strings.HasSuffix(entry.path, "/bundle") {
+				return "admin"
+			}
+			return "viewer"
+		}
+		return "admin"
+	}
+	if entry.method == http.MethodGet {
+		switch entry.path {
+		case "/monitor", "/detectors", "/finding-codes", "/projects":
+			return "viewer"
+		}
+	}
+	switch entry.operation {
+	case "me", "logout", "changePassword":
+		return "viewer"
+	}
+	return "administrator"
 }
 
 // tag groups operations by the resource they act on: the first fixed path segment, skipping the

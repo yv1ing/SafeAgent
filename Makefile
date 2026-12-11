@@ -5,10 +5,15 @@ SHELL := /bin/sh
 export GOFLAGS ?= -buildvcs=false
 
 CONFIG ?= config.toml
+VERSION ?= dev
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 GENERATED := web/src/api/generated
 DOCS_EN := README.md testenv/README.md $(shell find docs -name '*.md' ! -name '*_zh.md' ! -path '*/reference/*' | sort)
 DOCS_ZH := README_zh.md $(shell find docs -name '*_zh.md' | sort)
 LAB_JS := $(sort $(wildcard testenv/protocol/*.mjs testenv/lib/*.mjs testenv/agents/*.mjs testenv/agents/*/*.mjs testenv/report/*.mjs testenv/browser/*.mjs))
+CONFIG_YAML := docker-compose.dev.yml docker-compose.prod.yml testenv/docker-compose.yml $(sort $(wildcard .github/workflows/*.yml))
 
 .PHONY: help deps generate format check contract staticcheck test integration verify build release run web dev security clean \
 	lab-setup lab-restart lab-agents lab-protocol lab-auxiliary lab-task lab-control-plane lab-observability \
@@ -74,6 +79,7 @@ format:
 	gofmt -w cmd internal testenv web/*.go
 	npm --prefix web run format
 	npx --prefix web prettier --write --single-quote --trailing-comma all --print-width 100 $(LAB_JS)
+	npx --prefix web prettier --write $(CONFIG_YAML)
 	npx --prefix web prettier --write --prose-wrap never --print-width 100 $(DOCS_EN)
 	npx --prefix web prettier --write --prose-wrap preserve --print-width 100 $(DOCS_ZH)
 
@@ -86,6 +92,7 @@ check: contract staticcheck
 		echo 'hand-written API request under web/src: use the generated client'; exit 1; fi
 	npm --prefix web run format:check
 	npx --prefix web prettier --check --single-quote --trailing-comma all --print-width 100 $(LAB_JS)
+	npx --prefix web prettier --check $(CONFIG_YAML)
 	npx --prefix web prettier --check --prose-wrap never --print-width 100 $(DOCS_EN)
 	npx --prefix web prettier --check --prose-wrap preserve --print-width 100 $(DOCS_ZH)
 
@@ -106,7 +113,7 @@ contract:
 test:
 	go test -race ./...
 	npm --prefix web run test
-	node --test testenv/agents/parser/parse.test.mjs testenv/report/formulas.test.mjs
+	node --test testenv/agents/parser/parse.test.mjs testenv/agents/runner/command.test.mjs testenv/report/formulas.test.mjs
 
 integration:
 	@test -n "$$SAFEAGENT_TEST_DATABASE" || { echo 'SAFEAGENT_TEST_DATABASE is not set; use make lab-integration for a disposable database'; exit 1; }
@@ -195,12 +202,11 @@ verify: check test
 
 build:
 	npm --prefix web run build
-	CGO_ENABLED=0 go build -trimpath -tags embedded -o build/bin/safeagent ./cmd/safeagent
+	CGO_ENABLED=0 go build -trimpath -tags embedded -ldflags "$(LDFLAGS)" -o build/bin/safeagent ./cmd/safeagent
 
-VERSION ?= dev
 RELEASE_TARGETS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-release:
+release: security
 	npm --prefix web run build
 	@rm -rf build/release && mkdir -p build/release
 	@for target in $(RELEASE_TARGETS); do \
@@ -209,7 +215,7 @@ release:
 		binary=safeagent; \
 		if [ "$$os" = "windows" ]; then binary=safeagent.exe; fi; \
 		mkdir -p "build/release/$$name"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -tags embedded -ldflags "-s -w" -o "build/release/$$name/$$binary" ./cmd/safeagent; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -tags embedded -ldflags "-s -w $(LDFLAGS)" -o "build/release/$$name/$$binary" ./cmd/safeagent; \
 		cp LICENSE NOTICE "build/release/$$name/"; \
 		tar -C build/release -czf "build/release/$$name.tar.gz" "$$name"; \
 		rm -rf "build/release/$$name"; \

@@ -20,6 +20,8 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
+// InstanceSecret is the encryption key the in-memory fixture seals channel credentials with. It is a
+// fixture value and never names a real deployment.
 const InstanceSecret = "0123456789abcdef0123456789abcdef"
 
 // Memory is a single-project, single-key in-memory store. It implements the pipeline persistence
@@ -424,7 +426,7 @@ func (store *Memory) Append(_ context.Context, batch ledger.Batch) (repository.A
 		if event.At.IsZero() {
 			event.At = time.Now().UTC()
 		}
-		if err := ledger.Sign(&event, []byte(InstanceSecret)); err != nil {
+		if err := ledger.Seal(&event); err != nil {
 			return repository.AppendResult{}, err
 		}
 		store.Events = append(store.Events, event)
@@ -545,7 +547,7 @@ func (store *Memory) appendTaskEvents(batch ledger.Batch) error {
 		if err := repository.ValidateTaskDraft(batch, draft); err != nil {
 			return err
 		}
-		if err := ledger.Sign(&event, []byte(InstanceSecret)); err != nil {
+		if err := ledger.Seal(&event); err != nil {
 			return err
 		}
 		next, err := authority.Reduce(current, &event)
@@ -588,6 +590,14 @@ func (store *Memory) project(event ledger.Event) error {
 			}
 		}
 	}
+	if event.ActionID != "" {
+		for _, row := range store.ToolRows {
+			if row.ID == event.ActionID {
+				updateToolRow(row, &event)
+				break
+			}
+		}
+	}
 	id := projection.CallID(event)
 	if id == "" {
 		return nil
@@ -608,6 +618,49 @@ func (store *Memory) project(event ledger.Event) error {
 		}
 	}
 	return nil
+}
+
+// updateToolRow mirrors the production tool lifecycle projection, so a test store shows the same
+// terminal state for an authorized, refused or failed action.
+func updateToolRow(row *entity.ToolCall, event *ledger.Event) {
+	switch event.Kind {
+	case ledger.KindToolCallAuthorized:
+		payload, err := ledger.DecodePayload[ledger.ActionAuthorized](event)
+		if err != nil {
+			return
+		}
+		if payload.Decision == "allow" {
+			row.Lifecycle = "authorized"
+		} else if payload.Decision == "block" {
+			row.Lifecycle = "blocked"
+		} else if payload.Decision == "require_approval" {
+			row.Lifecycle = "awaiting_approval"
+		}
+	case ledger.KindToolCallExecuted:
+		payload, err := ledger.DecodePayload[ledger.ActionExecuted](event)
+		if err != nil {
+			return
+		}
+		switch {
+		case payload.Blocked:
+			row.Lifecycle = "blocked"
+		case payload.ErrorCode != "":
+			row.Lifecycle = "failed"
+		default:
+			row.Lifecycle = "executed"
+		}
+		row.ErrorCode = payload.ErrorCode
+	case ledger.KindToolCallUnobserved:
+		payload, err := ledger.DecodePayload[ledger.ToolUnobserved](event)
+		if err != nil {
+			return
+		}
+		row.Lifecycle = "unobserved"
+		row.ErrorCode = payload.Reason
+	default:
+		return
+	}
+	row.UpdatedAt = event.At
 }
 
 func (store *Memory) ContentText(_ context.Context, projectID, contentID string) ([]byte, string, error) {
@@ -691,6 +744,17 @@ func (store *Memory) callByID(id string) *entity.Call {
 		if call.ID == id {
 			return call
 		}
+	}
+	return nil
+}
+
+// FailCall mirrors the production fallback: a call whose events never became durable is marked
+// failed instead of staying in the running state.
+func (store *Memory) FailCall(_ context.Context, callID, code string) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if call := store.callByID(callID); call != nil && call.State == "running" {
+		call.State, call.Outcome, call.ErrorCode = "failed", "upstream_error", code
 	}
 	return nil
 }

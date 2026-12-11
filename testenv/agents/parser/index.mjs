@@ -51,10 +51,16 @@ function usageOf(raw) {
     input_tokens: Number(input ?? 0),
     output_tokens: Number(output ?? 0),
     total_tokens: Number(total ?? Number(input ?? 0) + Number(output ?? 0)),
-    cache_read_tokens: Number(raw.cache_read_input_tokens ?? raw.cached_input_tokens ?? 0),
+    cache_read_tokens: Number(
+      raw.cache_read_input_tokens ?? raw.cached_input_tokens ?? raw.cache_read_tokens ?? 0,
+    ),
     cache_write_tokens: Number(raw.cache_creation_input_tokens ?? 0),
     reasoning_tokens: Number(
-      raw.reasoning_output_tokens ?? raw.reasoning_tokens ?? raw.thoughtsTokenCount ?? 0,
+      raw.reasoning_output_tokens ??
+        raw.reasoning_tokens ??
+        raw.thoughtsTokenCount ??
+        raw.thinking_tokens ??
+        0,
     ),
   };
 }
@@ -240,49 +246,88 @@ function parseCodex(raw) {
   return value;
 }
 
-function parseGemini(raw) {
-  const value = result('gemini');
+function agyToolName(info, fallback) {
+  const name = info.name ?? fallback ?? '';
+  if (name !== 'call_mcp_tool') return name;
+  const parameters = info.parameters ?? {};
+  const server = parameters.ServerName ?? parameters.serverName ?? 'unknown';
+  const tool = parameters.ToolName ?? parameters.toolName ?? 'unknown';
+  return `mcp__${server}__${tool}`;
+}
+
+function parseAgy(raw) {
+  const value = result('agy');
+  const events = records(raw);
+  if (events.length > 0 && events.every((event) => event.event == null)) {
+    const envelope = events[0];
+    value.session_id = envelope.conversation_id ?? '';
+    value.text = String(envelope.response ?? '').trim();
+    value.usage = usageOf(envelope.usage);
+    value.duration_ms = Math.round(Number(envelope.duration_seconds ?? 0) * 1000);
+    value.turns = envelope.num_turns ?? 0;
+    if (envelope.structured_output != null) value.structured = envelope.structured_output;
+    if (envelope.status && envelope.status !== 'SUCCESS') {
+      value.error = valueOf(envelope.error ?? envelope.status);
+    }
+    return value;
+  }
   let text = '';
   let batch = 0;
-  for (const event of records(raw)) {
+  let textStep = '';
+  let sawToolStep = false;
+  for (const event of events) {
     if (compactEvent(event)) value.compactions += 1;
-    if (event.type === 'init') {
-      value.models = [event.model].filter(Boolean);
-      value.session_id = event.session_id ?? value.session_id;
+    const kind = event.event;
+    if (kind === 'init') {
+      const init = event.init ?? {};
+      value.session_id = event.conversation_id ?? value.session_id;
+      if (init.model) value.models = [init.model];
       continue;
     }
-    if (event.type === 'message' && event.role === 'assistant') {
-      const chunk = typeof event.content === 'string' ? event.content : textOf(event.content);
-      text += chunk;
-      if (chunk.trim() !== '') batch = 0;
+    if (kind === 'step_update') {
+      const step = event.step_update ?? {};
+      value.session_id ||= step.conversation_id ?? '';
+      if (step.step_type === 'agent_response') {
+        const index = step.step_index ?? 0;
+        if (index !== textStep) {
+          textStep = index;
+          batch = 0;
+          sawToolStep = false;
+        }
+        if (typeof step.text_delta === 'string') text += step.text_delta;
+      }
+      if (step.step_type === 'tool') {
+        const info = step.tool_info ?? {};
+        const name = agyToolName(info, step.tool_name);
+        const id = info.id ?? `${name}-${value.tools.length}`;
+        if (!sawToolStep) {
+          batch = 0;
+          sawToolStep = true;
+        }
+        batch += 1;
+        value.parallel_groups = Math.max(value.parallel_groups, batch);
+        addTool(value, { id, name, input: info.parameters });
+        if (step.state === 'DONE') {
+          const failed = info.error != null;
+          finishTool(value, id, !failed, failed ? valueOf(info.error) : (info.output ?? ''));
+        }
+      }
       continue;
     }
-    if (event.type === 'tool_use') {
-      batch += 1;
-      value.parallel_groups = Math.max(value.parallel_groups, batch);
-      addTool(value, {
-        id: event.tool_id ?? event.id,
-        name: event.tool_name,
-        input: event.parameters,
-      });
+    if (kind === 'result') {
+      const payload = event.result ?? {};
+      value.session_id = payload.conversation_id ?? value.session_id;
+      value.usage = usageOf(payload.usage);
+      value.duration_ms = Math.round(Number(payload.duration_seconds ?? 0) * 1000);
+      value.turns = payload.num_turns ?? 0;
+      if (payload.structured_output != null) value.structured = payload.structured_output;
+      if (payload.response != null) text = payload.response;
+      if (payload.status && payload.status !== 'SUCCESS') {
+        value.error = valueOf(payload.error ?? payload.status);
+      }
       continue;
     }
-    if (event.type === 'tool_result') {
-      finishTool(
-        value,
-        event.tool_id ?? event.id,
-        event.status === 'success' || event.status === 'completed',
-        event.output ?? event.result,
-      );
-      continue;
-    }
-    if (event.type === 'result') {
-      value.usage = usageOf(event.stats);
-      value.duration_ms = event.stats?.duration_ms ?? event.stats?.durationMs ?? 0;
-      if (event.status === 'error') value.error = valueOf(event.error);
-      if (event.stats?.models) value.models = Object.keys(event.stats.models);
-    }
-    if (event.type === 'error') value.error ||= valueOf(event.error ?? event.message);
+    if (kind === 'error') value.error ||= valueOf(event.error ?? event.message);
   }
   value.text = text.trim();
   return value;
@@ -338,8 +383,8 @@ export function parseAgent(agent, raw) {
       return parseClaude(raw);
     case 'codex':
       return parseCodex(raw);
-    case 'gemini':
-      return parseGemini(raw);
+    case 'agy':
+      return parseAgy(raw);
     case 'pi':
       return parsePi(raw);
     default:

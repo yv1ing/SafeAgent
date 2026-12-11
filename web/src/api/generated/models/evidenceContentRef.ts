@@ -14,4 +14,6 @@ export interface EvidenceContentRef {
   integrity?: string;
   media_type?: string;
   object_hash?: string;
+  provenance?: string;
+  taint?: string;
 }

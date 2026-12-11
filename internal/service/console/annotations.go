@@ -21,10 +21,7 @@ type AnnotationInput struct {
 }
 
 func (service *TaskService) Annotate(ctx context.Context, actor access.Actor, projectID, taskID string, input AnnotationInput) (*entity.Annotation, error) {
-	if err := actor.RequireAdmin(); err != nil {
-		return nil, err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if _, err := service.store.Task(ctx, projectID, taskID); err != nil {

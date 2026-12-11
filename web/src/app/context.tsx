@@ -43,3 +43,17 @@ export function useCurrentProjectId() {
 export function useCurrentUser() {
   return useRouteContext({ from: '/app' }).user;
 }
+
+export type ProjectRole = 'admin' | 'approver' | 'viewer';
+
+export function useProjectPermissions() {
+  const user = useCurrentUser();
+  const project = useOptionalProject()?.project;
+  const role: ProjectRole = user.administrator ? 'admin' : (project?.role ?? 'viewer');
+  return {
+    role,
+    canConfigure: role === 'admin',
+    canApprove: role === 'admin' || role === 'approver',
+    canReadContent: role === 'admin',
+  };
+}

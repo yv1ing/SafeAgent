@@ -34,6 +34,7 @@
 | `approval.denied` |
 | `approval.consumed` |
 | `capability.granted` |
+| `capability.consumed` |
 | `delegation.granted` |
 | `response.deleted` |
 
@@ -46,9 +47,10 @@
 | `approval.denied` |
 | `approval.consumed` |
 | `capability.granted` |
+| `capability.consumed` |
 | `delegation.granted` |
 
-`capability.granted` carries an effect id (`file_read`, `file_write`, `shell_exec`, `network`, `external_send`, `credential_access`, `payment`), not a tool name. A tool with no inferred effect needs no capability event.
+`capability.granted` carries an effect id (`file_read`, `file_write`, `shell_exec`, `network`, `external_send`, `credential_access`, `payment`), not a tool name; a per-call grant also carries a signed token. A tool with no inferred effect needs no capability event.
 
 ## Boundaries
 

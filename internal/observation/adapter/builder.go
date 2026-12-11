@@ -263,8 +263,7 @@ func translateItem(item *model.Item, base observation.Locator, path string, role
 		if item.ToolCall == nil {
 			return []observation.Item{{
 				Kind: observation.ItemNative, Origin: observation.OriginAssistant, Trust: observation.Trusted,
-				Attributes: map[string]any{"kind": "server_tool_call", "name": toolCallName(item)},
-				Locator:    locator(base, path),
+				Locator: locator(base, path),
 			}}
 		}
 		origin, trust := originOf(role, response)
@@ -290,14 +289,12 @@ func translateItem(item *model.Item, base observation.Locator, path string, role
 	case model.ItemServerToolResult:
 		return []observation.Item{{
 			Kind: observation.ItemNative, Origin: observation.OriginToolResult, Trust: observation.Untrusted,
-			Attributes: map[string]any{"kind": "server_tool_result"},
-			Locator:    locator(base, path),
+			Locator: locator(base, path),
 		}}
 	case model.ItemNative:
 		return []observation.Item{{
 			Kind: observation.ItemNative, Origin: observation.OriginAssistant, Trust: TrustOf(role, response),
-			Attributes: map[string]any{"kind": "native"},
-			Locator:    locator(base, path),
+			Locator: locator(base, path),
 		}}
 	}
 	return nil
@@ -321,19 +318,10 @@ func partItem(part *model.Part, base observation.Locator, path string, role mode
 		item.Media = &observation.Media{Kind: part.Media.Kind, MIMEType: part.Media.MIMEType, Filename: part.Media.Filename, Size: len(part.Media.Data)}
 	case model.PartNative:
 		item.Kind = observation.ItemNative
-		item.Attributes = map[string]any{"kind": "native"}
 	default:
 		item.Kind = observation.ItemNative
-		item.Attributes = map[string]any{"kind": string(part.Kind)}
 	}
 	return item, true
-}
-
-func toolCallName(item *model.Item) string {
-	if item.ToolCall != nil {
-		return item.ToolCall.Name
-	}
-	return ""
 }
 
 // originOf classifies content by who produced it. External observations are always untrusted: they

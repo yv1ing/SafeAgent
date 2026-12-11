@@ -158,23 +158,12 @@ func (input ProjectInput) entity() entity.Project {
 	}
 }
 
-// changesAdministratorFields reports whether input alters anything only administrators may set.
-func (input ProjectInput) changesAdministratorFields(existing *entity.Project) bool {
-	auxiliaryChanged := input.AuxiliaryRetentionDays != nil && *input.AuxiliaryRetentionDays != existing.AuxiliaryRetentionDays
-	routeChanged := input.DefaultRouteID != nil && *input.DefaultRouteID != existing.DefaultRouteID
-	return input.RetentionDays != existing.RetentionDays ||
-		auxiliaryChanged || routeChanged ||
-		input.RequestsPerMinute != existing.RequestsPerMinute ||
-		input.Concurrency != existing.Concurrency ||
-		input.DailyTokenQuota != existing.DailyTokenQuota ||
-		input.DefaultMaxOutputTokens != existing.DefaultMaxOutputTokens ||
-		input.StreamReviewBytes != existing.StreamReviewBytes ||
-		input.StreamReviewTimeoutMS != existing.StreamReviewTimeoutMS ||
-		input.CoverageThreshold != existing.CoverageThreshold
-}
-
 func (service *ProjectService) List(ctx context.Context, actor access.Actor) ([]entity.Project, error) {
 	return service.store.VisibleProjects(ctx, actor.UserID, actor.Administrator)
+}
+
+func (service *ProjectService) Role(ctx context.Context, actor access.Actor, projectID string) (access.Role, error) {
+	return actor.ProjectRole(ctx, service.store, projectID)
 }
 
 func (service *ProjectService) Get(ctx context.Context, actor access.Actor, projectID string) (*entity.Project, error) {
@@ -205,7 +194,8 @@ func (service *ProjectService) Create(ctx context.Context, actor access.Actor, i
 	}
 	created, err := service.store.CreateProject(ctx, &project, defaultRules(), &entity.PolicyVersion{
 		ID: "pol_" + secure.Random(12), Document: encoded, Hash: compiled.Hash(),
-		Note: "Built-in default", CreatedBy: "system", CreatedAt: time.Now().UTC(),
+		Note: "Built-in default", CreatedBy: "system", State: entity.PolicyStateActive,
+		CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {
 		return nil, access.Translate(err)
@@ -244,7 +234,7 @@ func pointer(value int) *int { return &value }
 // Update changes a project. Members may rename it; limits and retention stay
 // with administrators, and a member who submits a different value for them is refused.
 func (service *ProjectService) Update(ctx context.Context, actor access.Actor, projectID string, input ProjectInput) (*entity.Project, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if err := access.RequireVersion(input.Version); err != nil {
@@ -259,9 +249,6 @@ func (service *ProjectService) Update(ctx context.Context, actor access.Actor, p
 		return nil, access.Translate(err)
 	}
 	normalized = normalized.inherit(existing)
-	if !actor.Administrator && normalized.changesAdministratorFields(existing) {
-		return nil, access.Forbidden()
-	}
 	updated, err := service.store.UpdateProject(ctx, projectID, normalized.entity(), normalized.Version)
 	return updated, access.Translate(err)
 }

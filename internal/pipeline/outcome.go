@@ -37,6 +37,8 @@ func settlementFor(failure *model.Error, lane classify.Lane) settlement {
 		return settlement{state: "failed", outcome: classify.OutcomeRejected}
 	case model.ClassRateLimit:
 		return settlement{state: "failed", outcome: classify.OutcomeRateLimited}
+	case model.ClassInternal:
+		return settlement{state: "failed", outcome: classify.OutcomeInternalError}
 	default:
 		return settlement{state: "failed", outcome: classify.OutcomeUpstreamError}
 	}

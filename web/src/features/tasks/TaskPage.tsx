@@ -17,7 +17,8 @@ import {
   useGetTaskContent,
   useListTasks,
 } from '../../api/generated/tasks/tasks';
-import { useCurrentUser, useProjectId } from '../../app/context';
+import { useCurrentUser, useProjectId, useProjectPermissions } from '../../app/context';
+import { ConfirmDialog } from '../../components/form/ConfirmDialog';
 import { JsonView } from '../../components/feedback/JsonView';
 import { SeverityBadge } from '../../components/feedback/Badges';
 import { QueryState } from '../../components/feedback/QueryState';
@@ -66,9 +67,11 @@ export function TaskPage() {
   const { taskId } = useParams({ from: '/app/projects/$projectId/tasks/$taskId' });
   const projectId = useProjectId();
   const user = useCurrentUser();
+  const permissions = useProjectPermissions();
   const { t } = useLocale();
   const [selection, setSelection] = useState<Selection | null>(null);
   const [showPayload, setShowPayload] = useState(false);
+  const [closing, setClosing] = useState(false);
   const query = useGetTask(projectId, taskId);
   const tasks = useListTasks(projectId, { limit: 100 });
   const grant = useConsoleMutation({
@@ -104,14 +107,12 @@ export function TaskPage() {
         description={query.data?.summary.goal || t.task.noGoal}
         actions={
           <div className="flex items-center gap-2">
-            {user.administrator && query.data?.summary.state === 'open' && (
+            {permissions.canConfigure && query.data?.summary.state === 'open' && (
               <Button
                 size="sm"
                 variant="danger"
                 loading={close.isPending}
-                onClick={() => {
-                  if (window.confirm(t.task.closeConfirm)) close.mutate(undefined);
-                }}
+                onClick={() => setClosing(true)}
               >
                 {t.task.close}
               </Button>
@@ -132,6 +133,9 @@ export function TaskPage() {
           <TaskDetailView
             detail={detail}
             administrator={user.administrator}
+            canConfigure={permissions.canConfigure}
+            canApprove={permissions.canApprove}
+            canReadContent={permissions.canReadContent}
             selection={selection}
             onSelect={setSelection}
             showPayload={showPayload}
@@ -143,6 +147,18 @@ export function TaskPage() {
           />
         )}
       </QueryState>
+      <ConfirmDialog
+        open={closing}
+        onOpenChange={setClosing}
+        title={t.task.close}
+        description={t.task.closeHint}
+        confirmLabel={t.task.close}
+        pending={close.isPending}
+        onConfirm={() => {
+          setClosing(false);
+          close.mutate(undefined);
+        }}
+      />
     </Page>
   );
 }
@@ -150,6 +166,9 @@ export function TaskPage() {
 function TaskDetailView({
   detail,
   administrator,
+  canConfigure,
+  canApprove,
+  canReadContent,
   selection,
   onSelect,
   showPayload,
@@ -161,6 +180,9 @@ function TaskDetailView({
 }: {
   detail: TaskDetail;
   administrator: boolean;
+  canConfigure: boolean;
+  canApprove: boolean;
+  canReadContent: boolean;
   selection: Selection | null;
   onSelect: (selection: Selection | null) => void;
   showPayload: boolean;
@@ -558,11 +580,13 @@ function TaskDetailView({
                   detail={detail}
                   selection={selection}
                   administrator={administrator}
+                  canApprove={canApprove}
+                  canReadContent={canReadContent}
                   grant={grant}
                   deny={deny}
                 />
               )}
-              {administrator && selection && ['turn', 'call', 'agent'].includes(selection.kind) && (
+              {canConfigure && selection && ['turn', 'call', 'agent'].includes(selection.kind) && (
                 <AnnotationForm
                   taskId={detail.summary.id}
                   selection={selection}
@@ -766,12 +790,16 @@ function NodeDetail({
   detail,
   selection,
   administrator,
+  canApprove,
+  canReadContent,
   grant,
   deny,
 }: {
   detail: TaskDetail;
   selection: Selection;
   administrator: boolean;
+  canApprove: boolean;
+  canReadContent: boolean;
   grant: {
     isPending: boolean;
     mutate: (variables: { approvalId: string; taskId: string }) => void;
@@ -973,7 +1001,7 @@ function NodeDetail({
     }
     case 'content': {
       return (
-        <ContentDetail detail={detail} contentId={selection.id} administrator={administrator} />
+        <ContentDetail detail={detail} contentId={selection.id} canReadContent={canReadContent} />
       );
     }
     case 'approval': {
@@ -986,7 +1014,7 @@ function NodeDetail({
           <Row label={t.task.hash} value={shortId(approval.invocation_hash)} mono />
           <Row label={t.task.approver} value={approval.approver || '—'} />
           <Row label={t.task.expires} value={approval.expires_at || '—'} />
-          {approvalDecidable(administrator, approval.state, grant.isPending || deny.isPending) && (
+          {approvalDecidable(canApprove, approval.state, grant.isPending || deny.isPending) && (
             <div className="flex gap-2">
               <Button
                 size="sm"
@@ -1038,17 +1066,17 @@ function AssignmentEvidence({ assignment }: { assignment: TaskDetail['assignment
 function ContentDetail({
   detail,
   contentId,
-  administrator,
+  canReadContent,
 }: {
   detail: TaskDetail;
   contentId: string;
-  administrator: boolean;
+  canReadContent: boolean;
 }) {
   const { t } = useLocale();
   const query = useGetTaskContent(detail.summary.project_id, detail.summary.id, contentId, {
-    query: { enabled: administrator },
+    query: { enabled: canReadContent },
   });
-  if (!administrator) {
+  if (!canReadContent) {
     return <p className="text-muted">{t.task.contentAdminOnly}</p>;
   }
   return (

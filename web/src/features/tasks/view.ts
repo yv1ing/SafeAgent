@@ -15,12 +15,8 @@ export function taskStateTone(state: ConsoleTaskSummaryViewState): Tone {
   return state === 'open' ? 'accent' : 'neutral';
 }
 
-export function approvalDecidable(
-  administrator: boolean,
-  state: string,
-  pending: boolean,
-): boolean {
-  return administrator && state === 'pending' && !pending;
+export function approvalDecidable(canApprove: boolean, state: string, pending: boolean): boolean {
+  return canApprove && state === 'pending' && !pending;
 }
 
 export function laneSeconds(value: string): number {

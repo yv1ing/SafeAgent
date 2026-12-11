@@ -21,5 +21,4 @@ export interface ConsoleUpdateDecisionModelInput {
   kind: ConsoleUpdateDecisionModelInputKind;
   model: string;
   timeout_seconds?: number;
-  use_raw?: boolean;
 }

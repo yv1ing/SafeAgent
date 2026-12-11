@@ -126,11 +126,12 @@ const (
 	OutcomeNotFound      Outcome = "not_found"
 	OutcomeRateLimited   Outcome = "rate_limited"
 	OutcomeCancelled     Outcome = "cancelled"
+	OutcomeInternalError Outcome = "internal_error"
 )
 
 var outcomes = []Outcome{
 	OutcomeOK, OutcomeBlocked, OutcomeRejected, OutcomeClientError, OutcomeUpstreamError,
-	OutcomeUnsupported, OutcomeNotFound, OutcomeRateLimited, OutcomeCancelled,
+	OutcomeUnsupported, OutcomeNotFound, OutcomeRateLimited, OutcomeCancelled, OutcomeInternalError,
 }
 
 func (outcome Outcome) Valid() bool {

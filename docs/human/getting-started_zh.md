@@ -6,7 +6,7 @@
 
 ## 准备
 
-使用 Docker 运行只需要 Docker Engine；从源码构建还需要 Go 1.27.4 或更新版本、Node.js 22 或更新版本、GNU Make，以及 PostgreSQL 17（需提前创建数据库）。
+使用 Docker 运行只需要 Docker Engine；从源码构建还需要 Go 1.27.5 或更新版本、Node.js 22 或更新版本、GNU Make，以及 PostgreSQL 17（需提前创建数据库）。
 
 ## 配置
 
@@ -16,9 +16,9 @@
 cp config.example.toml config.toml
 ```
 
-用 `openssl rand -base64 32` 生成并填写 32 字节的实例密钥，然后按下面的 Docker 或源码方式设置其余取值。
+用 `openssl rand -base64 32` 生成并填写 `encryption_key`；再用 `openssl genpkey -algorithm ED25519 -out signing.pem` 与 `openssl pkey -in signing.pem -pubout -out signing.pub` 生成签名密钥对，让 `signing_key_file` 与 `signing_public_file` 指向这两个文件，并将 `signing_key_id` 设为写入检查点的密钥标识。然后按下面的 Docker 或源码方式设置其余取值。
 
-> `instance_key` 必须是 32 字节的标准 base64，用于签名任务事件链并加密渠道凭据。密钥丢失后，已保存的凭据与任务链无法恢复，需要单独备份。
+> `encryption_key` 必须是 32 字节的标准 base64，用于加密渠道凭据与内容对象；Ed25519 私钥用于签名检查点与证据包，且文件不能对其他用户可读。两者都要备份：加密密钥丢失后已保存的内容无法解密；签名密钥丢失后无法再用该身份签发新的证明，但已有证据包仍可用其携带的公钥核验。
 
 仅在通过明文 HTTP 访问控制台时将 `secure_cookies` 设为 `false`；其他环境应使用 HTTPS，并保持默认的 `true`。
 
@@ -34,7 +34,7 @@ database_url = "postgres://safeagent:change-me@postgres:5432/safeagent?sslmode=d
 secure_cookies = false
 ```
 
-compose 文件会将 8080 端口发布到所有网络接口；启动前请修改 `docker-compose.prod.yml` 与 `database_url` 中的数据库密码。
+compose 文件会将 8080 端口发布到所有网络接口；启动前请修改 `docker-compose.prod.yml` 与 `database_url` 中的数据库密码。同时把签名密钥文件挂载到容器内配置的路径，并确保容器用户可读，且私钥仍只对属主可读。
 
 启动整套服务：
 
@@ -65,7 +65,7 @@ build/bin/safeagent -config config.toml serve
 
 首次针对空数据库启动时，服务会初始化数据库，并在日志中输出一次管理员账号与密码；使用 Docker 时，可运行 `docker compose -f docker-compose.prod.yml logs safeagent` 查看。控制台地址为 <http://127.0.0.1:8080/console/>。
 
-登录后按提示修改密码并创建项目。新项目默认启用常用脱敏检测器，策略为空。
+登录后按提示修改密码并创建项目。新项目默认启用全部内置脱敏检测器，策略为空。
 
 供应商、渠道与模型属于全局配置；路由、密钥、策略与脱敏规则属于项目。
 
@@ -85,7 +85,6 @@ build/bin/safeagent -config config.toml serve
 
 在项目的“Agent 密钥”页面签发密钥。完整密钥只在签发时显示。
 
-<!-- prettier-ignore -->
 | Agent 协议         | 基础地址                   | 密钥位置                            |
 | ------------------ | -------------------------- | ----------------------------------- |
 | Chat Completions   | `http://127.0.0.1:8080/v1` | `Authorization: Bearer <key>`       |
@@ -93,7 +92,7 @@ build/bin/safeagent -config config.toml serve
 | Anthropic Messages | `http://127.0.0.1:8080`    | `x-api-key: <key>`                  |
 | Gemini             | `http://127.0.0.1:8080`    | `x-goog-api-key: <key>`，或 `?key=` |
 
-多数客户端支持自定义基础地址，Claude Code、Codex、Gemini CLI 与普通 HTTP 客户端均可接入。客户端不需要任何改造：网关从请求内容和客户端已有的原生标识中推断任务与 Agent 实例。
+多数客户端支持自定义基础地址，Claude Code、Codex、agy CLI 与普通 HTTP 客户端均可接入。客户端不需要任何改造：网关从请求内容和客户端已有的原生标识中推断任务与 Agent 实例。
 
 ## 发送第一个请求
 
@@ -110,4 +109,4 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 
 - [架构设计](architecture_zh.md)：请求处理、协议转换、任务与证据。
 - [同类研究](landscape_zh.md)：相关系统、论文与标准。
-- [测试评估](../../README_zh.md)：最近一次完整测试的范围与指标。
+- [测试评估](../../README_zh.md)：验收结果与指标。

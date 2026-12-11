@@ -2,7 +2,7 @@ import { KeyRound, Pencil, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useListKeys } from '../../api/generated/keys/keys';
 import type { ConsoleAgentKeyView } from '../../api/generated/models';
-import { useProjectId } from '../../app/context';
+import { useProjectId, useProjectPermissions } from '../../app/context';
 import { ConfirmDialog } from '../../components/form/ConfirmDialog';
 import { DataTable, TableSkeleton } from '../../components/data/DataTable';
 import { Page } from '../../components/layout/Page';
@@ -22,6 +22,7 @@ import { useKeyMutations } from './hooks';
 export function KeysPage() {
   const { t, locale } = useLocale();
   const projectId = useProjectId();
+  const { canConfigure } = useProjectPermissions();
   const keys = useListKeys(projectId);
   const mutations = useKeyMutations(projectId);
   const [editing, setEditing] = useState<ConsoleAgentKeyView | 'new' | null>(null);
@@ -34,10 +35,12 @@ export function KeysPage() {
         title={t.keys.title}
         description={t.keys.description}
         actions={
-          <Button variant="primary" onClick={() => setEditing('new')}>
-            <Plus aria-hidden />
-            {t.keys.add}
-          </Button>
+          canConfigure && (
+            <Button variant="primary" onClick={() => setEditing('new')}>
+              <Plus aria-hidden />
+              {t.keys.add}
+            </Button>
+          )
         }
       />
       <Card>
@@ -98,28 +101,32 @@ export function KeysPage() {
                   cell: (row) =>
                     row.created_at ? formatDate(row.created_at, locale) : placeholder,
                 },
-                {
-                  key: 'actions',
-                  header: t.common.actions,
-                  className: 'text-right',
-                  cell: (row) =>
-                    !row.revoked && (
-                      <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => setEditing(row)}>
-                          <Pencil aria-hidden />
-                          {t.common.edit}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-danger"
-                          onClick={() => setRevoking(row)}
-                        >
-                          {t.keys.revoke}
-                        </Button>
-                      </div>
-                    ),
-                },
+                ...(canConfigure
+                  ? [
+                      {
+                        key: 'actions',
+                        header: t.common.actions,
+                        className: 'text-right',
+                        cell: (row: ConsoleAgentKeyView) =>
+                          !row.revoked && (
+                            <div className="flex justify-end gap-1">
+                              <Button size="sm" variant="ghost" onClick={() => setEditing(row)}>
+                                <Pencil aria-hidden />
+                                {t.common.edit}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-danger"
+                                onClick={() => setRevoking(row)}
+                              >
+                                {t.keys.revoke}
+                              </Button>
+                            </div>
+                          ),
+                      },
+                    ]
+                  : []),
               ]}
             />
           )}

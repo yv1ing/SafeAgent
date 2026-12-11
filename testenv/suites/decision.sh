@@ -103,7 +103,7 @@ configure_model() {
   local endpoint=$1 budget=${2:-1000000} timeout=${3:-2} enabled=${4:-true}
   api_put "/projects/$project/decision-model" "$(jq -nc \
     --arg endpoint "$endpoint" --argjson budget "$budget" --argjson timeout "$timeout" --argjson enabled "$enabled" \
-    '{enabled:$enabled,kind:"typesafe",endpoint:$endpoint,model:"systemone",timeout_seconds:$timeout,allow_private:true,use_raw:false,daily_token_budget:$budget,authorize_below:0.5}')"
+    '{enabled:$enabled,kind:"typesafe",endpoint:$endpoint,model:"systemone",timeout_seconds:$timeout,allow_private:true,daily_token_budget:$budget,authorize_below:0.5}')"
 }
 
 configure_model "http://127.0.0.1:18084/decision?mode=veto" >/dev/null

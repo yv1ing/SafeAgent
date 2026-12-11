@@ -157,7 +157,7 @@ func (service *Service) Route(ctx context.Context, actor access.Actor, projectID
 }
 
 func (service *Service) CreateRoute(ctx context.Context, actor access.Actor, projectID string, input RouteInput) (*RouteInfo, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	service.mu.Lock()
@@ -179,7 +179,7 @@ func (service *Service) CreateRoute(ctx context.Context, actor access.Actor, pro
 }
 
 func (service *Service) UpdateRoute(ctx context.Context, actor access.Actor, projectID, routeID string, input RouteInput) (*RouteInfo, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if err := access.RequireVersion(input.Version); err != nil {
@@ -208,7 +208,7 @@ func (service *Service) UpdateRoute(ctx context.Context, actor access.Actor, pro
 }
 
 func (service *Service) DeleteRoute(ctx context.Context, actor access.Actor, projectID, routeID string) error {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return err
 	}
 	service.mu.Lock()
@@ -217,7 +217,7 @@ func (service *Service) DeleteRoute(ctx context.Context, actor access.Actor, pro
 }
 
 func (service *Service) RestoreRoute(ctx context.Context, actor access.Actor, projectID, routeID string) (*RouteInfo, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	service.mu.Lock()

@@ -21,7 +21,12 @@ import type {
   UseQueryResult,
 } from '@tanstack/react-query';
 
-import type { ConsoleAPIError, ConsoleAddMemberInput, ConsoleMemberView } from '../models';
+import type {
+  ConsoleAPIError,
+  ConsoleAddMemberInput,
+  ConsoleMemberView,
+  ConsoleUpdateMemberInput,
+} from '../models';
 
 import { request } from '../../client.ts';
 
@@ -343,4 +348,90 @@ export const useRemoveMember = <TError = ConsoleAPIError, TContext = unknown>(
   TContext
 > => {
   return useMutation(getRemoveMemberMutationOptions(options), queryClient);
+};
+export const getUpdateMemberRoleUrl = (projectId: string, userId: string) => {
+  return `/console/api/projects/${projectId}/members/${userId}`;
+};
+
+export const updateMemberRole = async (
+  projectId: string,
+  userId: string,
+  consoleUpdateMemberInput: ConsoleUpdateMemberInput,
+  options?: Parameters<typeof request>[1],
+): Promise<ConsoleMemberView> => {
+  return request<ConsoleMemberView>(getUpdateMemberRoleUrl(projectId, userId), {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(consoleUpdateMemberInput),
+  });
+};
+
+export const getUpdateMemberRoleMutationKey = () => ['updateMemberRole'] as const;
+
+export const getUpdateMemberRoleMutationOptions = <
+  TError = ConsoleAPIError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateMemberRole>>,
+    TError,
+    UpdateMemberRoleMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof request>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateMemberRole>>,
+  TError,
+  UpdateMemberRoleMutationVariables,
+  TContext
+> => {
+  const mutationKey = getUpdateMemberRoleMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateMemberRole>>,
+    UpdateMemberRoleMutationVariables
+  > = (props) => {
+    const { projectId, userId, data } = props ?? {};
+
+    return updateMemberRole(projectId, userId, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateMemberRoleMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateMemberRole>>
+>;
+export type UpdateMemberRoleMutationBody = ConsoleUpdateMemberInput;
+export type UpdateMemberRoleMutationError = ConsoleAPIError;
+export type UpdateMemberRoleMutationVariables = {
+  projectId: string;
+  userId: string;
+  data: ConsoleUpdateMemberInput;
+};
+
+export const useUpdateMemberRole = <TError = ConsoleAPIError, TContext = unknown>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof updateMemberRole>>,
+      TError,
+      UpdateMemberRoleMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof updateMemberRole>>,
+  TError,
+  UpdateMemberRoleMutationVariables,
+  TContext
+> => {
+  return useMutation(getUpdateMemberRoleMutationOptions(options), queryClient);
 };

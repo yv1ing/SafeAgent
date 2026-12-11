@@ -12,7 +12,7 @@ import {
   useUpdateDecisionModel,
 } from '../../api/generated/decision-model/decision-model';
 import { useListRoutes } from '../../api/generated/routes/routes';
-import { useCurrentUser, useProject, useProjectId } from '../../app/context';
+import { useCurrentUser, useProject, useProjectId, useProjectPermissions } from '../../app/context';
 import { Callout } from '../../components/feedback/Callout';
 import { ConfirmDialog } from '../../components/form/ConfirmDialog';
 import { Field } from '../../components/form/Field';
@@ -46,13 +46,13 @@ function draftOf(project: ConsoleProjectView): ProjectDraft {
 
 function ProjectSettingsForm({ project }: { project: ConsoleProjectView }) {
   const { t } = useLocale();
-  const user = useCurrentUser();
+  const { canConfigure } = useProjectPermissions();
   const update = useUpdateProject(project.id);
   const routes = useListRoutes(project.id);
   const [draft, setDraft] = useState(() => draftOf(project));
   const original = draftOf(project);
   const dirty = JSON.stringify(draft) !== JSON.stringify(original);
-  const limitsReadOnly = !user.administrator;
+  const limitsReadOnly = !canConfigure;
 
   return (
     <div className="flex flex-col gap-5">
@@ -71,20 +71,22 @@ function ProjectSettingsForm({ project }: { project: ConsoleProjectView }) {
           <Button disabled={!dirty || update.isPending} onClick={() => setDraft(original)}>
             {t.common.cancel}
           </Button>
-          <Button
-            variant="primary"
-            loading={update.isPending}
-            disabled={!dirty}
-            onClick={() =>
-              update.mutate({
-                ...draft,
-                default_route_id: draft.default_route_id,
-                version: project.version,
-              })
-            }
-          >
-            {t.common.save}
-          </Button>
+          {canConfigure && (
+            <Button
+              variant="primary"
+              loading={update.isPending}
+              disabled={!dirty}
+              onClick={() =>
+                update.mutate({
+                  ...draft,
+                  default_route_id: draft.default_route_id,
+                  version: project.version,
+                })
+              }
+            >
+              {t.common.save}
+            </Button>
+          )}
         </div>
       </Card>
     </div>
@@ -128,14 +130,6 @@ function DecisionModelForm({ projectId }: { projectId: string }) {
             aria-label={t.projects.decisionModelEnabled}
             checked={current.enabled}
             onCheckedChange={(enabled) => set('enabled', enabled)}
-          />
-        </div>
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span>{t.projects.useRaw}</span>
-          <Switch
-            aria-label={t.projects.useRaw}
-            checked={current.use_raw}
-            onCheckedChange={(use_raw) => set('use_raw', use_raw)}
           />
         </div>
         <div className="flex items-center justify-between gap-3 text-sm">
@@ -235,7 +229,6 @@ function DecisionModelForm({ projectId }: { projectId: string }) {
                   api_key: apiKey || undefined,
                   timeout_seconds: current.timeout_seconds,
                   allow_private: current.allow_private,
-                  use_raw: current.use_raw,
                   daily_token_budget: current.daily_token_budget,
                   authorize_below: current.authorize_below,
                 },
@@ -301,13 +294,14 @@ function DeleteProject({ project }: { project: ConsoleProjectView }) {
 export function ProjectSettingsPage() {
   const { t } = useLocale();
   const user = useCurrentUser();
+  const { canConfigure } = useProjectPermissions();
   const { project } = useProject();
   if (!project) return null;
   return (
     <Page>
       <PageHeader title={t.common.settings} description={t.projects.settingsDescription} />
       <ProjectSettingsForm key={`${project.id}:${project.version}`} project={project} />
-      {user.administrator && <DecisionModelForm key={project.id} projectId={project.id} />}
+      {canConfigure && <DecisionModelForm key={project.id} projectId={project.id} />}
       {user.administrator && <DeleteProject project={project} />}
     </Page>
   );

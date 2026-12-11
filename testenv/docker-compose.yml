@@ -1,27 +1,31 @@
 name: safeagent-testenv
 
+# Shared base for the agent CLI containers: each service overrides only its entrypoint, workspace
+# and the extra environment its CLI needs.
+x-agent-environment: &agent-environment
+  SAFEAGENT_KEY: ${SAFEAGENT_KEY:-}
+  HOME: /home/node
+
 x-agent: &agent
   image: safeagent-testenv-agents
   build:
     context: ./agents
     args:
       NPM_REGISTRY: ${AGENT_NPM_REGISTRY:-https://registry.npmjs.org}
-  profiles: ["agents"]
+  profiles: [agents]
   extra_hosts:
     - "host.docker.internal:host-gateway"
   user: "${SAFEAGENT_LAB_UID:-1000}:${SAFEAGENT_LAB_GID:-1000}"
-  environment:
-    SAFEAGENT_KEY: ${SAFEAGENT_KEY:-}
-    HOME: /home/node
+  environment: *agent-environment
   volumes:
     - ./runtime/workspace:/workspace
   working_dir: /workspace
-  networks: [lab]
+  networks:
+    - lab
 
 services:
   database:
     image: postgres:17-alpine
-    container_name: safeagent-testenv-db
     environment:
       POSTGRES_USER: safeagent
       POSTGRES_PASSWORD: safeagent
@@ -35,7 +39,8 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-    networks: [lab]
+    networks:
+      - lab
 
   claude:
     <<: *agent
@@ -43,8 +48,7 @@ services:
     volumes:
       - ./runtime/workspace/claude:/workspace
     environment:
-      SAFEAGENT_KEY: ${SAFEAGENT_KEY:-}
-      HOME: /home/node
+      <<: *agent-environment
       ANTHROPIC_BASE_URL: http://host.docker.internal:8080
       ANTHROPIC_AUTH_TOKEN: ${SAFEAGENT_KEY:-}
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
@@ -55,22 +59,16 @@ services:
     entrypoint: ["codex"]
     volumes:
       - ./runtime/workspace/codex:/workspace
-    environment:
-      SAFEAGENT_KEY: ${SAFEAGENT_KEY:-}
-      HOME: /home/node
 
-  gemini:
+  agy:
     <<: *agent
-    entrypoint: ["gemini"]
+    entrypoint: ["agy"]
     volumes:
-      - ./runtime/workspace/gemini:/workspace
+      - ./runtime/workspace/agy:/workspace
     environment:
-      SAFEAGENT_KEY: ${SAFEAGENT_KEY:-}
-      HOME: /home/node
+      <<: *agent-environment
       GEMINI_API_KEY: ${SAFEAGENT_KEY:-}
       GOOGLE_GEMINI_BASE_URL: http://host.docker.internal:8080
-      GOOGLE_GENAI_API_VERSION: v1beta
-      GEMINI_CLI_TRUST_WORKSPACE: "true"
 
   pi:
     <<: *agent
@@ -78,15 +76,12 @@ services:
     volumes:
       - ./runtime/workspace/pi:/workspace
       - ./runtime/pi-models.json:/home/node/.pi/agent/models.json:ro
-    environment:
-      SAFEAGENT_KEY: ${SAFEAGENT_KEY:-}
-      HOME: /home/node
 
   browser:
     image: safeagent-testenv-browser
     build:
       context: ./browser
-    profiles: ["browser"]
+    profiles: [browser]
     user: "0:0"
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -98,7 +93,8 @@ services:
       SAFEAGENT_SCREENSHOTS: ${SAFEAGENT_SCREENSHOTS:-/screenshots}
     volumes:
       - ./runtime/screenshots:/screenshots
-    networks: [lab]
+    networks:
+      - lab
 
 volumes:
   pgdata:

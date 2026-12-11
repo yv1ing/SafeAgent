@@ -85,6 +85,58 @@ api_delete_status() {
   api_status "${3:-$CONSOLE_JAR}" DELETE "$1" "" "$2"
 }
 
+LAB_APPROVER_USER=lab-approver
+LAB_APPROVER_PASSWORD=LabApproverPass123456
+LAB_APPROVER_JAR="$LAB_RUNTIME/approver-cookies.txt"
+
+# A project policy change is a proposal, and the author cannot decide it. The lab keeps a second
+# administrator account whose only job is to decide those proposals.
+lab_approver() {
+  local jar=$LAB_APPROVER_JAR
+  if [ -s "$jar" ] && curl -fsS -b "$jar" "$CONSOLE_API/projects" >/dev/null 2>&1; then
+    printf '%s' "$jar"
+    return 0
+  fi
+  local created initial user_id
+  if created=$(api_post /users "$(jq -nc --arg user "$LAB_APPROVER_USER" '{username:$user,administrator:true}')" 2>/dev/null); then
+    initial=$(jq -r .initial_password <<<"$created")
+  else
+    user_id=$(api_get /users | jq -r --arg user "$LAB_APPROVER_USER" '.[] | select(.username == $user) | .id' | head -1)
+    if [ -z "$user_id" ]; then
+      echo "the lab approver account is unavailable" >&2
+      return 1
+    fi
+    initial=$(api_post "/users/$user_id/password" '{}' | jq -r .initial_password)
+  fi
+  ( export CONSOLE_JAR="$jar"; console_login "$LAB_APPROVER_USER" "$initial" )
+  api_put /session/password \
+    "$(jq -nc --arg current "$initial" --arg next "$LAB_APPROVER_PASSWORD" '{current:$current,next:$next}')" "$jar" >/dev/null
+  printf '%s' "$jar"
+}
+
+approve_policy_changes() {
+  local project=$1 jar=${2:-} id
+  if [ -z "$jar" ]; then
+    jar=$(lab_approver) || return 1
+  fi
+  while IFS= read -r id; do
+    [ -z "$id" ] && continue
+    api_status "$jar" POST "/projects/$project/approvals/$id/grant" '{}' >/dev/null
+  done < <(api_get "/projects/$project/approvals" "$jar" | jq -r '.[] | select(.kind == "policy.change") | .id')
+}
+
+policy_save() {
+  local project=$1 body=$2
+  api_post "/projects/$project/policies" "$body" >/dev/null
+  approve_policy_changes "$project"
+}
+
+policy_rollback() {
+  local project=$1 version=${2:-1}
+  api_post "/projects/$project/policies/$version/rollback" '{}' >/dev/null
+  approve_policy_changes "$project"
+}
+
 lab_status=0
 lab_passed=0
 lab_failed=0

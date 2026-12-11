@@ -189,7 +189,7 @@ func (encoder *streamEncoder) startItem(event model.Event) ([]codec.Frame, []mod
 			announced["content"] = []any{}
 		}
 	case model.ItemServerToolCall, model.ItemServerToolResult:
-		native := codec.RawObject(item.Raw, model.Responses)
+		native := codec.RawObjectCopy(item.Raw, model.Responses)
 		native["id"] = id
 		announced = native
 	case model.ItemToolCall:
@@ -199,7 +199,7 @@ func (encoder *streamEncoder) startItem(event model.Event) ([]codec.Frame, []mod
 			announced["type"], announced["call_id"], announced["name"], announced["arguments"], announced["status"] = "function_call", item.ToolCall.ID, item.ToolCall.Name, "", "in_progress"
 		}
 	case model.ItemNative:
-		announced = codec.RawObject(item.Raw, model.Responses)
+		announced = codec.RawObjectCopy(item.Raw, model.Responses)
 		announced["id"] = id
 	}
 	if itemKind == model.ItemToolCall && item.ToolCall != nil && item.ToolCall.Signature != nil {

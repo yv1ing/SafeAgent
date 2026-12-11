@@ -8,6 +8,7 @@
 import type { AuthorityCapability } from './authorityCapability.ts';
 import type { AuthorityStateApprovals } from './authorityStateApprovals.ts';
 import type { AuthorityStateDelegations } from './authorityStateDelegations.ts';
+import type { AuthorityStateTokens } from './authorityStateTokens.ts';
 
 export interface AuthorityState {
   approvals?: AuthorityStateApprovals;
@@ -16,6 +17,7 @@ export interface AuthorityState {
   head_event?: string;
   project_id?: string;
   task_id?: string;
+  tokens?: AuthorityStateTokens;
   updated_at?: string;
   version?: number;
 }

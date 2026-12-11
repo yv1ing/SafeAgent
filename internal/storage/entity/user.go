@@ -31,6 +31,15 @@ type Member struct {
 	bun.BaseModel `bun:"table:project_members,alias:m"`
 	ProjectID     string `bun:",pk" json:"project_id"`
 	UserID        string `bun:",pk" json:"user_id"`
+	Role          string `json:"role"`
+}
+
+type ProjectMember struct {
+	UserID        string `bun:"user_id" json:"user_id"`
+	Username      string `bun:"username" json:"username"`
+	Administrator bool   `bun:"administrator" json:"administrator"`
+	Disabled      bool   `bun:"disabled" json:"disabled"`
+	Role          string `bun:"role" json:"role"`
 }
 
 type OperationLog struct {

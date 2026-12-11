@@ -2,20 +2,24 @@
 
 [中文](architecture_zh.md) · English
 
-SafeAgent sits between agent clients and model services and provides a single entry point for an agent's model calls and tool calls. It accepts requests in four formats—Chat Completions, Responses, Anthropic Messages, and Gemini—and forwards each request using the protocol of the upstream channel. It replaces sensitive information before a request leaves the gateway, restores the original values before a response returns to the client, runs project policy before a tool call executes, and records the whole task as a verifiable event chain. The gateway, console, and evidence tools read the same event record, so an audit reaches conclusions that correspond to the decisions made while the request was processed.
+SafeAgent sits between agent clients and model services and provides a single entry point for an agent's model calls and tool calls. It accepts requests in four formats—Chat Completions, Responses, Anthropic Messages, and Gemini—and forwards each request using the protocol of the upstream channel. It replaces sensitive information before a request leaves the gateway, restores the original values before a response returns to the client, runs project policy before a tool call executes, and records the whole task as hash-linked chains whose checkpoints and evidence bundles are signed. The gateway, console, and evidence tools read the same event record, so an audit reaches conclusions that correspond to the decisions made while the request was processed.
 
 ## Design approach
 
 The architecture addresses one central question: when an agent's behavior spans many model calls, tool calls, and context changes, how can a security decision have enough context and still be reviewable afterwards? A single request shows only a local view, while a complete task is much heavier than an ordinary request log. The system therefore separates a data plane, a control plane, and an evidence plane, and lets all three share one task record.
 
-<!-- prettier-ignore -->
-| Plane          | Responsibility                                                           | Key constraint                                                             |
-| -------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Data plane     | authentication, redaction, online checks, routing, conversion, streaming | decisions on the request path must be explainable and blockable            |
-| Control plane  | providers, channels, models, routes, keys, policy, approvals, members    | changes must be traceable and affect later decisions                       |
-| Evidence plane | event append, state, checkpoints, offline evidence bundles               | records must be tamper-evident and verifiable without the gateway database |
+| Plane | Responsibility | Key constraint |
+| --- | --- | --- |
+| Data plane | authentication, redaction, online checks, routing, conversion, streaming | decisions on the request path must be explainable and blockable |
+| Control plane | providers, channels, models, routes, keys, policy, approvals, members | changes must be traceable and affect later decisions |
+| Evidence plane | event append, state, checkpoints, offline evidence bundles | records must be tamper-evident and verifiable without the gateway database |
 
-Four principles guide the design. First, the ledger is the only authoritative record: calls, findings, states, and summaries are generated from events, and the console and evidence tools do not maintain a second set of conclusions. Second, control happens inside the gateway boundary, so policy internals stay hidden from the agent and policy remains independent of any agent framework. Third, security judgments rest on explicit state transfers: content origin, capabilities, obligations, and approval relations are written into events rather than inferred from timestamps or log text. Fourth, deterministic checks produce reproducible conclusions, an optional decision model may only add restrictions and never remove an existing block, and when policy or a detector is unavailable the system either fails closed or records a gap according to whether a blocking rule exists.
+Four principles shape the design:
+
+- **The ledger is the only authoritative record.** Calls, findings, states and summaries are generated from events; the console and the evidence tools do not keep a second set of conclusions.
+- **Control stays inside the gateway boundary.** Policy internals remain hidden from the agent and independent of any agent framework.
+- **Security judgments rest on explicit state transfers.** Content origin, capabilities, obligations and approval relations are written into events rather than inferred from timestamps or log text.
+- **Deterministic checks produce reproducible conclusions.** The optional decision model may add restrictions but never remove an existing block; when policy or a detector is unavailable, the system fails closed or records a gap according to whether a blocking rule exists.
 
 ## System components
 
@@ -31,21 +35,21 @@ flowchart LR
 ```
 
 - The **gateway** is the data plane. It authenticates and classifies requests, performs reversible redaction, runs checks at ingress, action, and release, resolves routes, and forwards requests using the target channel protocol; streaming responses, tool holding, termination, and cancellation are also handled here. The gateway appends the events of each call to the task ledger.
-- The **console** is the control plane. It maintains providers, channels, models, routes, agent keys, policy, approvals, and members, and displays calls, tasks, findings, and risk. Policy edits, approval actions, and configuration changes leave an operation record.
-- The **task ledger** is the main part of the evidence plane. It appends one signed chain per agent instance, keeps observations, context changes, model and tool actions, approvals, delegation and tool results, and maintains instance state, a separate task authority state, plus the task aggregate, coverage and checkpoints derived from events.
+- The **console** is the control plane. It maintains providers, channels, models, routes, agent keys, policy, approvals, and members, shows calls, tasks, findings, and risk, and gives every project member a viewer, approver, or administrator role. Policy edits, approval actions, and configuration changes leave an operation record.
+- The **task ledger** is the main part of the evidence plane. It appends one hash-linked chain per agent instance for observations, context changes, model and tool actions, delegation and tool results, and one authority chain per task for approvals, capability grants and delegations. Instance state, the task aggregate, coverage and checkpoints are derived from both chains.
 - The **evidence tools** export execution and authority events, content references, relations, policy version, approvals, and checkpoints from the ledger, then recompute hashes, Merkle roots, and signatures without the gateway database to complete offline verification.
 
-The gateway, console, and ledger writes run in one service process, with PostgreSQL as the only durable store; console assets ship with the binary, which reduces the number of components to operate.
+The gateway, console and ledger writer run in one service process, with PostgreSQL as the only durable store; console assets ship with the binary, which reduces the number of components to operate.
 
 ## Trust boundary
 
-The gateway constitutes the trust boundary. Configuration, policy, the ledger, and the console are managed by the operator. Agents, model services, tool output, and tool descriptions lie outside the boundary and are treated as untrusted data. Caller identity is determined by the authenticated agent key; other request metadata is used only for display and detection and does not establish identity. Projects and agent keys bound what a caller can reach; an agent key's role and trust level are attributes that project policy and the decision model read, and console queries and operations are narrowed by project membership and the administrator flag.
+The gateway constitutes the trust boundary. Configuration, policy, the ledger, and the console are managed by the operator. Agents, model services, tool output, and tool descriptions lie outside the boundary and are treated as untrusted data. Caller identity is determined by the authenticated agent key; other request metadata is used only for display and detection and does not establish identity. Projects and agent keys limit what a caller can reach; an agent key's role and trust level are attributes that project policy and the decision model read, and console queries and operations are narrowed by project role: viewers read, approvers decide approvals, and project administrators manage configuration. The global administrator flag remains a superuser.
 
 The gateway derives tasks and agent instances from request content and native identifiers the client already sends; dedicated headers are optional. The inference never crosses a project or an agent key, and a client identifier is only evidence, never identity. Tool descriptions, model output, and tool results may all carry instructions or sensitive content, so they are labeled, checked, and redacted after entering the gateway; being produced by a model or a tool is not a reason to trust them.
 
 ## Request processing
 
-The request path has four stages: admission, checking, forwarding, and release. Admission establishes the caller, protocol format, and call purpose. Checking performs redaction and ingress checks. Forwarding resolves the route and hands the request to the target channel. Release restores sensitive values and then reviews the response before the client encoding is written. A tool call returned by the upstream also passes the action check: it reaches the agent side only when the gate releases it, or when a later retry consumes an approval; a blocked call is dropped.
+The request path has four stages: admission, checking, forwarding, and release. Admission establishes the caller, protocol format, and call purpose. Checking performs redaction and ingress checks. Forwarding resolves the route and hands the request to the target channel. Release restores sensitive values and then reviews the response before the client encoding is written. A tool call returned by the upstream also passes the action check: it reaches the agent side only when the action check releases it, or when a later retry consumes an approval; a blocked call is dropped.
 
 ```mermaid
 sequenceDiagram
@@ -78,7 +82,7 @@ sequenceDiagram
 
 After a request reaches the gateway, detectors identify sensitive data items according to the project's redaction rules and replace matched content with a unique identifier that carries semantic meaning. The model can still understand what the content refers to, while the original value does not leave the gateway boundary. When the response returns, the gateway restores the original content from the mapping table saved for that call, and the client does not observe the replacement. The mapping is scoped to one call and is not shared across calls, so one call's replacement cannot affect another call's restoration.
 
-Redaction changes the text the model sees; the gateway keeps the original values as sensitive data for restoration and audit. Placeholders must remain meaningful to the model, so they reveal the type or role of the content. Policy sees the target value visible to the caller, so a rule never acts on an original value the caller cannot see. The console shows redaction counts, findings, and content-reference metadata; decrypted content is administrator-only, and an evidence bundle carries decrypted content that must be protected after export.
+Redaction changes the text the model sees; the gateway keeps the original values as sensitive data for restoration and audit. Placeholders must remain meaningful to the model, so they reveal the type or role of the content. Policy sees the target value visible to the caller, so a rule never acts on an original value the caller cannot see. The console shows redaction counts, findings, and content-reference metadata; decrypted content is visible only to a project administrator, and an evidence bundle carries decrypted content that must be protected after export.
 
 If sensitive content appears in a position that cannot be rewritten safely, such as a structured field or a fixed position inside tool arguments, the gateway blocks the request instead of forwarding the original value. A redaction failure is treated as a failure, not as a reason to send the original value upstream and restore it later.
 
@@ -124,35 +128,35 @@ The supply graph is kept separate from the task record: configuration changes ar
 
 SafeAgent models one user goal as a task and one agent execution as an instance. A task runs from its first turn to its close and records observations, context changes, model and tool actions, approvals, delegation and tool results. Events are organized by boundary, and each boundary corresponds to a class of state transfer that needs audit. The console places turns, agent instances, model calls and tool calls on one timeline. If the automatic grouping is wrong, an administrator can merge tasks or move one turn, call or agent instance to another task; the correction changes only what the console shows, while the signed record stays as it was, and the two are displayed together.
 
-<!-- prettier-ignore -->
-| Boundary | Representative events                                                  | Security purpose                                                       |
-| -------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| root     | task start and end                                                     | define task scope and lifecycle                                  |
-| ingress  | observations, new tool results                                         | check content entering the model                                       |
-| context  | context assembly                                                       | explain what context a decision was given                              |
-| action   | action proposal, authorization, execution, approval, delegation        | control model and tool actions before execution                        |
-| lineage  | delegation spawn and return, unresolved lineage                        | check capability return and keep ambiguous attribution visible          |
-| control  | tool, policy, and model changes, response deletion                     | explain the configuration and collection environment behind a decision |
+| Boundary | Representative events | Security purpose |
+| --- | --- | --- |
+| root | task start and end | define task scope and lifecycle |
+| ingress | observations, new tool results | check content entering the model |
+| context | context assembly | explain what context a decision was given |
+| action | action proposal, authorization, execution, approval, delegation | control model and tool actions before execution |
+| lineage | delegation spawn and return, unresolved lineage | check capability return and keep ambiguous attribution visible |
+| lifecycle | task, turn and instance transitions | attribute every event to the right execution scope |
+| recovery | reserved for a recovery check | no events today; kept as the boundary for recovery actions |
+| control | policy and model changes, response deletion | explain the configuration and collection environment behind a decision |
 
 From these events the system maintains content labels, capabilities, obligations, coverage, and risk, and produces a traceable finding when an event violates an established security constraint. The ingress, action, and release checks review requests entering the gateway, pending tool calls, and responses about to leave the gateway, respectively; delegated task results and unobserved tool calls are recorded by the event chain itself. Coverage is computed from observed boundaries, expected boundaries, and capture gaps, and a task below the threshold cannot be judged safe.
 
-The event chain is hashed in order, a checkpoint signs a Merkle root over an event range, and chained checkpoints let a verifier detect whether the task was rewritten. The console reads task state, coverage and gaps, the event timeline, calls, findings, and content references from the ledger; every finding points to a specific event and its input content references, so a risk judgment can be traced back to one state transfer. The evidence tools build a bundle from the same ledger and verify it without the gateway database.
+The event chain is hashed in order, each checkpoint signs a Merkle root over an event range, and chained checkpoints let a verifier detect whether the task was rewritten. The console reads task state, coverage and gaps, the event timeline, calls, findings, and content references from the ledger; every finding points to a specific event and its input content references, so a risk judgment can be traced back to one state transfer. The evidence tools build a bundle from the same ledger and verify it without the gateway database.
 
 ## Operational behavior
 
-Runtime behavior values continuity for the client and visibility for failures. Different failures occur at different stages, and the system handles them differently.
+The runtime favors continuity for the client and visibility for failures. Failures at different stages are handled differently.
 
-<!-- prettier-ignore -->
-| Situation                                 | Behavior                                                                                   | Design intent                                                 |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| Upstream fails before any content         | retry the same target while attempts remain, then switch; the client sees a continuous response | preserve availability while retry is still possible           |
-| Upstream fails after content              | end with a protocol error and do not switch targets                                        | avoid duplicate output and partial streams                    |
-| Client disconnects                        | stop writing, cancel the upstream request, record the partial response and cancellation    | avoid wasted work and keep the facts that occurred            |
-| Policy or detector unavailable            | refuse the call when that phase has a blocking rule; otherwise record the gap and continue | choose between fail-closed and availability by project policy |
-| Quota exhausted                           | reject new calls; finish started calls according to policy                                 | keep limits predictable and avoid unbounded queuing           |
-| Task write fails                    | block calls that require the record before continuing                                      | keep decisions and records from diverging                     |
-| Configuration references a deleted object | emit a warning, degrade the affected routes, and continue serving                          | configuration changes do not interrupt live traffic           |
-| Release check blocks                      | end with a protocol error and do not send unchecked content to the client                  | complete the last control before content leaves the gateway   |
+| Situation | Behavior | Design intent |
+| --- | --- | --- |
+| Upstream fails before any content | retry the same target while attempts remain, then switch; the client sees a continuous response | preserve availability while retry is still possible |
+| Upstream fails after content | end with a protocol error and do not switch targets | avoid duplicate output and partial streams |
+| Client disconnects | stop writing, cancel the upstream request, record the partial response and cancellation | avoid wasted work and keep the facts that occurred |
+| Policy or detector unavailable | refuse the call when that phase has a blocking rule; otherwise record the gap and continue | choose between fail-closed and availability by project policy |
+| Quota exhausted | reject new calls; finish started calls according to policy | keep limits predictable and avoid unbounded queuing |
+| Task write fails | block calls that require the record before continuing | keep decisions and records from diverging |
+| Configuration references a deleted object | emit a warning, degrade the affected routes, and continue serving | configuration changes do not interrupt live traffic |
+| Release check blocks | end with a protocol error and do not send unchecked content to the client | complete the last control before content leaves the gateway |
 
 ## Scope
 
@@ -162,13 +166,12 @@ The gateway guarantees that behavior within the boundary is recorded, verifiable
 
 ## Evolution roadmap
 
-<!-- prettier-ignore -->
-| Area                 | Current limit                                                                                 | Improvement                                                                                         | Expected effect                                     |
-| -------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Observation coverage | only traffic through the gateway                                                              | a labelled lineage benchmark, recorder identity and signatures, coverage attestation                 | tasks cover more state transfers             |
-| Policy engineering   | rules are written by people and expansion is hard to verify                                   | policy templates, diff and impact analysis, solver checks, approval for high-risk expansion         | lower maintenance cost and prevent silent expansion |
-| Semantic capability  | deterministic checks cover known patterns; a model can only add a veto                        | bounded semantic checks, annotated tasks, confidence calibration                             | better detection of unknown risk                    |
-| Scale and operations | single database for storage and query; long tasks are costly                           | partitioned storage, streaming projection, retention and archiving, SIEM export                     | support longer tasks and external audit integration |
-| Evaluation           | mostly internal acceptance runs, with few cross-system or long-horizon adversarial benchmarks | a reproducible task-level benchmark, adversarial scenarios, published methods and raw results | compare security benefit against overhead           |
+| Area | Current limit | Improvement | Expected effect |
+| --- | --- | --- | --- |
+| Observation coverage | only traffic through the gateway | a labeled lineage benchmark, recorder identity and signatures, coverage attestation | tasks cover more state transfers |
+| Policy engineering | rules are written by people and expansion is hard to verify | policy templates, diff and impact analysis, solver checks, approval for high-risk expansion | lower maintenance cost and prevent silent expansion |
+| Semantic capability | deterministic checks cover known patterns; a model can only add a veto | bounded semantic checks, annotated tasks, confidence calibration | better detection of unknown risk |
+| Scale and operations | single database for storage and query; long tasks are costly | partitioned storage, streaming projection, retention and archiving, SIEM export | support longer tasks and external audit integration |
+| Evaluation | mostly internal acceptance runs, with few cross-system or long-horizon adversarial benchmarks | a reproducible task-level benchmark, adversarial scenarios, published methods and raw results | compare security benefit against overhead |
 
 These directions do not change the basic structure of the data, control, and evidence planes, nor the deterministic-first principle. They fill in observation, policy, semantics, and scale within the existing boundary. SafeAgent does not promise formal safety; it promises that behavior within its boundary is recorded, verifiable, and blockable by policy.

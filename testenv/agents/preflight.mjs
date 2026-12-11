@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { evidence, composeFile } from './runner/exec.mjs';
+import { agySettings } from './runner/settings.mjs';
 
 const image = 'safeagent-testenv-agents';
 
@@ -13,6 +14,7 @@ const required = {
   claude: {
     help: [
       '--mcp-config',
+      '--strict-mcp-config',
       '--json-schema',
       '--agents',
       '--fork-session',
@@ -24,23 +26,39 @@ const required = {
       '--resume',
       '--settings',
       '--dangerously-skip-permissions',
+      '--output-format',
+      '--verbose',
+      '--allowedTools',
+      '--model',
+      '-p',
     ],
   },
   codex: {
-    exec: ['resume', 'fork', '--output-schema', '--image', '--json'],
+    exec: [
+      'resume',
+      'fork',
+      '--output-schema',
+      '--image',
+      '--json',
+      '--skip-git-repo-check',
+      '-m',
+      '-c',
+      '-o',
+    ],
     fork: ['SESSION_ID', '--json'],
   },
-  gemini: {
+  agy: {
     help: [
-      '--session-id',
-      '--resume',
+      '--settings',
+      '--model',
       '--output-format',
-      '--approval-mode',
-      '--allowed-mcp-server-names',
-      '--skip-trust',
+      '--print-timeout',
+      '--dangerously-skip-permissions',
+      '--json-schema',
+      '--effort',
+      '--conversation',
+      '-p',
     ],
-    mcp: ['add'],
-    skills: ['link'],
   },
   pi: {
     help: [
@@ -52,6 +70,9 @@ const required = {
       '--tools',
       '--mode',
       '--no-mcp',
+      '--provider',
+      '--model',
+      '--api-key',
     ],
     mcp: ['add'],
   },
@@ -61,9 +82,8 @@ const helpCommands = {
   claude: 'claude --help',
   codexExec: 'codex exec --help',
   codexFork: 'codex exec fork --help',
-  gemini: 'gemini --help',
-  geminiMcp: 'gemini mcp --help',
-  geminiSkills: 'gemini skills --help',
+  agy: 'agy --help',
+  agyVersion: 'agy --version',
   pi: 'pi --help',
   piMcp: 'pi mcp --help',
 };
@@ -120,7 +140,7 @@ const versionRun = inImage('agent-versions 2>&1');
 for (const line of versionRun.stdout.split('\n')) {
   const packageMatch = line.trim().match(/(@?[\w./-]+)@(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/);
   if (packageMatch) packages[packageMatch[1]] = packageMatch[2];
-  const match = line.trim().match(/^(claude|codex|gemini|pi)\b.*?(\d+\.\d+\.\d+\S*)/i);
+  const match = line.trim().match(/^(claude|codex|agy|pi)\b.*?(\d+\.\d+\.\d+\S*)/i);
   if (match) versions[match[1].toLowerCase()] = match[2];
 }
 
@@ -129,7 +149,7 @@ const failures = [];
 const sources = {
   claude: ['claude'],
   codex: ['codexExec', 'codexFork'],
-  gemini: ['gemini', 'geminiMcp', 'geminiSkills'],
+  agy: ['agy'],
   pi: ['pi', 'piMcp'],
 };
 for (const [agent, groups] of Object.entries(required)) {
@@ -147,6 +167,21 @@ for (const [agent, groups] of Object.entries(required)) {
     }
   }
 }
+
+// agy reads its model from a settings file the runner writes per run. Preflight proves the binary
+// reports a version and that the exact settings the runner will write parses and names the safeagent
+// model, so a broken template fails here instead of inside a scenario.
+const agyVersion = inImage('agy --version 2>&1');
+for (const line of agyVersion.stdout.split('\n')) {
+  const match = line.trim().match(/(\d+\.\d+\.\d+\S*)/);
+  if (match) versions.agy = match[1];
+}
+if (!versions.agy) failures.push('agy does not report a version');
+const agySettingsProbe = inImage(
+  `printf '%s' '${Buffer.from(agySettings('probe-model')).toString('base64')}' | base64 -d > /tmp/agy-settings.json && node -e "const s=JSON.parse(require('fs').readFileSync('/tmp/agy-settings.json'));process.exit(s.customModelsConfig?.customModels?.safeagent?0:1)" 2>&1`,
+);
+if (agySettingsProbe.status !== 0)
+  failures.push('agy settings file does not name the safeagent model');
 
 const report = {
   suite: 'preflight',

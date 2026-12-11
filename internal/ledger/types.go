@@ -41,6 +41,7 @@ const (
 	KindApprovalDenied     Kind = "approval.denied"
 	KindApprovalConsumed   Kind = "approval.consumed"
 	KindCapabilityGranted  Kind = "capability.granted"
+	KindCapabilityConsumed Kind = "capability.consumed"
 	KindDelegationGranted  Kind = "delegation.granted"
 	KindPolicyChange       Kind = "policy.change"
 	KindModelChange        Kind = "model.change"
@@ -117,6 +118,7 @@ type Event struct {
 	Payload    json.RawMessage `json:"payload"`
 	PrevHash   string          `json:"prev_hash"`
 	Hash       string          `json:"hash"`
+	Schema     string          `json:"schema"`
 }
 
 type Draft struct {
@@ -162,6 +164,8 @@ type ContentRef struct {
 	Size            int64     `json:"size"`
 	Integrity       string    `json:"integrity"`
 	Confidentiality string    `json:"confidentiality"`
+	Provenance      []byte    `json:"provenance,omitempty"`
+	Taint           []byte    `json:"taint,omitempty"`
 	Assurance       string    `json:"assurance"`
 	RetentionClass  string    `json:"retention_class"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -175,6 +179,7 @@ const (
 	ConfidentialityPublic       = "public"
 	ConfidentialityPrivate      = "private"
 	ConfidentialityUserIdentity = "user_identity"
+	ConfidentialitySecret       = "secret"
 )
 
 type Edge struct {
@@ -208,6 +213,9 @@ type Batch struct {
 	ContentRefs  []ContentRef
 	Objects      []ContentObject
 	Fingerprints []Fingerprint
+	// IdempotencyKey names the caller's attempt. A retry of the same attempt carries the same key, so
+	// an append that committed before the connection dropped is recognised instead of duplicated.
+	IdempotencyKey string
 }
 
 // Fingerprint is one call's content index rows, written in the append transaction.

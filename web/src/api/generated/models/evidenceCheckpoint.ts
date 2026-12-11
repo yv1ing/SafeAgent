@@ -8,11 +8,19 @@
 
 export interface EvidenceCheckpoint {
   agent_instance_id?: string;
+  algorithm?: string;
   created_at?: string;
+  event_count?: number;
+  final?: boolean;
   from_seq?: number;
+  head_hash?: string;
   id?: string;
+  key_id?: string;
+  merkle_algorithm?: string;
   merkle_root?: string;
-  prev_hash?: string;
+  prev_checkpoint_hash?: string;
+  project_id?: string;
+  scope?: string;
   signature?: string;
   task_id?: string;
   to_seq?: number;

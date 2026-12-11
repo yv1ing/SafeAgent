@@ -249,8 +249,12 @@ func (encoder *streamEncoder) terminal() []codec.Frame {
 	}
 	encoder.stopped = true
 	if encoder.failure != nil {
-		_, body := Codec{}.EncodeError(encoder.failure, true)
-		return []codec.Frame{{Data: body}, {Data: []byte("[DONE]")}}
+		// OpenAI clients parse every frame as a chunk; an error object shaped like one carries the
+		// failure without breaking the decoder. The stream still ends with [DONE] so a client that
+		// waits for it terminates.
+		return []codec.Frame{{Data: model.Marshal(encoder.chunk(map[string]any{
+			"error": map[string]any{"message": encoder.failure.Message, "code": encoder.failure.Code},
+		}, "error"))}, {Data: []byte("[DONE]")}}
 	}
 	finishKind := encoder.finish
 	if (finishKind == "" || finishKind == model.FinishStop) && encoder.tools > 0 {

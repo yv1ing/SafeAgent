@@ -12,9 +12,16 @@ import (
 var protocolHeaders = map[model.Format][]string{
 	model.Chat:      {"openai-beta", "openai-organization", "openai-project"},
 	model.Responses: {"openai-beta", "openai-organization", "openai-project"},
-	model.Messages:  {"anthropic-version", "anthropic-beta"},
-	model.Gemini:    {"x-goog-api-client"},
+	// anthropic-version is supplied by the channel endpoint. Forwarding the client's value would let a
+	// caller select a protocol revision the channel was never configured for.
+	model.Messages: {"anthropic-beta"},
+	model.Gemini:   {"x-goog-api-client"},
 }
+
+// channelHeaders are supplied by the channel endpoint rather than the client. A client value is
+// reported instead of forwarded, so an operator can see that the caller expected a different
+// revision than the one the channel is configured to use.
+var channelHeaders = map[string]bool{"anthropic-version": true}
 
 var reservedHeaders = map[string]bool{
 	"authorization": true, "proxy-authorization": true, "cookie": true, "set-cookie": true,
@@ -56,6 +63,13 @@ func ForwardHeaders(source http.Header, target model.Format, extra []string) (ht
 			} else {
 				forwarded.Set(name, values[0])
 			}
+			continue
+		}
+		if channelHeaders[lower] && target == model.Messages {
+			losses = append(losses, model.Loss{
+				Path: "header." + lower, Code: model.LossFieldDropped, Class: model.LossDegraded,
+				Detail: "this header is set by the channel endpoint and is not taken from the client",
+			})
 			continue
 		}
 		if sourceAllowed[lower] {

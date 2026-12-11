@@ -39,6 +39,38 @@ func TestReducerTracksLabelsAndCoverage(t *testing.T) {
 	}
 }
 
+func TestSecretLabelIsNotDowngraded(t *testing.T) {
+	current := state.New("agi_1", "tsk_1", "project_1")
+	secret := event(t, ledger.KindContentObserved, ledger.ContentObserved{
+		Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialitySecret,
+		Labels: []ledger.LabelRef{{Content: "seg_secret", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialitySecret}},
+	})
+	secret.Outputs = []ledger.Ref{{Content: "seg_secret"}}
+	var err error
+	current, err = state.Reduce(current, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := event(t, ledger.KindContentObserved, ledger.ContentObserved{
+		Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPublic,
+		Labels: []ledger.LabelRef{{Content: "seg_secret", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPublic}},
+	})
+	public.Outputs = []ledger.Ref{{Content: "seg_secret"}}
+	current, err = state.Reduce(current, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if label := current.Label("seg_secret"); label.Confidentiality != ledger.ConfidentialitySecret {
+		t.Fatalf("a later public observation downgraded the secret label: %+v", label)
+	}
+	if !state.ConfidentialityAtLeast(ledger.ConfidentialitySecret, ledger.ConfidentialityPrivate) {
+		t.Fatal("secret must be at least as restrictive as private")
+	}
+	if state.ConfidentialityAtLeast("top_secret", ledger.ConfidentialityPrivate) {
+		t.Fatal("an unknown confidentiality value must not rank as restrictive")
+	}
+}
+
 func TestObservationKeepsPerSegmentLabels(t *testing.T) {
 	current := state.New("agi_1", "tsk_1", "project_1")
 	observation := event(t, ledger.KindContentObserved, ledger.ContentObserved{

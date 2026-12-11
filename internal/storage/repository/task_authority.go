@@ -12,6 +12,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
 
@@ -52,10 +53,16 @@ func (store *Store) appendTaskInTx(ctx context.Context, tx bun.Tx, batch ledger.
 	previous := last.Hash
 	signed := make([]ledger.Event, 0, len(batch.TaskEvents))
 	for _, draft := range batch.TaskEvents {
+		if !ledger.Known(draft.Kind) {
+			return AppendResult{}, fmt.Errorf("%s is not a registered event kind", draft.Kind)
+		}
+		if !taskAuthorityKinds[draft.Kind] {
+			return AppendResult{}, fmt.Errorf("%s does not belong to the task authority chain", draft.Kind)
+		}
 		if err := validateTaskDraftActor(draft); err != nil {
 			return AppendResult{}, err
 		}
-		event, err := draftTaskEvent(batch, draft, last.Seq+int64(len(signed))+1, previous, store.Secret)
+		event, err := draftTaskEvent(batch, draft, last.Seq+int64(len(signed))+1, previous)
 		if err != nil {
 			return AppendResult{}, err
 		}
@@ -76,7 +83,7 @@ func (store *Store) appendTaskInTx(ctx context.Context, tx bun.Tx, batch ledger.
 	if err := saveAuthorityState(ctx, tx, current); err != nil {
 		return AppendResult{}, err
 	}
-	checkpoint, err := saveTaskCheckpoint(ctx, tx, batch.TaskID, signed, store.Secret)
+	checkpoint, err := saveTaskCheckpoint(ctx, tx, batch.ProjectID, batch.TaskID, signed, store.Signer, false)
 	if err != nil {
 		return AppendResult{}, err
 	}
@@ -128,7 +135,7 @@ func saveAuthorityState(ctx context.Context, tx bun.Tx, current *authority.State
 	return err
 }
 
-func draftTaskEvent(batch ledger.Batch, draft ledger.Draft, seq int64, previous string, secret []byte) (ledger.Event, error) {
+func draftTaskEvent(batch ledger.Batch, draft ledger.Draft, seq int64, previous string) (ledger.Event, error) {
 	at := draft.At
 	if at.IsZero() {
 		at = time.Now().UTC()
@@ -151,28 +158,31 @@ func draftTaskEvent(batch ledger.Batch, draft ledger.Draft, seq int64, previous 
 	if event.Kind == "" || event.Boundary == "" || event.Actor == "" {
 		return ledger.Event{}, errors.New("a task authority event is missing kind, boundary or actor")
 	}
-	if err := ledger.Sign(&event, secret); err != nil {
+	event.Schema = ledger.SchemaVersion
+	if err := ledger.Seal(&event); err != nil {
 		return ledger.Event{}, err
 	}
 	return event, nil
 }
 
 var taskAuthorityKinds = map[ledger.Kind]bool{
-	ledger.KindApprovalRequested: true,
-	ledger.KindApprovalGranted:   true,
-	ledger.KindApprovalDenied:    true,
-	ledger.KindApprovalConsumed:  true,
-	ledger.KindCapabilityGranted: true,
-	ledger.KindDelegationGranted: true,
+	ledger.KindApprovalRequested:  true,
+	ledger.KindApprovalGranted:    true,
+	ledger.KindApprovalDenied:     true,
+	ledger.KindApprovalConsumed:   true,
+	ledger.KindCapabilityGranted:  true,
+	ledger.KindCapabilityConsumed: true,
+	ledger.KindDelegationGranted:  true,
 }
 
 var taskProtectedActors = map[ledger.Kind]map[ledger.Actor]bool{
-	ledger.KindApprovalRequested: {ledger.ActorGateway: true},
-	ledger.KindApprovalGranted:   {ledger.ActorHuman: true},
-	ledger.KindApprovalDenied:    {ledger.ActorHuman: true},
-	ledger.KindApprovalConsumed:  {ledger.ActorGateway: true},
-	ledger.KindCapabilityGranted: {ledger.ActorGateway: true},
-	ledger.KindDelegationGranted: {ledger.ActorGateway: true},
+	ledger.KindApprovalRequested:  {ledger.ActorGateway: true},
+	ledger.KindApprovalGranted:    {ledger.ActorHuman: true},
+	ledger.KindApprovalDenied:     {ledger.ActorHuman: true},
+	ledger.KindApprovalConsumed:   {ledger.ActorGateway: true},
+	ledger.KindCapabilityGranted:  {ledger.ActorGateway: true},
+	ledger.KindCapabilityConsumed: {ledger.ActorGateway: true},
+	ledger.KindDelegationGranted:  {ledger.ActorGateway: true},
 }
 
 // ValidateTaskDraft exposes the actor rule to the in-memory test store, which keeps the same
@@ -202,7 +212,8 @@ func projectAuthorityEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) 
 		row := &entity.Approval{
 			ID: payload.ApprovalID, ProjectID: event.ProjectID, TaskID: event.TaskID,
 			AgentInstanceID: event.InstanceID, ActionID: payload.ActionID,
-			InvocationHash: payload.InvocationHash, State: "pending", CreatedAt: event.At, UpdatedAt: event.At,
+			InvocationHash: payload.InvocationHash, State: "pending",
+			RequestedBy: event.Principal, CreatedAt: event.At, UpdatedAt: event.At,
 		}
 		if !payload.ExpiresAt.IsZero() {
 			expires := payload.ExpiresAt
@@ -247,12 +258,22 @@ func projectAuthorityEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) 
 		if err != nil {
 			return err
 		}
-		row := &entity.CapabilityGrant{
-			ID: event.ID, ProjectID: event.ProjectID, TaskID: event.TaskID,
-			InstanceID: payload.InstanceID, ParentInstanceID: payload.ParentInstance,
-			Capability: payload.Capability, Source: payload.Source, CreatedAt: event.At,
+		binding := capabilityBinding{ProjectID: event.ProjectID, TaskID: event.TaskID, InstanceID: payload.InstanceID,
+			ParentInstanceID: payload.ParentInstance, Source: payload.Source, CreatedAt: event.At}
+		row, err := binding.row(event.ID, payload)
+		if err != nil {
+			return err
 		}
 		_, err = tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx)
+		return err
+	case ledger.KindCapabilityConsumed:
+		payload, err := ledger.DecodePayload[ledger.CapabilityConsumed](event)
+		if err != nil {
+			return err
+		}
+		_, err = tx.NewUpdate().Model((*entity.CapabilityGrant)(nil)).
+			Where("id = ? AND project_id = ? AND task_id = ?", payload.TokenID, event.ProjectID, event.TaskID).
+			Set("used = ?", payload.Uses).Exec(ctx)
 		return err
 	case ledger.KindDelegationGranted:
 		payload, err := ledger.DecodePayload[ledger.DelegationGranted](event)
@@ -275,34 +296,6 @@ func projectAuthorityEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) 
 	return nil
 }
 
-func saveTaskCheckpoint(ctx context.Context, tx bun.Tx, taskID string, events []ledger.Event, secret []byte) (*entity.TaskCheckpoint, error) {
-	if len(events) == 0 {
-		return nil, nil
-	}
-	previous := new(entity.TaskCheckpoint)
-	err := tx.NewSelect().Model(previous).Where("task_id = ?", taskID).Order("to_seq DESC").Limit(1).Scan(ctx)
-	var prior *evidence.Checkpoint
-	if err == nil {
-		prior = &evidence.Checkpoint{
-			ID: previous.ID, InstanceID: previous.TaskID, FromSeq: previous.FromSeq, ToSeq: previous.ToSeq,
-			MerkleRoot: previous.MerkleRoot, Signature: previous.Signature, PrevHash: previous.PrevHash, CreatedAt: previous.CreatedAt,
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	checkpoint := evidence.NewTaskCheckpoint(taskID, events, secret, prior)
-	row := &entity.TaskCheckpoint{
-		ID: checkpoint.ID, ProjectID: events[0].ProjectID, TaskID: taskID,
-		FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq,
-		MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature,
-		PrevHash: checkpoint.PrevHash, CreatedAt: checkpoint.CreatedAt,
-	}
-	if _, err := tx.NewInsert().Model(row).Exec(ctx); err != nil {
-		return nil, err
-	}
-	return row, nil
-}
-
 func toEntityTaskEvent(event ledger.Event) *entity.TaskEvent {
 	checks, _ := json.Marshal(event.Checks)
 	return &entity.TaskEvent{
@@ -310,6 +303,7 @@ func toEntityTaskEvent(event ledger.Event) *entity.TaskEvent {
 		Seq: event.Seq, Kind: string(event.Kind), Boundary: string(event.Boundary), Actor: string(event.Actor),
 		Principal: event.Principal, CallID: event.CallID, ActionID: event.ActionID,
 		OccurredAt: event.At, Checks: checks, Payload: event.Payload, PrevHash: event.PrevHash, Hash: event.Hash,
+		SchemaVersion: event.Schema,
 	}
 }
 
@@ -322,7 +316,7 @@ func fromEntityTaskEvent(row *entity.TaskEvent) (ledger.Event, error) {
 		ID: row.ID, ProjectID: row.ProjectID, TaskID: row.TaskID, InstanceID: row.InstanceID, Seq: row.Seq,
 		Kind: ledger.Kind(row.Kind), Boundary: ledger.Boundary(row.Boundary), Actor: ledger.Actor(row.Actor),
 		Principal: row.Principal, CallID: row.CallID, ActionID: row.ActionID, At: row.OccurredAt,
-		Payload: payload, PrevHash: row.PrevHash, Hash: row.Hash,
+		Payload: payload, PrevHash: row.PrevHash, Hash: row.Hash, Schema: row.SchemaVersion,
 	}
 	if len(row.Checks) > 0 {
 		if err := json.Unmarshal(row.Checks, &event.Checks); err != nil {
@@ -380,12 +374,67 @@ func evidenceTaskCheckpoints(checkpoints []entity.TaskCheckpoint) []evidence.Che
 	converted := make([]evidence.Checkpoint, 0, len(checkpoints))
 	for _, checkpoint := range checkpoints {
 		converted = append(converted, evidence.Checkpoint{
-			ID: checkpoint.ID, TaskID: checkpoint.TaskID, FromSeq: checkpoint.FromSeq,
-			ToSeq: checkpoint.ToSeq, MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature,
-			PrevHash: checkpoint.PrevHash, CreatedAt: checkpoint.CreatedAt,
+			ID: checkpoint.ID, ProjectID: checkpoint.ProjectID, Scope: evidence.ScopeTask,
+			TaskID: checkpoint.TaskID, FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq,
+			EventCount: checkpoint.EventCount, HeadHash: checkpoint.HeadHash,
+			MerkleRoot: checkpoint.MerkleRoot, MerkleAlgorithm: checkpoint.MerkleAlgorithm,
+			PrevCheckpointHash: checkpoint.PrevCheckpointHash, KeyID: checkpoint.KeyID,
+			Algorithm: checkpoint.Algorithm, Signature: checkpoint.Signature,
+			Final: checkpoint.Final, CreatedAt: checkpoint.CreatedAt,
 		})
 	}
 	return converted
+}
+
+// closeTaskChain writes the final checkpoint for a task whose execution just ended. The task chain
+// may have received no event in this batch, so the closure either attests the unattested tail or
+// re-signs its last range with the final flag. Without a final checkpoint an exporter could drop
+// trailing approvals or capability events together with their checkpoints and still produce a bundle
+// the verifier accepts.
+func closeTaskChain(ctx context.Context, tx bun.Tx, projectID, taskID string, keys *signing.KeySet) error {
+	if keys == nil || taskID == "" {
+		return nil
+	}
+	events, err := authorityEvents(ctx, tx, projectID, taskID)
+	if err != nil || len(events) == 0 {
+		return err
+	}
+	existing, err := latestCheckpoint(ctx, tx, "task_checkpoints", "task_id", taskID)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		_, err := saveTaskCheckpoint(ctx, tx, projectID, taskID, events, keys, true)
+		return err
+	}
+	if existing.Final && existing.ToSeq == int64(len(events)) {
+		return nil
+	}
+	if existing.FromSeq < 1 || existing.FromSeq > int64(len(events)) || existing.ToSeq > int64(len(events)) {
+		return errors.New("the task checkpoint does not match the chain it covers")
+	}
+	if existing.ToSeq < int64(len(events)) {
+		_, err := saveTaskCheckpoint(ctx, tx, projectID, taskID, events[existing.ToSeq:], keys, true)
+		return err
+	}
+	finalized, err := evidence.NewCheckpoint(projectID, evidence.ScopeTask, taskID, "", events[existing.FromSeq-1:], keys,
+		&evidence.Checkpoint{Signature: existing.PrevCheckpointHash}, true)
+	if err != nil {
+		return err
+	}
+	row := &entity.TaskCheckpoint{
+		ID: finalized.ID, ProjectID: finalized.ProjectID, TaskID: finalized.TaskID,
+		FromSeq: finalized.FromSeq, ToSeq: finalized.ToSeq, EventCount: finalized.EventCount,
+		HeadHash: finalized.HeadHash, MerkleRoot: finalized.MerkleRoot,
+		MerkleAlgorithm: finalized.MerkleAlgorithm, PrevCheckpointHash: finalized.PrevCheckpointHash,
+		KeyID: finalized.KeyID, Algorithm: finalized.Algorithm, Signature: finalized.Signature,
+		Final: finalized.Final, CreatedAt: finalized.CreatedAt,
+	}
+	if _, err := tx.NewInsert().Model(row).Exec(ctx); err != nil {
+		return err
+	}
+	_, err = tx.NewDelete().Model((*entity.TaskCheckpoint)(nil)).Where("id = ?", existing.ID).Exec(ctx)
+	return err
 }
 
 func (store *Store) verifyAuthority(ctx context.Context, projectID, taskID string) (ledger.ChainReport, error) {
@@ -399,13 +448,19 @@ func (store *Store) verifyAuthority(ctx context.Context, projectID, taskID strin
 	if events[0].Seq != 1 {
 		return ledger.ChainReport{Status: ledger.StatusIncomplete, Events: int64(len(events)), Error: "pruned_range"}, nil
 	}
+	if chain := ledger.VerifyChain(events); chain.Status != ledger.StatusVerified {
+		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "chain:" + chain.Error}, nil
+	}
 	rows, err := taskCheckpointsOfTask(ctx, store.DB, taskID)
 	if err != nil {
 		return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "checkpoints_unavailable"}, err
 	}
-	verification := evidence.VerifyTaskCheckpoints(events, evidenceTaskCheckpoints(rows), store.Secret)
+	verification := evidence.VerifyTaskCheckpoints(events, evidenceTaskCheckpoints(rows), store.Signer.Public())
 	if !verification.Valid {
 		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: verification.Failures[0]}, nil
+	}
+	if err := authority.VerifyTokens(events, store.Signer.Public()); err != nil {
+		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "capability_signature"}, nil
 	}
 	derived := authority.New(taskID, projectID)
 	for index := range events {
@@ -475,4 +530,42 @@ func rebuildAuthorityProjections(ctx context.Context, tx bun.Tx, projectID, task
 		return err
 	}
 	return nil
+}
+
+type capabilityBinding struct {
+	ProjectID        string
+	TaskID           string
+	InstanceID       string
+	ParentInstanceID string
+	Source           string
+	CreatedAt        time.Time
+}
+
+// row converts a grant event into its projection row. A declaration grant carries no token, because
+// it states which effects an instance may perform rather than authorising one invocation; a per-call
+// grant carries the signed token and its constraints.
+func (binding capabilityBinding) row(eventID string, payload ledger.CapabilityGranted) (*entity.CapabilityGrant, error) {
+	row := &entity.CapabilityGrant{
+		ID: eventID, ProjectID: binding.ProjectID, TaskID: binding.TaskID,
+		InstanceID: binding.InstanceID, ParentInstanceID: binding.ParentInstanceID,
+		Capability: payload.Capability, Source: payload.Source,
+		Constraints: []byte("{}"), Token: []byte("{}"),
+		IssuedAt: binding.CreatedAt, ExpiresAt: binding.CreatedAt, CreatedAt: binding.CreatedAt,
+	}
+	if payload.Token == nil {
+		return row, nil
+	}
+	token := *payload.Token
+	constraints, err := json.Marshal(token.Constraints)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(token)
+	if err != nil {
+		return nil, err
+	}
+	row.ParentToken, row.ApprovalID = token.ParentToken, token.ApprovalID
+	row.IntentHash, row.Token, row.KeyID = token.IntentHash, encoded, token.KeyID
+	row.Constraints, row.IssuedAt, row.ExpiresAt = constraints, token.IssuedAt, token.ExpiresAt
+	return row, nil
 }

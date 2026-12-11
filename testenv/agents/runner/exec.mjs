@@ -267,13 +267,13 @@ export async function versionMap() {
     const version = value.match(/\d+\.\d+\.\d+(?:[-+][\w.]+)?/)?.[0] ?? '';
     if (/^claude\s/i.test(value)) versions.claude = version;
     else if (/^codex\s/i.test(value)) versions.codex = version;
-    else if (/^gemini\s/i.test(value)) versions.gemini = version;
+    else if (/^agy\s/i.test(value)) versions.agy = version;
     else if (/^pi\s/i.test(value)) versions.pi = version;
   }
   for (const [agent, packageName] of Object.entries({
     claude: '@anthropic-ai/claude-code',
     codex: '@openai/codex',
-    gemini: '@google/gemini-cli',
+    agy: 'antigravity-cli',
     pi: '@earendil-works/pi-coding-agent',
   })) {
     if (packages[packageName]) versions[agent] = packages[packageName];

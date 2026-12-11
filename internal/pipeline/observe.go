@@ -152,17 +152,20 @@ func (state *call) newToolResults() []policy.ToolResult {
 		if item.Kind == model.ItemServerToolResult {
 			text = serverToolContent(*item)
 		}
-		if len(text) > maxPolicyResultBytes {
-			text = truncatePolicyText(text, maxPolicyResultBytes)
+		truncated := false
+		if len(text) > maxPolicyTextBytes {
+			text = truncatePolicyText(text, maxPolicyTextBytes)
+			truncated = true
 		}
 		results = append(results, policy.ToolResult{
 			CallID: item.CallID, Name: item.Name, IsError: item.IsError, Text: text, Trust: "untrusted",
+			Truncated: truncated,
 		})
 	}
 	return results
 }
 
-const maxPolicyResultBytes = 8 << 10
+const maxPolicyTextBytes = 1 << 20
 
 func (state *call) recordRequest(original *model.Request) {
 	offset := min(state.offset, len(original.Items))

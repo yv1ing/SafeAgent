@@ -28,6 +28,25 @@ func (state *call) reply(failure *model.Error) {
 	writeError(state.writer, state.pipeline.codecs, state.kind, failure)
 }
 
+// guardSettlement is the last line of defence for the call projection. A panic, or a refusal after
+// the row was already opened, must not leave a call that looks alive forever. FailCall only touches a
+// row still in the running state, so a call that settled normally is untouched; the pointer check
+// skips the write entirely in that case.
+func (state *call) guardSettlement() {
+	if state.recorder == nil || state.pipeline.repository == nil {
+		return
+	}
+	record := state.recorder.Call()
+	if record.ID == "" || record.State != "running" {
+		return
+	}
+	ctx, cancel := persistenceContext()
+	defer cancel()
+	if err := state.pipeline.repository.FailCall(ctx, record.ID, "unsettled_request"); err != nil {
+		state.pipeline.logger.Error("unsettled call could not be marked failed", "call", record.ID, "error", err)
+	}
+}
+
 // refuse answers a call turned away before any upstream was tried and, when it was already
 // recorded, settles it as rejected.
 func (pipeline *Pipeline) refuse(state *call, kind model.Format, writer Writer, failure *model.Error) {
@@ -90,6 +109,14 @@ func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *
 	if err != nil {
 		metrics.AuditFailures.Inc()
 		state.pipeline.logger.Error("ledger could not be appended", "call", record.ID, "state", settled.state, "error", err)
+		// The call row is only a projection of the ledger, so it cannot be settled from events that
+		// never became durable. Marking it explicitly is the one write that keeps a failed append from
+		// leaving a call that looks alive forever; the code names the audit trail as the cause.
+		closeCtx, close := persistenceContext()
+		defer close()
+		if markErr := state.pipeline.repository.FailCall(closeCtx, record.ID, "audit_unavailable"); markErr != nil {
+			state.pipeline.logger.Error("unauditable call could not be marked failed", "call", record.ID, "error", markErr)
+		}
 		return err
 	}
 	return nil

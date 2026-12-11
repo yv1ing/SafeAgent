@@ -16,7 +16,9 @@ func (policyAccess) Project(_ context.Context, id string) (*entity.Project, erro
 	return &entity.Project{ID: id}, nil
 }
 
-func (policyAccess) Membership(context.Context, string, string) (bool, error) { return true, nil }
+func (policyAccess) Membership(context.Context, string, string) (string, bool, error) {
+	return string(access.Viewer), true, nil
+}
 
 func TestPolicyWritesRequireAnAdministrator(t *testing.T) {
 	service := &PolicyService{projects: policyAccess{}}

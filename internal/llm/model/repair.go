@@ -244,7 +244,7 @@ func liftReasoning(items []Item, repairs *[]Repair) []Item {
 
 // MissingToolReasoning reports whether the request contains a tool call in an assistant turn
 // without any reasoning item. Providers that require reasoning replay reject such histories, and
-// some clients (notably Gemini CLI) drop thought parts before sending the next turn.
+// some clients (notably the Antigravity CLI) drop thought parts before sending the next turn.
 func MissingToolReasoning(request *Request) bool {
 	reasoning := false
 	for _, item := range request.Items {

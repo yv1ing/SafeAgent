@@ -190,9 +190,12 @@ func (encoder *streamEncoder) startPart(event model.Event) ([]codec.Frame, []mod
 		}
 		return encoder.frame("content_block_start", map[string]any{"index": part.block, "content_block": block}), losses, nil
 	case model.PartReasoningText, model.PartReasoningSummary:
+		if part.kind == model.PartReasoningSummary {
+			losses = append(losses, codec.Degraded("reasoning_summary", "Messages carries a reasoning summary as thinking text", model.Messages))
+		}
 		part.block = encoder.blocks
 		encoder.blocks++
-		return encoder.frame("content_block_start", map[string]any{"index": part.block, "content_block": map[string]any{"type": "thinking", "thinking": ""}}), nil, nil
+		return encoder.frame("content_block_start", map[string]any{"index": part.block, "content_block": map[string]any{"type": "thinking", "thinking": ""}}), losses, nil
 	case model.PartToolArguments:
 		part.block = state.block
 	case model.PartRedactedReasoning:

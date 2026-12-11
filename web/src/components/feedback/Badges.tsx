@@ -16,7 +16,8 @@ export type Outcome =
   | 'unsupported'
   | 'not_found'
   | 'rate_limited'
-  | 'cancelled';
+  | 'cancelled'
+  | 'internal_error';
 
 const outcomeTone: Record<Outcome, Tone> = {
   ok: 'success',
@@ -28,6 +29,7 @@ const outcomeTone: Record<Outcome, Tone> = {
   not_found: 'neutral',
   rate_limited: 'warning',
   cancelled: 'neutral',
+  internal_error: 'danger',
 };
 
 export function StateBadge({ state }: { state: ConsoleCallViewState }) {

@@ -5,7 +5,9 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
+import type { ConsoleAddMemberInputRole } from './consoleAddMemberInputRole.ts';
 
 export interface ConsoleAddMemberInput {
+  role: ConsoleAddMemberInputRole;
   user_id: string;
 }

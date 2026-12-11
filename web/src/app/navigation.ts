@@ -25,6 +25,7 @@ export type ProjectSection =
   | 'tasks'
   | 'agents'
   | 'activity'
+  | 'approvals'
   | 'policies'
   | 'redaction'
   | 'keys'
@@ -51,6 +52,7 @@ interface NavItemBase {
   label: Label;
   icon: LucideIcon;
   admin?: boolean;
+  approver?: boolean;
   badge?: BadgeSlot;
 }
 
@@ -129,6 +131,15 @@ export const navigation: NavSection[] = [
         to: '/projects/$projectId/activity',
         icon: FileClock,
         label: (t) => t.nav.activity,
+      },
+      {
+        key: 'approvals',
+        scope: 'project',
+        section: 'approvals',
+        to: '/projects/$projectId/approvals',
+        icon: ShieldCheck,
+        label: (t) => t.nav.approvals,
+        approver: true,
       },
     ],
   },
@@ -284,8 +295,14 @@ export const projectSections = projectGroups.flatMap((group) => group.items);
 
 export const globalItems = globalGroups.flatMap((group) => group.items);
 
-export function visibleItems<T extends NavItem>(items: T[], administrator: boolean) {
-  return items.filter((item) => !item.admin || administrator);
+export function visibleItems<T extends NavItem>(
+  items: T[],
+  administrator: boolean,
+  canApprove: boolean,
+) {
+  return items.filter(
+    (item) => (!item.admin || administrator) && (!item.approver || canApprove || administrator),
+  );
 }
 
 export function normalizePath(pathname: string) {

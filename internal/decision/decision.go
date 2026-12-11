@@ -85,7 +85,6 @@ type Config struct {
 	APIKey           string
 	Timeout          time.Duration
 	AllowPrivate     bool
-	UseRaw           bool
 	DailyTokenBudget int64
 	AuthorizeBelow   float64
 }

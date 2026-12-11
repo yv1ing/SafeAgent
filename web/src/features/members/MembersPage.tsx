@@ -2,7 +2,7 @@ import { Plus, Users } from 'lucide-react';
 import { useState } from 'react';
 import type { ConsoleMemberView } from '../../api/generated/models';
 import { useListMembers } from '../../api/generated/members/members';
-import { useCurrentUser, useProjectId } from '../../app/context';
+import { useProjectId, useProjectPermissions } from '../../app/context';
 import { ConfirmDialog } from '../../components/form/ConfirmDialog';
 import { DataTable, TableSkeleton } from '../../components/data/DataTable';
 import { Page } from '../../components/layout/Page';
@@ -13,6 +13,7 @@ import { EnabledBadge } from '../../components/feedback/Badges';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
 import { Empty } from '../../components/ui/empty';
+import { Select } from '../../components/ui/select';
 import { interpolate, useLocale } from '../../i18n';
 import { AddMemberDialog } from './components/AddMemberDialog';
 import { useMemberMutations } from './hooks';
@@ -20,7 +21,7 @@ import { useMemberMutations } from './hooks';
 export function MembersPage() {
   const { t } = useLocale();
   const projectId = useProjectId();
-  const manager = useCurrentUser().administrator;
+  const { canConfigure } = useProjectPermissions();
   const members = useListMembers(projectId);
   const mutations = useMemberMutations(projectId);
   const [adding, setAdding] = useState(false);
@@ -31,7 +32,7 @@ export function MembersPage() {
         title={t.members.title}
         description={t.members.description}
         actions={
-          manager && (
+          canConfigure && (
             <Button variant="primary" onClick={() => setAdding(true)}>
               <Plus aria-hidden />
               {t.members.add}
@@ -63,23 +64,38 @@ export function MembersPage() {
                   key: 'role',
                   header: t.members.role,
                   cell: (row) =>
-                    row.administrator ? (
-                      <Badge tone="accent">{t.members.administrator}</Badge>
+                    canConfigure ? (
+                      <Select
+                        aria-label={t.members.changeRole}
+                        value={row.role}
+                        onValueChange={(role) =>
+                          mutations.updateRole.mutate({ userId: row.user_id, role })
+                        }
+                        options={[
+                          { value: 'viewer', label: t.members.roles.viewer },
+                          { value: 'approver', label: t.members.roles.approver },
+                          { value: 'admin', label: t.members.roles.admin },
+                        ]}
+                      />
                     ) : (
-                      t.members.member
+                      <Badge>{t.members.roles[row.role as 'admin' | 'approver' | 'viewer']}</Badge>
                     ),
                 },
                 {
                   key: 'status',
                   header: t.users.status,
-                  cell: (row) =>
-                    row.disabled ? (
-                      <Badge>{t.common.disabled}</Badge>
-                    ) : (
-                      <EnabledBadge enabled label={t.users.active} />
-                    ),
+                  cell: (row) => (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {row.disabled ? (
+                        <Badge>{t.common.disabled}</Badge>
+                      ) : (
+                        <EnabledBadge enabled label={t.users.active} />
+                      )}
+                      {row.administrator && <Badge tone="accent">{t.members.administrator}</Badge>}
+                    </div>
+                  ),
                 },
-                ...(manager
+                ...(canConfigure
                   ? [
                       {
                         key: 'actions',
@@ -108,7 +124,7 @@ export function MembersPage() {
           members={members.data ?? []}
           pending={mutations.add.isPending}
           onClose={() => setAdding(false)}
-          onSubmit={(userId) => mutations.add.mutate(userId, { onSuccess: () => setAdding(false) })}
+          onSubmit={(input) => mutations.add.mutate(input, { onSuccess: () => setAdding(false) })}
         />
       )}
       <ConfirmDialog

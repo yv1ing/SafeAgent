@@ -1,15 +1,26 @@
 package pipeline
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ifc"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 )
 
 func (recorder *Recorder) recordContent(eventID, role string, content []byte, mediaType, integrity, confidentiality string) string {
+	return recorder.recordLabelled(eventID, role, content, mediaType, ifc.Label{
+		Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality),
+	})
+}
+
+// recordLabelled stores one content reference with its full information-flow label. Provenance records
+// where the value came from and taint records what it must never become: both travel with the
+// reference so a later gate reads the same label the ingress wrote.
+func (recorder *Recorder) recordLabelled(eventID, role string, content []byte, mediaType string, label ifc.Label) string {
 	if len(content) == 0 {
 		return ""
 	}
@@ -24,14 +35,39 @@ func (recorder *Recorder) recordContent(eventID, role string, content []byte, me
 			MediaType: mediaType, Size: int64(len(content)), CreatedAt: now,
 		}
 	}
+	provenance, _ := json.Marshal(label.Provenance)
+	taint, _ := json.Marshal(label.Taint)
 	recorder.refs[id] = ledger.ContentRef{
 		ID: id, ProjectID: recorder.call.ProjectID, ObjectHash: hash,
 		TaskID: recorder.taskID, InstanceID: recorder.instanceID, EventID: eventID, Role: role,
 		MediaType: mediaType, Size: int64(len(content)),
-		Integrity: integrity, Confidentiality: confidentiality,
+		Integrity: string(label.Integrity), Confidentiality: string(label.Confidentiality),
+		Provenance: provenance, Taint: taint,
 		Assurance: "observed", RetentionClass: "task", CreatedAt: now,
 	}
+	recorder.labels[id] = label
+	if label.Integrity == ifc.Untrusted {
+	}
 	return id
+}
+
+// LabelFor builds the label of one observed item. A tool result is data, not instructions, whatever it
+// says; a user turn carries identity; the assistant's own text inherits the private label of the
+// conversation. Provenance names the event and instance, which is what a graph reader needs to prove a
+// value reached a sink.
+func (recorder *Recorder) LabelFor(item model.Item, origin string) ifc.Label {
+	integrity, confidentiality := labelsForItem(item)
+	label := ifc.Label{
+		Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality),
+		Provenance: ifc.Provenance{Origin: origin, CallID: recorder.call.ID, InstanceID: recorder.instanceID},
+	}
+	if label.Integrity == ifc.Untrusted {
+		label.Taint = []ifc.Taint{ifc.TaintInstruction}
+	}
+	if label.Confidentiality != ifc.Public {
+		label.Taint = ifc.MergeTaints(label.Taint, []ifc.Taint{ifc.TaintPersonal})
+	}
+	return label
 }
 
 func (recorder *Recorder) ContentRef(eventID, role string, content []byte, mediaType, integrity, confidentiality string) string {
@@ -53,6 +89,9 @@ func (recorder *Recorder) OpaqueRef(eventID, role, mediaType, integrity, confide
 		InstanceID: recorder.instanceID, EventID: eventID, Role: role, MediaType: mediaType,
 		Integrity: integrity, Confidentiality: confidentiality,
 		Assurance: "opaque", RetentionClass: "task", CreatedAt: now,
+	}
+	recorder.labels[id] = ifc.Label{Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality)}
+	if integrity == ledger.IntegrityUntrusted {
 	}
 	return id
 }
@@ -113,27 +152,11 @@ func strongestLabels(labels []ledger.LabelRef, integrity, confidentiality string
 }
 
 func integrityRank(value string) int {
-	switch value {
-	case ledger.IntegrityUntrusted:
-		return 3
-	case ledger.IntegrityUnknown:
-		return 2
-	case ledger.IntegrityTrusted:
-		return 1
-	}
-	return 0
+	return ifc.IntegrityRank(ifc.Integrity(value))
 }
 
 func confidentialityRank(value string) int {
-	switch value {
-	case ledger.ConfidentialityUserIdentity:
-		return 3
-	case ledger.ConfidentialityPrivate:
-		return 2
-	case ledger.ConfidentialityPublic:
-		return 1
-	}
-	return 0
+	return ifc.ConfidentialityRank(ifc.Confidentiality(value))
 }
 
 func ledgerLosses(losses []model.Loss) []ledger.Loss {
@@ -205,4 +228,14 @@ func contentIDs(refs []ledger.Ref) []string {
 		ids = append(ids, ref.Content)
 	}
 	return ids
+}
+
+// Label returns the information-flow label of one recorded reference, joined over everything that
+// shares its bytes. Two observations of the same text keep the strongest label, because the reader
+// of the second must inherit what the first proved.
+func (recorder *Recorder) Label(segment string) (ifc.Label, bool) {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	label, found := recorder.labels[segment]
+	return label, found
 }

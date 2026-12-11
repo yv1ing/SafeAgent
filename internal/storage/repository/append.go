@@ -11,6 +11,7 @@ import (
 
 	"github.com/uptrace/bun"
 	"github.com/yv1ing/SafeAgent/internal/authority"
+	"github.com/yv1ing/SafeAgent/internal/ifc"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/platform/secure"
 	"github.com/yv1ing/SafeAgent/internal/state"
@@ -32,6 +33,23 @@ type AppendResult struct {
 func (store *Store) Append(ctx context.Context, batch ledger.Batch) (AppendResult, error) {
 	var result AppendResult
 	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		claimed, err := store.claimReceipt(ctx, tx, batch)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			// A retry of a batch that already committed. The receipt is inserted before any event, and
+			// the unique key makes a concurrent retry wait for the first transaction, so the duplicate
+			// cannot slip in between the check and the insert.
+			if batch.InstanceID != "" {
+				instance := new(entity.AgentInstance)
+				if err := tx.NewSelect().Model(instance).
+					Where("id = ? AND project_id = ?", batch.InstanceID, batch.ProjectID).Scan(ctx); err == nil {
+					result.Instance = *instance
+				}
+			}
+			return nil
+		}
 		// Authority first: an approval or capability grant must be valid against the task as it
 		// stood before the execution events that rely on it.
 		if len(batch.TaskEvents) > 0 {
@@ -53,6 +71,30 @@ func (store *Store) Append(ctx context.Context, batch ledger.Batch) (AppendResul
 	return result, err
 }
 
+// claimReceipt inserts the receipt for this attempt. It is the first statement in the transaction so
+// the unique key serializes concurrent retries: the loser waits for the winner to commit and then
+// sees the conflict. A rolled-back winner removes its claim, so a later attempt proceeds.
+func (store *Store) claimReceipt(ctx context.Context, tx bun.Tx, batch ledger.Batch) (bool, error) {
+	if batch.IdempotencyKey == "" {
+		return true, nil
+	}
+	first, count := "", 0
+	if len(batch.Events) > 0 {
+		first, count = batch.Events[0].ID, len(batch.Events)
+	} else if len(batch.TaskEvents) > 0 {
+		first, count = batch.TaskEvents[0].ID, len(batch.TaskEvents)
+	}
+	result, err := tx.NewRaw(`INSERT INTO append_receipts
+		(idempotency_key, project_id, instance_id, task_id, first_event_id, event_count, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		batch.IdempotencyKey, batch.ProjectID, batch.InstanceID, batch.TaskID, first, count, time.Now().UTC()).Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
+}
+
 func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batch) (AppendResult, error) {
 	if len(batch.Events) == 0 {
 		return AppendResult{}, nil
@@ -61,8 +103,14 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 		return AppendResult{}, errors.New("an event batch needs an agent instance and a project")
 	}
 	for _, draft := range batch.Events {
+		if !ledger.Known(draft.Kind) {
+			return AppendResult{}, fmt.Errorf("%s is not a registered event kind", draft.Kind)
+		}
 		if taskAuthorityKinds[draft.Kind] {
 			return AppendResult{}, fmt.Errorf("%s belongs to the task authority chain", draft.Kind)
+		}
+		if err := validateDraftLabels(draft); err != nil {
+			return AppendResult{}, err
 		}
 	}
 	instance := new(entity.AgentInstance)
@@ -152,7 +200,7 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 		if err := validateDraftActor(draft); err != nil {
 			return AppendResult{}, err
 		}
-		event, err := draftEvent(batch, draft, instance.TaskID, last.Seq+int64(len(signed))+1, previousHash, store.Secret)
+		event, err := draftEvent(batch, draft, instance.TaskID, last.Seq+int64(len(signed))+1, previousHash)
 		if err != nil {
 			return AppendResult{}, err
 		}
@@ -211,9 +259,29 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 			return AppendResult{}, err
 		}
 	}
-	checkpoint, err := saveCheckpoint(ctx, tx, batch.InstanceID, signed, store.Secret)
+	final := taskClosed(signed)
+	if final && !taskEnded(signed) {
+		root, err := taskRoot(ctx, tx, instance)
+		if err != nil {
+			return AppendResult{}, err
+		}
+		// The root instance can still receive the task.ended event after it closes, because closing a
+		// task writes the instance and task ends in two batches. Marking its instance end final would
+		// leave a final checkpoint in the middle of the chain once that event arrives.
+		final = !root
+	}
+	checkpoint, err := saveCheckpoint(ctx, tx, batch.InstanceID, signed, store.Signer, final)
 	if err != nil {
 		return AppendResult{}, err
+	}
+	if taskEnded(signed) {
+		taskID := batch.TaskID
+		if taskID == "" {
+			taskID = instance.TaskID
+		}
+		if err := closeTaskChain(ctx, tx, batch.ProjectID, taskID, store.Signer); err != nil {
+			return AppendResult{}, err
+		}
 	}
 	return AppendResult{Instance: *instance, Events: len(signed), Checkpoint: checkpoint}, nil
 }
@@ -280,18 +348,13 @@ func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch ledger.Batc
 		if object.ProjectID == "" {
 			object.ProjectID = batch.ProjectID
 		}
-		encrypted := false
-		payload := object.Bytes
-		if store.Secret != nil {
-			sealed, err := secure.SealContext(store.Secret, object.Bytes, []byte("content-object:"+object.ProjectID+":"+object.Hash))
-			if err != nil {
-				return err
-			}
-			payload, encrypted = []byte(sealed), true
+		sealed, err := secure.SealContext(store.EncryptionKey, object.Bytes, []byte("content-object:"+object.ProjectID+":"+object.Hash))
+		if err != nil {
+			return err
 		}
 		row := &entity.ContentObject{
-			ProjectID: object.ProjectID, Hash: object.Hash, Bytes: payload,
-			MediaType: object.MediaType, Size: object.Size, Encrypted: encrypted, CreatedAt: object.CreatedAt,
+			ProjectID: object.ProjectID, Hash: object.Hash, Bytes: []byte(sealed),
+			MediaType: object.MediaType, Size: object.Size, Encrypted: true, CreatedAt: object.CreatedAt,
 		}
 		if _, err := tx.NewInsert().Model(row).On("CONFLICT (project_id, hash) DO NOTHING").Exec(ctx); err != nil {
 			return err
@@ -300,6 +363,9 @@ func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch ledger.Batc
 	references := append([]ledger.ContentRef(nil), batch.ContentRefs...)
 	sort.Slice(references, func(left, right int) bool { return references[left].ID < references[right].ID })
 	for _, reference := range references {
+		if err := validateLabel(reference.Integrity, reference.Confidentiality); err != nil {
+			return fmt.Errorf("content reference %s: %w", reference.ID, err)
+		}
 		if reference.ProjectID == "" {
 			reference.ProjectID = batch.ProjectID
 		}
@@ -315,11 +381,20 @@ func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch ledger.Batc
 		if reference.RetentionClass == "" {
 			reference.RetentionClass = "task"
 		}
+		provenance := reference.Provenance
+		if len(provenance) == 0 {
+			provenance = []byte("{}")
+		}
+		taint := reference.Taint
+		if len(taint) == 0 {
+			taint = []byte("[]")
+		}
 		row := &entity.ContentRef{
 			ID: reference.ID, ProjectID: reference.ProjectID, ObjectHash: reference.ObjectHash,
 			TaskID: reference.TaskID, InstanceID: reference.InstanceID, EventID: reference.EventID,
 			Role: reference.Role, MediaType: reference.MediaType, Size: reference.Size,
 			Integrity: reference.Integrity, Confidentiality: reference.Confidentiality,
+			Provenance: provenance, Taint: taint,
 			Assurance: reference.Assurance, RetentionClass: reference.RetentionClass, CreatedAt: reference.CreatedAt,
 		}
 		if _, err := tx.NewInsert().Model(row).On("CONFLICT (id) DO NOTHING").Exec(ctx); err != nil {
@@ -329,7 +404,7 @@ func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch ledger.Batc
 	return nil
 }
 
-func draftEvent(batch ledger.Batch, draft ledger.Draft, taskID string, seq int64, previous string, secret []byte) (ledger.Event, error) {
+func draftEvent(batch ledger.Batch, draft ledger.Draft, taskID string, seq int64, previous string) (ledger.Event, error) {
 	at := draft.At
 	if at.IsZero() {
 		at = time.Now().UTC()
@@ -363,10 +438,49 @@ func draftEvent(batch ledger.Batch, draft ledger.Draft, taskID string, seq int64
 	if event.Capture.Recorder == "" {
 		event.Capture = ledger.Capture{Recorder: "gateway", Placement: "gateway", Coverage: []ledger.Boundary{event.Boundary}}
 	}
-	if err := ledger.Sign(&event, secret); err != nil {
+	event.Schema = ledger.SchemaVersion
+	if err := ledger.Seal(&event); err != nil {
 		return ledger.Event{}, err
 	}
 	return event, nil
+}
+
+// taskClosed reports whether this batch closes the instance chain, which is when its checkpoint is
+// marked final.
+func taskClosed(events []ledger.Event) bool {
+	for _, event := range events {
+		if event.Kind == ledger.KindInstanceEnded || event.Kind == ledger.KindTaskEnded {
+			return true
+		}
+	}
+	return false
+}
+
+// taskEnded reports whether this batch ends the whole task, as opposed to one delegated instance of
+// it. Only the former closes the task authority chain.
+func taskEnded(events []ledger.Event) bool {
+	for _, event := range events {
+		if event.Kind == ledger.KindTaskEnded {
+			return true
+		}
+	}
+	return false
+}
+
+// taskRoot reports whether the instance owns the task's root chain. The root can receive task.ended
+// after its own instance end, so its instance checkpoint must stay open until that event arrives.
+func taskRoot(ctx context.Context, tx bun.Tx, instance *entity.AgentInstance) (bool, error) {
+	if instance.TaskID == "" {
+		return false, nil
+	}
+	var root string
+	if err := tx.NewRaw(`SELECT root_instance_id FROM tasks WHERE id = ?`, instance.TaskID).Scan(ctx, &root); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return root == instance.ID, nil
 }
 
 // protectedActors restricts event kinds that grant authority or decide an action.
@@ -393,6 +507,56 @@ func validateDraftActor(draft ledger.Draft) error {
 		return fmt.Errorf("%s events must be appended by one of the owning actors, not %s", draft.Kind, draft.Actor)
 	}
 	return nil
+}
+
+// validateDraftLabels rejects a label the lattice does not define. An unknown string would rank as
+// the weakest value when reduced, so it must never reach the ledger.
+func validateDraftLabels(draft ledger.Draft) error {
+	switch payload := draft.Payload.(type) {
+	case ledger.ContentObserved:
+		if err := validateLabel(payload.Integrity, payload.Confidentiality); err != nil {
+			return err
+		}
+		return validateLabelRefs(payload.Labels)
+	case *ledger.ContentObserved:
+		if payload == nil {
+			return nil
+		}
+		if err := validateLabel(payload.Integrity, payload.Confidentiality); err != nil {
+			return err
+		}
+		return validateLabelRefs(payload.Labels)
+	case ledger.ContextAssembled:
+		return validateLabelRefs(payload.Labels)
+	case *ledger.ContextAssembled:
+		if payload == nil {
+			return nil
+		}
+		return validateLabelRefs(payload.Labels)
+	}
+	return nil
+}
+
+func validateLabelRefs(labels []ledger.LabelRef) error {
+	for _, label := range labels {
+		if err := validateLabel(label.Integrity, label.Confidentiality); err != nil {
+			return fmt.Errorf("content %s: %w", label.Content, err)
+		}
+	}
+	return nil
+}
+
+func validateLabel(integrity, confidentiality string) error {
+	if integrity == "" && confidentiality == "" {
+		// An observation that declares no content carries no label. A half-written or unknown label
+		// is still a defect: it would rank as the weakest value when reduced.
+		return nil
+	}
+	label := ifc.Label{Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality)}
+	if label.Valid() {
+		return nil
+	}
+	return fmt.Errorf("invalid label %q/%q", integrity, confidentiality)
 }
 
 func projectToolEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) error {

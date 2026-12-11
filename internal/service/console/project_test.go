@@ -2,8 +2,6 @@ package console
 
 import (
 	"testing"
-
-	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
 
 func TestProjectCreateDefaultsStreamReviewOff(t *testing.T) {
@@ -35,30 +33,12 @@ func TestProjectStreamReviewDefaultsAndBounds(t *testing.T) {
 	}
 }
 
-func TestStreamReviewIsAnAdministratorField(t *testing.T) {
-	existing := &entity.Project{}
-	if (ProjectInput{StreamReviewBytes: 1}).changesAdministratorFields(existing) == false {
-		t.Fatal("stream review bytes must be administrator-only")
-	}
-	if (ProjectInput{StreamReviewTimeoutMS: 1}).changesAdministratorFields(existing) == false {
-		t.Fatal("stream review timeout must be administrator-only")
-	}
-}
-
 func TestOmittedStreamReviewTimeoutKeepsTheDefault(t *testing.T) {
-	existing := &entity.Project{
-		Name: "p", RetentionDays: 30, RequestsPerMinute: 1, Concurrency: 1,
-		StreamReviewTimeoutMS: DefaultStreamReviewTimeoutMS,
-		CoverageThreshold:     DefaultCoverageThreshold,
-	}
 	normalized, err := (ProjectInput{Name: "p", RetentionDays: 30, RequestsPerMinute: 1, Concurrency: 1}).normalize()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if normalized.StreamReviewTimeoutMS != DefaultStreamReviewTimeoutMS {
 		t.Fatalf("timeout = %d", normalized.StreamReviewTimeoutMS)
-	}
-	if normalized.changesAdministratorFields(existing) {
-		t.Fatal("an omitted timeout must not look like an administrator change")
 	}
 }

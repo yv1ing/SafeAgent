@@ -281,20 +281,14 @@ func (service *TaskService) Blast(ctx context.Context, actor access.Actor, proje
 }
 
 func (service *TaskService) Content(ctx context.Context, actor access.Actor, projectID, contentID string) (*entity.ContentRef, []byte, error) {
-	if err := actor.RequireAdmin(); err != nil {
-		return nil, nil, err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, nil, err
 	}
 	return service.store.ContentRef(ctx, projectID, contentID)
 }
 
 func (service *TaskService) Bundle(ctx context.Context, actor access.Actor, projectID, taskID string) (evidence.Bundle, error) {
-	if err := actor.RequireAdmin(); err != nil {
-		return evidence.Bundle{}, err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return evidence.Bundle{}, err
 	}
 	bundle, err := service.store.EvidenceBundle(ctx, projectID, taskID)
@@ -302,18 +296,17 @@ func (service *TaskService) Bundle(ctx context.Context, actor access.Actor, proj
 		return evidence.Bundle{}, access.Translate(err)
 	}
 	detail, _ := json.Marshal(map[string]string{"task_id": taskID})
-	_ = service.store.RecordOperation(ctx, &entity.OperationLog{
+	if err := service.store.RecordOperation(ctx, &entity.OperationLog{
 		ID: ledger.NewID("op"), UserID: actor.UserID, Action: "task.export_bundle",
 		ProjectID: projectID, Detail: detail, CreatedAt: time.Now().UTC(),
-	})
+	}); err != nil {
+		return evidence.Bundle{}, access.Translate(err)
+	}
 	return bundle, nil
 }
 
 func (service *TaskService) Approve(ctx context.Context, actor access.Actor, projectID, taskID, approvalID string) error {
-	if err := actor.RequireAdmin(); err != nil {
-		return err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Approver); err != nil {
 		return err
 	}
 	approval, found, err := service.store.Approval(ctx, projectID, taskID, approvalID)
@@ -322,6 +315,9 @@ func (service *TaskService) Approve(ctx context.Context, actor access.Actor, pro
 	}
 	if !found {
 		return access.Translate(repository.ErrNotFound)
+	}
+	if err := actor.RequireDecider(approval.RequestedBy); err != nil {
+		return err
 	}
 	if approval.State != "pending" {
 		return access.Conflict("approval_not_pending")
@@ -347,10 +343,7 @@ func (service *TaskService) Approve(ctx context.Context, actor access.Actor, pro
 }
 
 func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projectID, taskID, approvalID, reason string) error {
-	if err := actor.RequireAdmin(); err != nil {
-		return err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Approver); err != nil {
 		return err
 	}
 	approval, found, err := service.store.Approval(ctx, projectID, taskID, approvalID)
@@ -359,6 +352,9 @@ func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projec
 	}
 	if !found {
 		return access.Translate(repository.ErrNotFound)
+	}
+	if err := actor.RequireDecider(approval.RequestedBy); err != nil {
+		return err
 	}
 	if approval.State != "pending" {
 		return access.Conflict("approval_not_pending")
@@ -374,10 +370,7 @@ func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projec
 }
 
 func (service *TaskService) Close(ctx context.Context, actor access.Actor, projectID, taskID string) error {
-	if err := actor.RequireAdmin(); err != nil {
-		return err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return err
 	}
 	err := service.store.CloseTask(ctx, projectID, taskID, actor.UserID)
@@ -391,10 +384,7 @@ func (service *TaskService) Close(ctx context.Context, actor access.Actor, proje
 }
 
 func (service *TaskService) Rebuild(ctx context.Context, actor access.Actor, projectID, taskID string) error {
-	if err := actor.RequireAdmin(); err != nil {
-		return err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return err
 	}
 	return service.store.RebuildTask(ctx, projectID, taskID)

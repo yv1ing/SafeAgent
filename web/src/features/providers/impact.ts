@@ -21,7 +21,9 @@ export function impactReport(
 ): ImpactReport {
   const projectName = (projectId: string) => projectNames.get(projectId) ?? projectId;
   return {
-    routes: impact.routes.map((route) => `${route.route_name} (${projectName(route.project_id)})`),
+    routes: impact.routes.map(
+      (route) => `${route.route_name} (${projectName(route.project_id)}) × ${route.target_count}`,
+    ),
     projects: impact.projects.map(projectName),
     replacements: replacements.map((replacement) => replacement.label),
   };

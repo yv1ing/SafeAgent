@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -111,6 +113,7 @@ func (store *Store) DeleteProject(ctx context.Context, id string) error {
 			`DELETE FROM lineage_assignments WHERE project_id = ?`,
 			`DELETE FROM annotations WHERE project_id = ?`,
 			`DELETE FROM call_fingerprints WHERE project_id = ?`,
+			`DELETE FROM append_receipts WHERE project_id = ?`,
 			`DELETE FROM agent_instances WHERE project_id = ?`,
 			`DELETE FROM turns WHERE project_id = ?`,
 			`DELETE FROM tasks WHERE project_id = ?`,
@@ -140,26 +143,48 @@ func (store *Store) DeleteProject(ctx context.Context, id string) error {
 	return nil
 }
 
-func (store *Store) Membership(ctx context.Context, projectID, userID string) (bool, error) {
-	count, err := store.DB.NewSelect().Model((*entity.Member)(nil)).Where("project_id = ? AND user_id = ?", projectID, userID).Count(ctx)
-	return count > 0, err
+func (store *Store) Membership(ctx context.Context, projectID, userID string) (string, bool, error) {
+	member := new(entity.Member)
+	err := store.DB.NewSelect().Model(member).
+		Where("project_id = ? AND user_id = ?", projectID, userID).Scan(ctx)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return member.Role, true, nil
 }
 
-func (store *Store) Members(ctx context.Context, projectID string) ([]entity.User, error) {
-	users := []entity.User{}
-	err := store.DB.NewSelect().Model(&users).
-		Where("id IN (SELECT user_id FROM project_members WHERE project_id = ?)", projectID).
-		Order("username").Scan(ctx)
+func (store *Store) Members(ctx context.Context, projectID string) ([]entity.ProjectMember, error) {
+	members := []entity.ProjectMember{}
+	err := store.DB.NewRaw(`SELECT m.user_id, m.role, u.username, u.administrator, u.disabled
+		FROM project_members m JOIN users u ON u.id = m.user_id
+		WHERE m.project_id = ? ORDER BY u.username`, projectID).Scan(ctx, &members)
 	if err != nil {
 		return nil, err
 	}
-	return users, nil
+	return members, nil
 }
 
-func (store *Store) AddMember(ctx context.Context, projectID, userID string) error {
-	member := &entity.Member{ProjectID: projectID, UserID: userID}
-	_, err := store.DB.NewInsert().Model(member).On("CONFLICT DO NOTHING").Exec(ctx)
+func (store *Store) AddMember(ctx context.Context, projectID, userID, role string) error {
+	member := &entity.Member{ProjectID: projectID, UserID: userID, Role: role}
+	_, err := store.DB.NewInsert().Model(member).
+		On("CONFLICT (project_id, user_id) DO NOTHING").Exec(ctx)
 	return err
+}
+
+func (store *Store) UpdateMemberRole(ctx context.Context, projectID, userID, role string) error {
+	result, err := store.DB.NewUpdate().Model((*entity.Member)(nil)).
+		Set("role = ?", role).
+		Where("project_id = ? AND user_id = ?", projectID, userID).Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (store *Store) RemoveMember(ctx context.Context, projectID, userID string) error {
@@ -187,6 +212,7 @@ func (store *Store) pruneInTx(ctx context.Context, tx bun.Tx, operationLogDays i
 		args  []any
 	}{
 		{`DELETE FROM operation_logs WHERE id IN (SELECT id FROM operation_logs WHERE created_at < ? LIMIT ?)`, []any{now.AddDate(0, 0, -operationLogDays), pruneBatch}},
+		{`DELETE FROM append_receipts WHERE idempotency_key IN (SELECT idempotency_key FROM append_receipts WHERE created_at < ? LIMIT ?)`, []any{now.AddDate(0, 0, -operationLogDays), pruneBatch}},
 		{`DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < ? LIMIT ?)`, []any{now, pruneBatch}},
 		{`DELETE FROM quota_usage WHERE ctid IN (SELECT ctid FROM quota_usage WHERE day < ? LIMIT ?)`, []any{now.AddDate(0, 0, -quotaRetentionDays).Format("2006-01-02"), pruneBatch}},
 		{`DELETE FROM decision_model_usage WHERE ctid IN (SELECT ctid FROM decision_model_usage WHERE day < ? LIMIT ?)`, []any{now.AddDate(0, 0, -quotaRetentionDays).Format("2006-01-02"), pruneBatch}},

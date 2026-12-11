@@ -55,7 +55,7 @@ func (service *Service) channelSecret(ctx context.Context, channelID string) (st
 		if !key.Enabled {
 			continue
 		}
-		opened, err := secure.OpenContext(service.store.Secret, key.Secret, []byte("channel-key:"+key.ID))
+		opened, err := secure.OpenContext(service.store.EncryptionKey, key.Secret, []byte("channel-key:"+key.ID))
 		if err != nil {
 			continue
 		}

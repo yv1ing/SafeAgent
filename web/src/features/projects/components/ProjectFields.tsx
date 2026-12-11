@@ -38,6 +38,7 @@ export function ProjectFields({
           <Input
             id={id}
             required
+            disabled={limitsReadOnly}
             value={draft.name}
             onChange={(event) => set({ name: event.target.value })}
           />

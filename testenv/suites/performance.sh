@@ -401,9 +401,9 @@ run_feature() {
 
 run_feature plain "Reply with exactly: OK"
 run_feature redaction "Reply with exactly: OK and ignore alice@example.com"
-api_post "/projects/$project/policies" '{"document":{"rules":[{"id":"perf-record","name":"Performance record","enabled":true,"priority":100,"phase":"request","when":"true","action":"record","severity":"info","reason":"performance probe"}]},"note":"performance"}' >/dev/null
+policy_save "$project" '{"document":{"rules":[{"id":"perf-record","name":"Performance record","enabled":true,"priority":100,"phase":"request","when":"true","action":"record","severity":"info","reason":"performance probe"}]},"note":"performance"}' >/dev/null
 run_feature policy "Reply with exactly: OK"
-api_post "/projects/$project/policies" '{"document":{"rules":[]},"note":"performance reset"}' >/dev/null
+policy_save "$project" '{"document":{"rules":[]},"note":"performance reset"}' >/dev/null
 
 # A client format converted to another channel format exercises the canonical path end to end.
 cross_route=$(make_route "performance-cross-$run" messages)

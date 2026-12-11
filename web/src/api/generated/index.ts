@@ -1,5 +1,6 @@
 export * from './agent-instances/agent-instances.ts';
 export * from './agents/agents.ts';
+export * from './approvals/approvals.ts';
 export * from './calls/calls.ts';
 export * from './channel-options/channel-options.ts';
 export * from './channels/channels.ts';

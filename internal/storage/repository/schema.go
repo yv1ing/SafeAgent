@@ -16,7 +16,7 @@ import (
 var schemaFiles embed.FS
 
 // Baseline returns the exact DDL this build expects. The console's `schema` command prints it.
-func (store *Store) Baseline() (string, error) {
+func Baseline() (string, error) {
 	payload, err := schemaFiles.ReadFile("schema.sql")
 	if err != nil {
 		return "", err
@@ -32,7 +32,7 @@ func schemaFingerprint(baseline string) string {
 // key is supplied by the operator and is deliberately not stored here. schema.sql is idempotent, so
 // a partially created database is completed rather than guessed at.
 func (store *Store) Initialize(ctx context.Context) error {
-	baseline, err := store.Baseline()
+	baseline, err := Baseline()
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func (store *Store) VerifySchema(ctx context.Context) error {
 
 // loadState reads the schema anchor without creating or modifying anything.
 func (store *Store) loadState(ctx context.Context) (*entity.SystemState, error) {
-	baseline, err := store.Baseline()
+	baseline, err := Baseline()
 	if err != nil {
 		return nil, err
 	}

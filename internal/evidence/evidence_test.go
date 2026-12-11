@@ -1,15 +1,48 @@
 package evidence_test
 
 import (
+	"crypto/ed25519"
 	"testing"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 	"github.com/yv1ing/SafeAgent/internal/state"
 )
 
-const secret = "0123456789abcdef0123456789abcdef"
+func keys(t *testing.T) *signing.KeySet {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signing.New("test", private)
+}
+
+func event(sequence int64, kind ledger.Kind, payload any, previous string) ledger.Event {
+	return ledger.Event{
+		ID: ledger.NewID("evt"), TaskID: "tsk_1", TurnID: "trn_1", InstanceID: "agi_1", ProjectID: "project_1",
+		Seq: sequence, Kind: kind, Boundary: ledger.BoundaryIngress, Actor: ledger.ActorGateway,
+		At: time.Unix(int64(sequence), 0).UTC(), Payload: ledger.MustMarshal(payload), PrevHash: previous,
+	}
+}
+
+func chain(t *testing.T, length int) []ledger.Event {
+	t.Helper()
+	events := make([]ledger.Event, 0, length)
+	previous := ""
+	for index := int64(1); index <= int64(length); index++ {
+		value := event(index, ledger.KindContentObserved, ledger.ContentObserved{Source: "request", Integrity: "trusted", Confidentiality: "public"}, previous)
+		if err := ledger.Seal(&value); err != nil {
+			t.Fatal(err)
+		}
+		previous = value.Hash
+		events = append(events, value)
+	}
+	return events
+}
 
 func reduced(t *testing.T, events []ledger.Event) *state.State {
 	t.Helper()
@@ -24,159 +57,255 @@ func reduced(t *testing.T, events []ledger.Event) *state.State {
 	return current
 }
 
-func event(sequence int64, kind ledger.Kind, payload any, previous string) ledger.Event {
-	return ledger.Event{
-		ID: ledger.NewID("evt"), TaskID: "tsk_1", TurnID: "trn_1", InstanceID: "agi_1", ProjectID: "project_1",
-		Seq: sequence, Kind: kind, Boundary: ledger.BoundaryIngress, Actor: ledger.ActorGateway,
-		At: time.Unix(1, 0).UTC(), Payload: ledger.MustMarshal(payload), PrevHash: previous,
-	}
-}
-
-func TestBundleRejectsMissingContent(t *testing.T) {
-	value := event(1, ledger.KindContentObserved, map[string]int{"n": 1}, "")
-	value.Inputs = []ledger.Ref{{Content: "seg_missing", Role: "observation"}}
-	if err := ledger.Sign(&value, []byte(secret)); err != nil {
+// bundle builds a complete two-checkpoint bundle over one instance chain.
+func bundle(t *testing.T, signed *signing.KeySet, events []ledger.Event) evidence.Bundle {
+	t.Helper()
+	middle := (len(events) + 1) / 2
+	first, err := buildCheckpoint("project_1", evidence.ScopeInstance, "tsk_1", "agi_1", events[:middle], signed, nil, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	events := []ledger.Event{value}
-	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
-	report := evidence.Verify(bundle, []byte(secret))
-	if report.Valid || len(report.Failures) == 0 || report.Failures[0] != "content_missing:seg_missing" {
-		t.Fatalf("missing segment was not detected: %+v", report)
-	}
-}
-
-func TestBundleVerifiesAndDetectsTampering(t *testing.T) {
-	events := []ledger.Event{}
-	previous := ""
-	for index := 0; index < 2; index++ {
-		value := event(int64(index+1), ledger.KindContentObserved, map[string]int{"n": index}, previous)
-		if err := ledger.Sign(&value, []byte(secret)); err != nil {
-			t.Fatal(err)
-		}
-		previous = value.Hash
-		events = append(events, value)
-	}
-	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	content := []byte("hello")
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, []evidence.ContentRef{{ID: "cnt_1", ObjectHash: ledger.ContentHash(content), Content: content}}, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
-	if report := evidence.Verify(bundle, []byte(secret)); !report.Valid {
-		t.Fatalf("valid bundle failed: %+v", report)
-	}
-	bundle.Events[0].Payload = []byte(`{"n":99}`)
-	if report := evidence.Verify(bundle, []byte(secret)); report.Valid || report.Failures[0] != "chain:agi_1:hash_mismatch" {
-		t.Fatalf("tamper was not detected: %+v", report)
-	}
-}
-
-func TestCheckpointChainVerifiesAndDetectsReplacements(t *testing.T) {
-	events := make([]ledger.Event, 0, 3)
-	previous := ""
-	for index := 0; index < 3; index++ {
-		value := event(int64(index+1), ledger.KindContentObserved, map[string]int{"n": index}, previous)
-		if err := ledger.Sign(&value, []byte(secret)); err != nil {
-			t.Fatal(err)
-		}
-		previous = value.Hash
-		events = append(events, value)
-	}
-	first := evidence.NewCheckpoint("agi_1", events[:2], []byte(secret), nil)
-	second := evidence.NewCheckpoint("agi_1", events[2:], []byte(secret), &first)
-	if report := evidence.VerifyCheckpoints(events, []evidence.Checkpoint{first, second}, []byte(secret)); !report.Valid {
-		t.Fatalf("valid checkpoint chain failed: %+v", report)
-	}
-	if report := evidence.VerifyCheckpoints(events, []evidence.Checkpoint{second}, []byte(secret)); report.Valid || report.Failures[0] != "checkpoint_range:agi_1" {
-		t.Fatalf("a missing preceding checkpoint was not detected: %+v", report)
-	}
-}
-
-func TestBundleRejectsMissingPayloadContent(t *testing.T) {
-	value := event(1, ledger.KindModelCallProposed, ledger.ActionProposed{
-		ActionID: "act_1", ActionType: ledger.ActionModel, RequestContent: "seg_payload",
-	}, "")
-	value.Boundary = ledger.BoundaryAction
-	if err := ledger.Sign(&value, []byte(secret)); err != nil {
+	second, err := buildCheckpoint("project_1", evidence.ScopeInstance, "tsk_1", "agi_1", events[middle:], signed, &first, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	events := []ledger.Event{value}
-	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
-	report := evidence.Verify(bundle, []byte(secret))
-	if report.Valid || report.Failures[0] != "content_missing:seg_payload" {
-		t.Fatalf("payload segment omission was not detected: %+v", report)
-	}
-}
-
-func TestBundleRejectsEditedProjectionsAndTruncatedRanges(t *testing.T) {
-	events := []ledger.Event{}
-	previous := ""
-	for index := 0; index < 3; index++ {
-		value := event(int64(index+1), ledger.KindContentObserved, map[string]int{"n": index}, previous)
-		if err := ledger.Sign(&value, []byte(secret)); err != nil {
-			t.Fatal(err)
-		}
-		previous = value.Hash
-		events = append(events, value)
-	}
-	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	current := reduced(t, events)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{current}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
-	if report := evidence.Verify(bundle, []byte(secret)); !report.Valid {
-		t.Fatalf("valid bundle failed: %+v", report)
-	}
-	bundle.States[0].Risk.Score = 9
-	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
-		t.Fatal("an edited state projection must not verify")
-	}
-	bundle = evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{current}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
-	bundle.Events = bundle.Events[:2]
-	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
-		t.Fatal("a truncated event range must not verify")
-	}
-	empty := evidence.Verify(evidence.Bundle{Manifest: evidence.Manifest{Version: evidence.BundleVersion}}, []byte(secret))
-	if empty.Valid || len(empty.Failures) == 0 || empty.Failures[0] != "events_missing" {
-		t.Fatalf("an empty bundle must not verify: %+v", empty)
-	}
-}
-
-func TestBundleBindsCheckpointAndManifestTimestamps(t *testing.T) {
-	value := event(1, ledger.KindContentObserved, map[string]int{"n": 1}, "")
-	if err := ledger.Sign(&value, []byte(secret)); err != nil {
+	built, err := evidence.Build(evidence.Bundle{
+		TaskID: "tsk_1", ProjectID: "project_1", InstanceIDs: []string{"agi_1"},
+		Events: events, States: []*state.State{reduced(t, events)},
+		Checkpoints: []evidence.Checkpoint{first, second},
+	}, signed)
+	if err != nil {
 		t.Fatal(err)
 	}
-	events := []ledger.Event{value}
-	checkpoint := evidence.NewCheckpoint("agi_1", events, []byte(secret), nil)
-	bundle := evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
-	if report := evidence.Verify(bundle, []byte(secret)); !report.Valid {
-		t.Fatalf("valid bundle failed: %+v", report)
+	return built
+}
+
+func TestVerifyAcceptsACompleteBundle(t *testing.T) {
+	signed := keys(t)
+	value := bundle(t, signed, chain(t, 4))
+	report := evidence.Verify(value, signed.Public())
+	if !report.Valid || report.Status != ledger.StatusInProgress {
+		t.Fatalf("report = %+v", report)
 	}
-	bundle.Checkpoints[0].CreatedAt = bundle.Checkpoints[0].CreatedAt.Add(time.Second)
-	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
-		t.Fatal("a tampered checkpoint timestamp verified")
+	payload, err := evidence.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
 	}
-	bundle = evidence.Build("tsk_1", []string{"agi_1"}, events, nil, nil, []*state.State{reduced(t, events)}, []evidence.Checkpoint{checkpoint}, nil, nil, nil, evidence.Policy{}, []byte(secret))
-	bundle.Manifest.GeneratedAt = bundle.Manifest.GeneratedAt.Add(time.Second)
-	if report := evidence.Verify(bundle, []byte(secret)); report.Valid {
-		t.Fatal("a tampered manifest timestamp verified")
+	restored, err := evidence.Unmarshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := evidence.Verify(restored, signed.Public()); !report.Valid {
+		t.Fatalf("an exported bundle did not verify: %+v", report)
+	}
+	public, err := evidence.PublicKeyOf(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := evidence.Verify(restored, public); !report.Valid {
+		t.Fatal("the bundle key did not verify the bundle")
 	}
 }
 
-func TestReferencedContentCollectsEveryReference(t *testing.T) {
-	value := event(1, ledger.KindModelCallProposed, ledger.ActionProposed{
-		ActionID: "act_1", CallID: "call_1", InputContent: []string{"seg_payload"},
-		RequestContent: "seg_request", ArgumentsContent: "seg_arguments",
-	}, "")
-	value.Inputs = []ledger.Ref{{Content: "seg_input", Role: "prompt"}}
-	value.Outputs = []ledger.Ref{{Content: "seg_payload", Role: "observation"}}
-	got := evidence.ReferencedContent([]ledger.Event{value})
-	want := map[string]bool{"seg_input": true, "seg_payload": true, "seg_request": true, "seg_arguments": true}
-	if len(got) != len(want) {
-		t.Fatalf("content=%v", got)
+func TestVerifyRejectsEveryTampering(t *testing.T) {
+	signed := keys(t)
+	base := bundle(t, signed, chain(t, 4))
+	other := keys(t)
+	cases := []struct {
+		name   string
+		mutate func(*evidence.Bundle)
+		public ed25519.PublicKey
+		want   string
+	}{
+		{"event payload", func(b *evidence.Bundle) { b.Events[1].Payload = []byte(`{"changed":true}`) }, signed.Public(), "manifest_hash"},
+		{"dropped tail", func(b *evidence.Bundle) {
+			b.Events = b.Events[:2]
+			b.Checkpoints = b.Checkpoints[:1]
+		}, signed.Public(), "manifest_hash"},
+		{"dropped checkpoint", func(b *evidence.Bundle) { b.Checkpoints = b.Checkpoints[1:] }, signed.Public(), "manifest_hash"},
+		{"reordered events", func(b *evidence.Bundle) {
+			b.Events[0], b.Events[1] = b.Events[1], b.Events[0]
+		}, signed.Public(), "manifest_hash"},
+		{"foreign key", func(b *evidence.Bundle) {}, other.Public(), "manifest_signature"},
+		{"state", func(b *evidence.Bundle) { b.States[0].Risk.Score = 1 }, signed.Public(), "manifest_hash"},
+		{"missing state", func(b *evidence.Bundle) { b.States = nil }, signed.Public(), "manifest_hash"},
 	}
-	for _, id := range got {
-		if !want[id] {
-			t.Fatalf("unexpected content %s in %v", id, got)
+	for _, test := range cases {
+		candidate := base
+		candidate.Events = append([]ledger.Event(nil), base.Events...)
+		candidate.Checkpoints = append([]evidence.Checkpoint(nil), base.Checkpoints...)
+		candidate.States = append([]*state.State(nil), base.States...)
+		test.mutate(&candidate)
+		report := evidence.Verify(candidate, test.public)
+		if report.Valid {
+			t.Fatalf("%s: a tampered bundle verified", test.name)
 		}
+		if report.Failures[0] != test.want {
+			t.Fatalf("%s: failure = %v, want %s", test.name, report.Failures, test.want)
+		}
+	}
+}
+
+// resign rewrites a bundle's manifest so the tests can reach the checks behind the hash: without it
+// only the manifest would ever fail.
+func resign(t *testing.T, value evidence.Bundle, signed *signing.KeySet) evidence.Bundle {
+	t.Helper()
+	built, err := evidence.Build(value, signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return built
+}
+
+func TestVerifyDetectsInnerTamperingAfterResigning(t *testing.T) {
+	signed := keys(t)
+	events := chain(t, 4)
+	base := bundle(t, signed, events)
+	cases := []struct {
+		name   string
+		mutate func(*evidence.Bundle)
+		want   string
+	}{
+		{"chain hash", func(b *evidence.Bundle) {
+			b.Events[2].Hash = b.Events[0].Hash
+		}, "chain:agi_1:hash_mismatch"},
+		{"checkpoint signature", func(b *evidence.Bundle) {
+			b.Checkpoints[1].KeyID = "other"
+		}, "checkpoint_signature:agi_1"},
+		{"checkpoint chain", func(b *evidence.Bundle) {
+			b.Checkpoints[1].PrevCheckpointHash = ""
+		}, "checkpoint_chain:agi_1"},
+		{"merkle root", func(b *evidence.Bundle) {
+			b.Checkpoints[0].MerkleRoot = b.Checkpoints[1].MerkleRoot
+		}, "merkle_root:agi_1"},
+		{"head hash", func(b *evidence.Bundle) {
+			b.Checkpoints[1].HeadHash = b.Checkpoints[0].HeadHash
+		}, "checkpoint_head:agi_1"},
+		{"checkpoint range", func(b *evidence.Bundle) {
+			b.Checkpoints = b.Checkpoints[:1]
+		}, "checkpoint_range:agi_1"},
+		{"state mismatch", func(b *evidence.Bundle) {
+			b.States[0].Risk.Score = 1
+		}, "state_mismatch:agi_1"},
+		{"content missing", func(b *evidence.Bundle) {
+			b.Events[0].Inputs = []ledger.Ref{{Content: "seg_missing", Role: "observation"}}
+		}, "chain:agi_1:hash_mismatch"},
+	}
+	for _, test := range cases {
+		candidate := base
+		candidate.Events = append([]ledger.Event(nil), base.Events...)
+		candidate.Checkpoints = append([]evidence.Checkpoint(nil), base.Checkpoints...)
+		candidate.States = append([]*state.State(nil), base.States...)
+		test.mutate(&candidate)
+		candidate = resign(t, candidate, signed)
+		report := evidence.Verify(candidate, signed.Public())
+		if report.Valid {
+			t.Fatalf("%s: a tampered bundle verified", test.name)
+		}
+		if report.Failures[0] != test.want {
+			t.Fatalf("%s: failure = %v, want %s", test.name, report.Failures, test.want)
+		}
+	}
+}
+
+func TestVerifyRequiresAuthorityEventsWhenAuthorityStateIsPresent(t *testing.T) {
+	signed := keys(t)
+	events := chain(t, 2)
+	built := bundle(t, signed, events)
+	built.Authority = authority.New("tsk_1", "project_1")
+	built = resign(t, built, signed)
+	report := evidence.Verify(built, signed.Public())
+	if report.Valid || report.Failures[0] != "authority_events_missing" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestMerkleRootBindsSequence(t *testing.T) {
+	events := chain(t, 3)
+	renumbered := append([]ledger.Event(nil), events...)
+	renumbered[2].Seq = 9
+	if evidence.MerkleRoot(events) == evidence.MerkleRoot(renumbered) {
+		t.Fatal("renumbering an event kept the Merkle root")
+	}
+	swapped := append([]ledger.Event(nil), events...)
+	swapped[0], swapped[1] = swapped[1], swapped[0]
+	if evidence.MerkleRoot(events) == evidence.MerkleRoot(swapped) {
+		t.Fatal("reordering events kept the Merkle root")
+	}
+	if evidence.MerkleRoot(nil) == "" {
+		t.Fatal("an empty range has no root")
+	}
+}
+
+func TestFinalCheckpointMustReachTheHead(t *testing.T) {
+	signed := keys(t)
+	events := chain(t, 4)
+	first, err := buildCheckpoint("project_1", evidence.ScopeInstance, "tsk_1", "agi_1", events[:2], signed, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := evidence.VerifyCheckpoints(events, []evidence.Checkpoint{first}, signed.Public())
+	if report.Valid || report.Failures[0] != "checkpoint_range:agi_1" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func buildCheckpoint(projectID, scope, taskID, instanceID string, events []ledger.Event, signed *signing.KeySet, prior *evidence.Checkpoint, final bool) (evidence.Checkpoint, error) {
+	return evidence.NewCheckpoint(projectID, scope, taskID, instanceID, events, signed, prior, final)
+}
+
+func endedChain(t *testing.T, length int) []ledger.Event {
+	t.Helper()
+	events := chain(t, length-1)
+	previous := events[len(events)-1].Hash
+	value := event(int64(length), ledger.KindTaskEnded, ledger.TaskEnded{Outcome: "completed"}, previous)
+	if err := ledger.Seal(&value); err != nil {
+		t.Fatal(err)
+	}
+	return append(events, value)
+}
+
+func TestEndedTaskRequiresFinalCheckpoints(t *testing.T) {
+	signed := keys(t)
+	events := endedChain(t, 4)
+	middle := (len(events) + 1) / 2
+	first, err := buildCheckpoint("project_1", evidence.ScopeInstance, "tsk_1", "agi_1", events[:middle], signed, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := buildCheckpoint("project_1", evidence.ScopeInstance, "tsk_1", "agi_1", events[middle:], signed, &first, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := func(checkpoints []evidence.Checkpoint, states []*state.State) evidence.Bundle {
+		value, err := evidence.Build(evidence.Bundle{
+			TaskID: "tsk_1", ProjectID: "project_1", InstanceIDs: []string{"agi_1"},
+			Events: events, States: states, Checkpoints: checkpoints,
+		}, signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	states := []*state.State{reduced(t, events)}
+	if report := evidence.Verify(build([]evidence.Checkpoint{first, second}, states), signed.Public()); !report.Valid || report.Status != ledger.StatusVerified {
+		t.Fatalf("an ended task bundle did not verify: %+v", report)
+	}
+	openSecond, err := buildCheckpoint("project_1", evidence.ScopeInstance, "tsk_1", "agi_1", events[middle:], signed, &first, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := evidence.Verify(build([]evidence.Checkpoint{first, openSecond}, states), signed.Public()); report.Valid || report.Failures[0] != "checkpoint_not_final:agi_1" {
+		t.Fatalf("an unterminated instance chain was accepted: %+v", report)
+	}
+	earlyFirst, err := buildCheckpoint("project_1", evidence.ScopeInstance, "tsk_1", "agi_1", events[:middle], signed, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := evidence.Verify(build([]evidence.Checkpoint{earlyFirst, second}, states), signed.Public()); report.Valid || report.Failures[0] != "checkpoint_final_early:agi_1" {
+		t.Fatalf("a middle final checkpoint was accepted: %+v", report)
+	}
+	if report := evidence.Verify(build([]evidence.Checkpoint{first, second}, nil), signed.Public()); report.Valid || report.Failures[0] != "state_missing:agi_1" {
+		t.Fatalf("a bundle without states was accepted: %+v", report)
 	}
 }

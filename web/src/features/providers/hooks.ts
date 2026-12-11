@@ -79,13 +79,17 @@ export function useConnectProvider() {
   });
 }
 
-export function useConfigurationImpact(target: { channelId: string } | { modelId: string } | null) {
+export function useConfigurationImpact(
+  target: { channelId: string } | { modelId: string } | { providerId: string } | null,
+) {
   const params =
     target && 'channelId' in target
       ? { channel_id: target.channelId }
-      : target
+      : target && 'modelId' in target
         ? { model_id: target.modelId }
-        : {};
+        : target
+          ? { provider_id: target.providerId }
+          : {};
   return useQuery<ConsoleImpactView>({
     queryKey: getGetConfigurationImpactQueryKey(params),
     enabled: target !== null,

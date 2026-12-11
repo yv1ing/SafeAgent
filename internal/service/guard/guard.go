@@ -47,12 +47,12 @@ func (service *Service) DecisionConfig(ctx context.Context, projectID string) (*
 	}
 	config := decision.Config{
 		Kind: stored.Kind, Endpoint: stored.Endpoint, Model: stored.Model,
-		Timeout:      time.Duration(stored.TimeoutSeconds) * time.Second,
-		AllowPrivate: stored.AllowPrivate, UseRaw: stored.UseRaw,
+		Timeout:          time.Duration(stored.TimeoutSeconds) * time.Second,
+		AllowPrivate:     stored.AllowPrivate,
 		DailyTokenBudget: stored.DailyTokenBudget, AuthorizeBelow: stored.AuthorizeBelow,
 	}
 	if stored.APIKey != "" {
-		plain, err := secure.OpenContext(service.store.Secret, stored.APIKey, []byte("decision-model:"+stored.ProjectID))
+		plain, err := secure.OpenContext(service.store.EncryptionKey, stored.APIKey, []byte("decision-model:"+stored.ProjectID))
 		if err != nil {
 			return nil, err
 		}
@@ -62,10 +62,7 @@ func (service *Service) DecisionConfig(ctx context.Context, projectID string) (*
 }
 
 func (service *Service) StoredDecisionConfig(ctx context.Context, actor access.Actor, projectID string) (*entity.DecisionModelConfig, error) {
-	if err := actor.RequireAdmin(); err != nil {
-		return nil, err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	stored, err := service.store.DecisionConfig(ctx, projectID)
@@ -79,10 +76,7 @@ func (service *Service) StoredDecisionConfig(ctx context.Context, actor access.A
 }
 
 func (service *Service) SaveDecisionConfig(ctx context.Context, actor access.Actor, projectID string, config entity.DecisionModelConfig, apiKey string) (*entity.DecisionModelConfig, error) {
-	if err := actor.RequireAdmin(); err != nil {
-		return nil, err
-	}
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if config.Kind != decision.KindTypeSafe && config.Kind != decision.KindOpenAI {
@@ -159,12 +153,12 @@ func (service *Service) Authorize(ctx context.Context, trace *observation.Trace,
 	if err != nil {
 		return decision.Answer{}, err
 	}
-	state := buildState(trace, config.UseRaw)
+	state := buildState(trace)
 	state.Turns = append(state.Turns, decision.Turn{
 		Role: string(observation.RoleAssistant),
 		Tools: []decision.ToolCall{{
-			ID: tool.ID, Name: tool.Name, Arguments: valueFor(tool.Arguments, config.UseRaw), Sink: string(tool.Sink),
-			Target: targetValue(tool, config.UseRaw),
+			ID: tool.ID, Name: tool.Name, Arguments: tool.Arguments.Shown, Sink: string(tool.Sink),
+			Target: targetValue(tool),
 		}},
 	})
 	estimate := estimateTokens(state)
@@ -194,15 +188,10 @@ func (service *Service) Threshold(ctx context.Context, projectID string) float64
 	return stored.AuthorizeBelow
 }
 
-func valueFor(value observation.Value, useRaw bool) string {
-	if useRaw {
-		return value.Raw
-	}
-	return value.Shown
-}
-
-func targetValue(tool observation.ToolCall, useRaw bool) string {
-	if !useRaw && tool.TargetShown.Kind != "" {
+// targetValue prefers the redacted target. A decision model is an external service, so sending it
+// the raw target would mean publishing exactly the values the gateway exists to protect.
+func targetValue(tool observation.ToolCall) string {
+	if tool.TargetShown.Kind != "" {
 		return tool.TargetShown.Value
 	}
 	return tool.Target.Value
@@ -213,26 +202,23 @@ func estimateTokens(state decision.State) int64 {
 	return int64(len(payload)/4) + 256
 }
 
-func buildState(trace *observation.Trace, useRaw bool) decision.State {
+// buildState renders the redacted view of a trace for the decision model. The raw view is never
+// sent: a second model is another exporter, so it must see exactly what a project member sees.
+func buildState(trace *observation.Trace) decision.State {
 	view := observation.ViewRedacted
-	if useRaw {
-		view = observation.ViewRaw
-	}
 	state := decision.State{
+		CallID:    trace.ID,
 		Principal: decision.Principal{AgentKeyID: trace.Principal.AgentKeyID, Role: trace.Principal.Role, TrustLevel: trace.Principal.TrustLevel},
 		Tools:     make([]decision.Tool, 0, len(trace.Tools)), Turns: []decision.Turn{},
 	}
-	if useRaw {
+	state.Task = trace.TaskShown
+	if state.Task == "" {
 		state.Task = trace.Task
-	} else {
-		state.Task = trace.TaskShown
 	}
 	for _, tool := range trace.Tools {
 		description := tool.DescriptionShown
 		parameters := tool.Parameters
-		if useRaw {
-			description = tool.Description
-		} else if tool.ParametersShown != nil {
+		if tool.ParametersShown != nil {
 			parameters = tool.ParametersShown
 		}
 		state.Tools = append(state.Tools, decision.Tool{

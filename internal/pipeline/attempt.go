@@ -14,6 +14,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
 	"github.com/yv1ing/SafeAgent/internal/platform/metrics"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
+	"github.com/yv1ing/SafeAgent/internal/policy"
 	"github.com/yv1ing/SafeAgent/internal/redact"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/threat"
@@ -335,6 +336,17 @@ func (state *call) endSessionFailure(session *stream.Session, upstream *upstream
 }
 
 func (state *call) toolGate(item model.Item) *model.Error {
+	if item.Kind == model.ItemServerToolResult {
+		text := serverToolContent(item)
+		truncated := len(text) > maxPolicyTextBytes
+		if truncated {
+			text = truncatePolicyText(text, maxPolicyTextBytes)
+		}
+		return state.evaluateToolResults(state.baseTrace(), []policy.ToolResult{{
+			CallID: item.CallID, Name: item.Name, IsError: item.IsError, Text: text, Trust: "untrusted",
+			Truncated: truncated,
+		}})
+	}
 	trace := state.baseTrace()
 	translated, ok := adapter.ItemOf(item, "response.items", state.observeOptions())
 	if !ok || translated.ToolCall == nil {
@@ -358,11 +370,23 @@ func (state *call) toolGate(item model.Item) *model.Error {
 	}
 	state.recorder.ToolCall(item.ToolCall.ID, string(item.ToolCall.Kind), item.ToolCall.Name, item.ToolCall.Arguments, execution, target, string(translated.ToolCall.Sink), translated.ToolCall.Effects, state.recorder.ObservedSegments())
 	if execution == "provider" {
+		// A provider-executed tool is already running upstream, so the gateway cannot stop it. It
+		// still passes the full gate: the policy, the capability and the decision model decide
+		// whether the call is allowed, and a refusal now closes the stream. Letting provider tools
+		// skip the gate would make every side effect reachable by declaring it as a server tool.
+		refusal := state.evaluateToolCall(trace, *translated.ToolCall, tags)
+		if refusal == nil {
+			state.recorder.Authorize(actionID, toolEffect(*translated.ToolCall), "", state.toolInvocationHash(*translated.ToolCall))
+		} else {
+			state.recorder.ToolBlocked(actionID, refusal.Code)
+			state.recorder.GateDecision("action", "block", true, true, "", refusal.Code, threat.SeverityHigh,
+				"a provider-executed tool was refused before the response was released", checksFromFindings(state.findings))
+		}
 		state.recorder.Flush(state.ctx)
 		if state.recorder.WriteFailure() != nil {
 			return internal("audit_unavailable", "The provider tool call could not be recorded.")
 		}
-		return nil
+		return refusal
 	}
 	state.approvalID, state.approvalExecution = "", 0
 	refusal := state.evaluateToolCall(trace, *translated.ToolCall, tags)
@@ -371,6 +395,8 @@ func (state *call) toolGate(item model.Item) *model.Error {
 			state.recorder.ConsumeApproval(state.approvalID, state.toolInvocationHash(*translated.ToolCall), state.approvalExecution+1)
 		}
 		state.recorder.Authorize(actionID, toolEffect(*translated.ToolCall), state.approvalID, state.toolInvocationHash(*translated.ToolCall))
+	} else {
+		state.recorder.ToolBlocked(actionID, refusal.Code)
 	}
 	state.recorder.Flush(state.ctx)
 	if state.recorder.WriteFailure() != nil {

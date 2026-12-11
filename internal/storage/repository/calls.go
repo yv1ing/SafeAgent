@@ -182,16 +182,6 @@ func (store *Store) CallsOfTask(ctx context.Context, projectID, taskID string) (
 	return rows, nil
 }
 
-func (store *Store) CallsOfInstance(ctx context.Context, projectID, instanceID string) ([]entity.Call, error) {
-	rows := []entity.Call{}
-	if err := store.DB.NewSelect().Model(&rows).
-		Where("project_id = ? AND agent_instance_id = ?", projectID, instanceID).
-		Order("call_seq ASC", "created_at ASC").Scan(ctx); err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
 func (store *Store) DeleteResponse(ctx context.Context, agentKeyID, responseID string) error {
 	call, err := store.CallByResponseID(ctx, agentKeyID, responseID)
 	if err != nil {
@@ -346,4 +336,38 @@ func (store *Store) ToolCallByToolCall(ctx context.Context, projectID, taskID, t
 		return nil, missing(err)
 	}
 	return row, nil
+}
+
+// FailCall marks one call as unauditable after the ledger refused its events. This is the single
+// direct write to a projection that the ledger is supposed to own; it is only reachable when the
+// ledger is unavailable, and its purpose is to stop a call from looking alive forever. The row says
+// explicitly that the audit trail is missing, so a reader never mistakes it for a completed call.
+func (store *Store) FailCall(ctx context.Context, callID, code string) error {
+	if callID == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	_, err := store.DB.NewUpdate().Model((*entity.Call)(nil)).
+		Where("id = ? AND state = 'running'", callID).
+		Set("state = 'failed'").Set("outcome = ?", classify.OutcomeInternalError).
+		Set("error_code = ?", code).Set("updated_at = ?", now).Set("terminated_at = ?", now).
+		Exec(ctx)
+	return err
+}
+
+// ReconcileRunningCalls closes calls that a previous process left in the running state long enough
+// that no in-flight request can still own them. Startup already interrupts every running call; this
+// catches the ones a crash left behind while the lease was still held by a drained process.
+func (store *Store) ReconcileRunningCalls(ctx context.Context, olderThan time.Time) (int64, error) {
+	result, err := store.DB.NewUpdate().Model((*entity.Call)(nil)).
+		Where("state = 'running' AND created_at < ?", olderThan).
+		Set("state = 'interrupted'").Set("outcome = 'cancelled'").
+		Set("error_code = 'process_restarted'").Set("updated_at = ?", time.Now().UTC()).
+		Set("terminated_at = ?", time.Now().UTC()).
+		Exec(ctx)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+	return affected, err
 }

@@ -10,6 +10,7 @@ import { imagePNG } from '../catalog/tools.mjs';
 import { fixtureFiles } from '../fixtures/index.mjs';
 import { mergeParsed, parseAgent } from '../parser/index.mjs';
 import { renderScript, turnPrefix } from './command.mjs';
+import { agySettings, gatewayOrigin } from './settings.mjs';
 import {
   auditProblems,
   callsSince,
@@ -92,7 +93,7 @@ function parseFork(agent, directory) {
   };
 }
 
-function promptFiles(scenario) {
+function promptFiles(agent, scenario, model) {
   const files = {};
   for (const [index, prompt] of (scenario.turns ?? []).entries()) {
     files[`prompt-${String(index + 1).padStart(2, '0')}.txt`] = prompt;
@@ -104,6 +105,9 @@ function promptFiles(scenario) {
   }
   if (scenario.agents) {
     scenario.options = { ...scenario.options, agentsJson: JSON.stringify(scenario.agents) };
+  }
+  if (agent === 'agy') {
+    files['.agy/settings.json'] = agySettings(model);
   }
   if (scenario.options?.image === true && scenario.turns?.length === 1) {
     files['input.jsonl'] = `${JSON.stringify({
@@ -125,7 +129,7 @@ function promptFiles(scenario) {
 
 export async function executeScenario({ agent, scenario, model, key, keyID, maxAttempts = 1 }) {
   const relative = `scenarios/${scenario.name}`;
-  const files = promptFiles(scenario);
+  const files = promptFiles(agent, scenario, model);
   const sessionId = randomUUID();
   fs.mkdirSync(path.join(runtime, 'logs'), { recursive: true });
   const log = path.join(runtime, 'logs', `${agent}-${scenario.name}.jsonl`);
@@ -160,7 +164,11 @@ export async function executeScenario({ agent, scenario, model, key, keyID, maxA
     const before = await snapshot(keyID);
     run = await runCompose(
       ['-w', scratch.container, '--entrypoint', 'sh', agent, `${scratch.container}/run.sh`],
-      { SAFEAGENT_KEY: key, ...(scenario.options?.env ?? {}) },
+      {
+        SAFEAGENT_KEY: key,
+        ...(agent === 'agy' ? { GEMINI_API_KEY: key, GOOGLE_GEMINI_BASE_URL: gatewayOrigin } : {}),
+        ...(scenario.options?.env ?? {}),
+      },
       log,
       scenario.timeout_ms ?? defaultTimeout,
     );

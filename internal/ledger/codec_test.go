@@ -7,25 +7,29 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 )
 
-const secret = "0123456789abcdef0123456789abcdef"
-
 func TestChainDetectsTampering(t *testing.T) {
 	events := chain(t)
-	report := ledger.VerifyChain(events, []byte(secret))
+	report := ledger.VerifyChain(events)
 	if report.Status != ledger.StatusVerified || report.Events != 3 {
 		t.Fatalf("valid chain: %+v", report)
 	}
 	tampered := append([]ledger.Event(nil), events...)
 	tampered[1].Payload = []byte(`{"changed":true}`)
-	report = ledger.VerifyChain(tampered, []byte(secret))
+	report = ledger.VerifyChain(tampered)
 	if report.Status != ledger.StatusBroken || report.BrokenAt != 2 || report.Error != "hash_mismatch" {
 		t.Fatalf("payload tamper: %+v", report)
 	}
 	tampered = append([]ledger.Event(nil), events...)
 	tampered[2].PrevHash = "00"
-	report = ledger.VerifyChain(tampered, []byte(secret))
+	report = ledger.VerifyChain(tampered)
 	if report.Status != ledger.StatusBroken || report.Error != "previous_hash_mismatch" {
 		t.Fatalf("previous hash tamper: %+v", report)
+	}
+	tampered = append([]ledger.Event(nil), events...)
+	tampered[1].Schema = "2099.01"
+	report = ledger.VerifyChain(tampered)
+	if report.Status != ledger.StatusBroken || report.Error != "unknown_schema" {
+		t.Fatalf("schema tamper: %+v", report)
 	}
 }
 
@@ -50,13 +54,13 @@ func TestPayloadNullEscapeIsReplaced(t *testing.T) {
 		At: time.Unix(1, 0).UTC(), Payload: []byte(`{"text":"a\u0000b"}`),
 		Capture: ledger.Capture{Recorder: "gateway", Placement: "gateway"},
 	}
-	if err := ledger.Sign(&event, []byte(secret)); err != nil {
+	if err := ledger.Seal(&event); err != nil {
 		t.Fatal(err)
 	}
 	if string(event.Payload) != `{"text":"a�b"}` {
 		t.Fatalf("signed payload=%s", event.Payload)
 	}
-	if report := ledger.VerifyChain([]ledger.Event{event}, []byte(secret)); report.Status != ledger.StatusVerified {
+	if report := ledger.VerifyChain([]ledger.Event{event}); report.Status != ledger.StatusVerified {
 		t.Fatalf("verified=%+v", report)
 	}
 }
@@ -72,7 +76,7 @@ func chain(t *testing.T) []ledger.Event {
 			At: time.Unix(1000+int64(index), 0).UTC(), Payload: ledger.MustMarshal(map[string]int{"n": index}), PrevHash: previous,
 			Capture: ledger.Capture{Recorder: "gateway", Placement: "gateway"},
 		}
-		if err := ledger.Sign(&event, []byte(secret)); err != nil {
+		if err := ledger.Seal(&event); err != nil {
 			t.Fatal(err)
 		}
 		previous = event.Hash

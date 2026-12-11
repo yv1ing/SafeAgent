@@ -369,7 +369,7 @@ func TestApplyRequestCoversEveryTextPosition(t *testing.T) {
 		System:         []model.Item{model.MessageItem(model.RoleSystem, "instructions "+address)},
 		User:           address,
 		PromptCacheKey: "cache-" + address,
-		Metadata:       map[string]string{"owner-" + address: "value " + address, "plain": "p"},
+		Metadata:       map[string]string{"owner": "value " + address, "plain": "p"},
 		ResponseFormat: &model.ResponseFormat{Kind: "json_schema", Name: "answer", Description: "desc " + address, Schema: []byte(`{"title":"` + address + `"}`)},
 		Raw:            &model.Raw{Format: model.Chat, Fields: map[string]json.RawMessage{"x": json.RawMessage(`{"a":"` + address + `"}`)}},
 		Items: []model.Item{
@@ -396,7 +396,7 @@ func TestApplyRequestCoversEveryTextPosition(t *testing.T) {
 	if strings.Contains(string(encoded), address) {
 		t.Fatalf("a position was not redacted: %s", encoded)
 	}
-	if result.Blocked || len(result.Hits) != 23 || result.Values() != 3 {
+	if result.Blocked || len(result.Hits) != 22 || result.Values() != 2 {
 		t.Fatalf("unexpected result: blocked=%v hits=%d values=%d", result.Blocked, len(result.Hits), result.Values())
 	}
 	if len(request.Metadata) != 2 || request.Metadata["plain"] != "p" {
@@ -477,6 +477,23 @@ func TestApplyRequestRejectsImmutablePositions(t *testing.T) {
 	}
 }
 
+func TestApplyRequestIgnoresRandomIdentifiers(t *testing.T) {
+	randomID := "call_00_ET_SEPNSup3SqGAckZ5O1E84352"
+	request := &model.Request{Items: []model.Item{{
+		Kind: model.ItemToolCall, Role: model.RoleAssistant,
+		ToolCall: &model.ToolCall{Kind: model.ToolFunction, ID: randomID, Name: "read", Arguments: "{}"},
+	}}}
+	if _, err := engine(t, builtin("high_entropy_token", "SECRET")).NewScope().ApplyRequest(request); err != nil {
+		t.Fatalf("a random identifier is not a secret: %v", err)
+	}
+
+	key := "sk-ant-" + strings.Repeat("A1b2c3", 5)
+	request.Items[0].ToolCall.ID = key
+	if _, err := engine(t, builtin("anthropic_key", "ANTHROPIC_KEY")).NewScope().ApplyRequest(request); !errors.Is(err, redact.ErrImmutablePosition) {
+		t.Fatalf("an explicit key pattern in an immutable position must be refused, got %v", err)
+	}
+}
+
 func TestApplyRequestBlockedAndEmpty(t *testing.T) {
 	blocking := engine(t, redact.Rule{Kind: redact.KindBuiltin, Detector: "email", Label: "EMAIL", Action: redact.ActionBlock, Enabled: true})
 	request := userRequest("write to a@example.com")
@@ -529,6 +546,7 @@ func TestCredentialDetectors(t *testing.T) {
 		{"stripe_key", stripeKey, stripeKey},
 		{"bearer_token", "Authorization: Bearer abcdef0123456789abcdef", "abcdef0123456789abcdef"},
 		{"high_entropy_token", "secret=Zx9Qw3Er7Ty1Ui5Op2As6Df8Gh4Jk0LmNb", "Zx9Qw3Er7Ty1Ui5Op2As6Df8Gh4Jk0LmNb"},
+		{"high_entropy_token", "token=" + strings.Repeat("0123456789abcdef", 4), strings.Repeat("0123456789abcdef", 4)},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.detector, func(t *testing.T) {
@@ -609,5 +627,24 @@ func TestToolSignatureIsInvalidatedWhenArgumentsAreRedacted(t *testing.T) {
 	unchanged := build(`{"to":"nobody"}`)
 	if _, err := compiled.NewScope().ApplyRequest(unchanged); err != nil || unchanged.Items[0].ToolCall.Signature == nil {
 		t.Fatalf("an untouched tool call keeps its signature: %v", err)
+	}
+}
+
+func TestMetadataKeysAreImmutableAndRefusedWhenSensitive(t *testing.T) {
+	compiled := engine(t, builtin("email", "EMAIL"))
+	request := &model.Request{User: "hi", Metadata: map[string]string{"trace.id": "v1", "owner_email": "ops@example.com"}}
+	scope := compiled.NewScope()
+	if _, err := scope.ApplyRequest(request); err != nil {
+		t.Fatalf("an ordinary dotted key was refused: %v", err)
+	}
+	if _, found := request.Metadata["trace.id"]; !found {
+		t.Fatalf("a metadata key was rewritten: %v", request.Metadata)
+	}
+	if request.Metadata["trace.id"] != "v1" || request.Metadata["owner_email"] != "[EMAIL_"[:7]+request.Metadata["owner_email"][7:] {
+		t.Fatalf("metadata = %v", request.Metadata)
+	}
+	sensitive := &model.Request{User: "hi", Metadata: map[string]string{"owner_ops@example.com": "v"}}
+	if _, err := compiled.NewScope().ApplyRequest(sensitive); err != redact.ErrImmutablePosition {
+		t.Fatalf("a sensitive metadata key was not refused: %v", err)
 	}
 }

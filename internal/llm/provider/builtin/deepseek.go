@@ -26,10 +26,12 @@ func DeepSeek() provider.ProviderSpec {
 
 	responses := common
 	responses.Format = model.Responses
+	responses.StopSequences = false
+	responses.Tools.ServerCapabilities = []string{"deepseek_web_search", "deepseek_read_url"}
 
 	messages := common
 	messages.Format = model.Messages
-	messages.CacheControl = true
+	messages.Media.ToolResultMedia = true
 	messages.NativeCount = true
 	messages.Tools.ServerCapabilities = []string{"deepseek_web_search", "deepseek_read_url"}
 
@@ -73,8 +75,10 @@ func DeepSeek() provider.ProviderSpec {
 					NoCustomToolType:   true,
 					DefaultMaxOutput:   model.DefaultMaxOutputTokens,
 				},
-				Discovery: provider.DiscoverySpec{Path: "/models", Shape: provider.DiscoveryAnthropic},
-				Aliases:   []provider.ModelAlias{{Prefix: "claude-", To: "deepseek-chat"}},
+				Aliases: []provider.ModelAlias{
+					{Prefix: "claude-opus", To: "deepseek-v4-pro"},
+					{Prefix: "claude-", To: "deepseek-flash"},
+				},
 				Transport: provider.TransportAuto,
 			},
 		},

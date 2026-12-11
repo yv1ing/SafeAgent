@@ -104,7 +104,7 @@ function protocolFigure(matrix) {
         matrix.by_family ?? {},
       )
         .map(([family, stats]) => `${family} ${stats.passed}/${stats.total}`)
-        .join(', ')}; colour is gateway p95`,
+        .join(', ')}; color is gateway p95`,
       { size: 12, fill: '#57606a' },
     ),
   );
@@ -212,7 +212,8 @@ function benchmarkFigure(benchmark) {
   body.push(label(left + 96, 83, 'gateway', { size: 11, fill: '#57606a' }));
   scenarios.forEach((scenario, index) => {
     const y = top + index * rowHeight;
-    body.push(label(24, y + 20, scenario.label, { size: 12, weight: 600 }));
+    const name = scenario.format ? `${scenario.format} ${scenario.label}` : scenario.label;
+    body.push(label(24, y + 20, name, { size: 12, weight: 600 }));
     body.push(
       label(
         24,

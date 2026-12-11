@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	domainItem       = "safeagent.lineage.item/v1\x00"
-	domainDefinition = "safeagent.lineage.definition/v1\x00"
+	domainItem       = "safeagent.lineage.item\x00"
+	domainDefinition = "safeagent.lineage.definition\x00"
 )
 
 var (

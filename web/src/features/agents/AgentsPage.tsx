@@ -6,6 +6,7 @@ import { useListAgents } from '../../api/generated/agents/agents';
 import { useGetLineageHealth } from '../../api/generated/lineage/lineage';
 import { useProjectId } from '../../app/context';
 import { DataTable } from '../../components/data/DataTable';
+import { InlineMetric } from '../../components/data/InlineMetric';
 import { QueryState } from '../../components/feedback/QueryState';
 import { Page } from '../../components/layout/Page';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -68,21 +69,30 @@ export function AgentsPage() {
             <QueryState query={health} loading={<Skeleton className="m-4 h-20" />}>
               {(value) => (
                 <div className="grid grid-cols-2 gap-3 p-4 text-xs md:grid-cols-4">
-                  <Metric label={t.agent.tasks} value={formatNumber(value.tasks)} />
-                  <Metric label={t.agent.unresolved} value={formatNumber(value.unresolved)} />
-                  <Metric label={t.agent.openTasks} value={formatNumber(value.open_tasks)} />
-                  <Metric label={t.agent.instances} value={formatNumber(value.agent_instances)} />
-                  <Metric label={t.agent.assignments} value={formatNumber(value.assignments)} />
-                  <Metric
+                  <InlineMetric label={t.agent.tasks} value={formatNumber(value.tasks)} />
+                  <InlineMetric label={t.agent.unresolved} value={formatNumber(value.unresolved)} />
+                  <InlineMetric label={t.agent.openTasks} value={formatNumber(value.open_tasks)} />
+                  <InlineMetric
+                    label={t.agent.instances}
+                    value={formatNumber(value.agent_instances)}
+                  />
+                  <InlineMetric
+                    label={t.agent.assignments}
+                    value={formatNumber(value.assignments)}
+                  />
+                  <InlineMetric
                     label={t.agent.unresolvedAssignments}
                     value={formatNumber(value.unresolved_assignments)}
                   />
-                  <Metric label={t.agent.annotations} value={formatNumber(value.annotations)} />
-                  <Metric
+                  <InlineMetric
+                    label={t.agent.annotations}
+                    value={formatNumber(value.annotations)}
+                  />
+                  <InlineMetric
                     label={t.agent.averageResolution}
                     value={`${(value.average_resolution_micros / 1000).toFixed(2)} ms`}
                   />
-                  <Metric
+                  <InlineMetric
                     label={t.agent.p95Resolution}
                     value={`${(value.p95_resolution_micros / 1000).toFixed(2)} ms`}
                   />
@@ -179,14 +189,5 @@ export function AgentsPage() {
         </div>
       </div>
     </Page>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col gap-0.5 rounded bg-sunken px-2 py-1.5">
-      <span className="text-[10px] uppercase tracking-wide text-faint">{label}</span>
-      <span className="font-mono text-sm">{value}</span>
-    </div>
   );
 }

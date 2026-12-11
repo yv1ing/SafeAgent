@@ -105,8 +105,14 @@ func TestCatalogAuthAndCompatibility(t *testing.T) {
 	if !deepseekMessages.Compat.IgnoreTopK || !deepseekMessages.Compat.NoCustomToolType {
 		t.Fatalf("deepseek messages compat: %+v", deepseekMessages.Compat)
 	}
-	if aliased := deepseekMessages.ApplyAlias("claude-sonnet-4"); aliased != "deepseek-chat" {
+	if aliased := deepseekMessages.ApplyAlias("claude-sonnet-4"); aliased != "deepseek-flash" {
 		t.Fatalf("alias: %s", aliased)
+	}
+	if aliased := deepseekMessages.ApplyAlias("claude-opus-4"); aliased != "deepseek-v4-pro" {
+		t.Fatalf("alias: %s", aliased)
+	}
+	if deepseekMessages.Capability.CacheControl {
+		t.Fatal("deepseek ignores cache_control")
 	}
 
 	qwen := endpoint(t, "qwen", model.Chat)

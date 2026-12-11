@@ -36,10 +36,10 @@ var Detectors = []Detector{
 	{ID: "jwt", Label: "JWT", Pattern: `eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, Default: true, Secret: true},
 	{ID: "pem_private_key", Label: "PRIVATE_KEY", Pattern: `-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9+/=\r\n]*)`, Default: true, Secret: true},
 	{ID: "bearer_token", Label: "BEARER_TOKEN", Pattern: `(?i)\bbearer\s+([A-Za-z0-9._~+/-]{16,}=*)`, Default: true, Secret: true, Group: 1},
-	{ID: "ipv4", Label: "IP_ADDRESS", Pattern: `(?:[0-9]{1,3}\.){3}[0-9]{1,3}`, Validate: validIPv4},
-	{ID: "ipv6", Label: "IP_ADDRESS", Pattern: `(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}`, Validate: validIPv6},
-	{ID: "credential_assignment", Label: "CREDENTIAL", Pattern: `(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|password|passwd|auth[_-]?token)["']?\s*[:=]\s*["']?(` + credentialValue + `{12,})`, Secret: true, Group: 1},
-	{ID: "high_entropy_token", Label: "SECRET", Pattern: `[A-Za-z0-9+/_-]{32,512}={0,2}`, Secret: true, Validate: highEntropy},
+	{ID: "ipv4", Label: "IP_ADDRESS", Pattern: `(?:[0-9]{1,3}\.){3}[0-9]{1,3}`, Default: true, Validate: validIPv4},
+	{ID: "ipv6", Label: "IP_ADDRESS", Pattern: `(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}`, Default: true, Validate: validIPv6},
+	{ID: "credential_assignment", Label: "CREDENTIAL", Pattern: `(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|password|passwd|auth[_-]?token)["']?\s*[:=]\s*["']?(` + credentialValue + `{12,})`, Default: true, Secret: true, Group: 1},
+	{ID: "high_entropy_token", Label: "SECRET", Pattern: `[A-Za-z0-9+/_-]{32,512}={0,2}`, Default: true, Secret: true, Validate: highEntropy},
 }
 
 func lookupDetector(id string) (Detector, bool) {
@@ -66,31 +66,64 @@ func wholeToken(text string, start, end int) bool {
 	return bounded(text, start, end, wordBytes+"-")
 }
 
-// highEntropy accepts a whole token that mixes letters and digits and whose characters carry at
-// least minimumEntropy bits each, which separates random credentials from identifiers and words.
+// highEntropy accepts a whole token whose characters carry enough entropy to be a credential. Mixed
+// case with digits is the classic shape. A single-case token is accepted only when it is a long hex
+// or base32 string: those alphabets have no case to mix, and a lowercase hex key is one of the most
+// common shapes in logs. Short identifiers and slugs stay below the thresholds.
 func highEntropy(text string, start, end int) bool {
-	const minimumEntropy = 4.0
 	if !bounded(text, start, end, wordBytes+"+/-") {
 		return false
 	}
 	token := text[start:end]
-	var letters, numbers bool
+	var upper, lower, numbers bool
 	counts := map[byte]int{}
 	for index := 0; index < len(token); index++ {
 		character := token[index]
 		counts[character]++
-		letters = letters || unicode.IsLetter(rune(character))
-		numbers = numbers || isDigit(character)
-	}
-	if !letters || !numbers {
-		return false
+		switch {
+		case character >= 'A' && character <= 'Z':
+			upper = true
+		case character >= 'a' && character <= 'z':
+			lower = true
+		case isDigit(character):
+			numbers = true
+		}
 	}
 	entropy := 0.0
 	for _, count := range counts {
 		probability := float64(count) / float64(len(token))
 		entropy -= probability * math.Log2(probability)
 	}
-	return entropy >= minimumEntropy
+	if upper && lower && numbers {
+		return entropy >= 4.0
+	}
+	switch {
+	case isHexToken(token):
+		return len(token) >= 48 && entropy >= 3.0
+	case isBase32Token(token):
+		return len(token) >= 32 && entropy >= 3.0
+	}
+	return false
+}
+
+func isHexToken(token string) bool {
+	for index := 0; index < len(token); index++ {
+		character := token[index]
+		if !isDigit(character) && (character < 'a' || character > 'f') && (character < 'A' || character > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func isBase32Token(token string) bool {
+	for index := 0; index < len(token); index++ {
+		character := token[index]
+		if (character < 'A' || character > 'Z') && (character < '2' || character > '7') {
+			return false
+		}
+	}
+	return true
 }
 
 func bounded(text string, start, end int, class string) bool {

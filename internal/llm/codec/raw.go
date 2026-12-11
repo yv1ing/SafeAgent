@@ -53,3 +53,18 @@ func nativeRaw(kind model.Format, entry map[string]any) *model.Raw {
 func RawObject(raw *model.Raw, target model.Format) map[string]any {
 	return model.Object(raw.For(target)["native"])
 }
+
+// RawObjectCopy returns an independent copy of the native object. A caller that adds or rewrites a
+// field (a generated id, a status) must not mutate the stored raw form, or a replay of the same item
+// towards its source format would carry the rewritten value.
+func RawObjectCopy(raw *model.Raw, target model.Format) map[string]any {
+	original := RawObject(raw, target)
+	if original == nil {
+		return map[string]any{}
+	}
+	payload, err := json.Marshal(original)
+	if err != nil {
+		return map[string]any{}
+	}
+	return model.Object(payload)
+}

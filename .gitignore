@@ -4,23 +4,22 @@
 !/config.example.toml
 .env
 .env.*
+/signing.pem
+/signing.pub
 
-# Build output and caches
+# Build output, caches and coverage
 /build/
 /web/dist/
+/.cache/
 node_modules/
 *.tsbuildinfo
 *.log
-
-# Coverage reports
 coverage/
 coverage.out
 *.coverprofile
 
-# Local compose state
+# Local runtime state
 /postgres_data/
-
-# Acceptance lab state
 /testenv/runtime/
 
 # Python bytecode from local tooling
@@ -31,6 +30,3 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
-
-# Local build caches (unused by the project itself)
-/.cache/

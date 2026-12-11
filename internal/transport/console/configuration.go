@@ -6,8 +6,9 @@ import (
 )
 
 type impactInput struct {
-	ChannelID string `query:"channel_id" json:"-"`
-	ModelID   string `query:"model_id" json:"-"`
+	ChannelID  string `query:"channel_id" json:"-"`
+	ModelID    string `query:"model_id" json:"-"`
+	ProviderID string `query:"provider_id" json:"-"`
 }
 
 type ConfigurationWarningView struct {
@@ -99,6 +100,13 @@ func (console *Console) registerConfiguration() {
 		}
 		if modelID := ctx.Query("model_id"); modelID != "" {
 			impact, err := console.Control.ModelImpact(ctx.Request.Context(), identity.actor(), modelID)
+			if err != nil {
+				return nil, err
+			}
+			return impactView(impact), nil
+		}
+		if providerID := ctx.Query("provider_id"); providerID != "" {
+			impact, err := console.Control.ProviderImpact(ctx.Request.Context(), identity.actor(), providerID)
 			if err != nil {
 				return nil, err
 			}

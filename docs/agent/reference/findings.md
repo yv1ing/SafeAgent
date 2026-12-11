@@ -44,6 +44,14 @@ Catalogue version: `2026.11.4`; invariant version: `2026.11.4`; taxonomy version
 | I9 | `capability_escalation` | high |
 | I10 | `unattributed_action` | medium |
 
+## Detectors
+
+| ID | Version |
+| --- | --- |
+| `content` | 2.0.0 |
+| `flow` | 2.0.0 |
+| `schema` | 2.0.0 |
+
 ## Taxonomy
 
 ### Sources

@@ -10,7 +10,7 @@ import (
 
 // RuleVersion identifies the deterministic rules that produced a resolution. A projection records
 // it so a later re-read can explain why an assignment changed.
-const RuleVersion = "lineage/v1"
+const RuleVersion = "lineage"
 
 type ID = string
 

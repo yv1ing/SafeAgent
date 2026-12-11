@@ -2,7 +2,7 @@ import { Plus, Route as RouteIcon, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useListChannelOptions } from '../../api/generated/channel-options/channel-options';
 import type { ConsoleRouteView } from '../../api/generated/models';
-import { useProject } from '../../app/context';
+import { useProject, useProjectPermissions } from '../../app/context';
 import { DataTable, TableSkeleton } from '../../components/data/DataTable';
 import { FilterBar } from '../../components/data/FilterBar';
 import { EnabledBadge } from '../../components/feedback/Badges';
@@ -26,7 +26,7 @@ function routeDegraded(route: ConsoleRouteView) {
   );
 }
 
-function RouteEnabledToggle({ route }: { route: ConsoleRouteView }) {
+function RouteEnabledToggle({ route, disabled }: { route: ConsoleRouteView; disabled: boolean }) {
   const { t } = useLocale();
   const projectId = useProject().projectId;
   const toggle = useToggleRoute(projectId);
@@ -34,6 +34,7 @@ function RouteEnabledToggle({ route }: { route: ConsoleRouteView }) {
     <Switch
       aria-label={`${route.name}: ${route.enabled ? t.common.enabled : t.common.disabled}`}
       checked={route.enabled ?? false}
+      disabled={disabled}
       onCheckedChange={(enabled) => toggle.mutate({ route, enabled })}
     />
   );
@@ -42,6 +43,7 @@ function RouteEnabledToggle({ route }: { route: ConsoleRouteView }) {
 export function RoutesPage() {
   const { t } = useLocale();
   const project = useProject();
+  const { canConfigure } = useProjectPermissions();
   const projectId = project.projectId;
   const [includeDeleted, setShowDeleted] = useState(false);
   const [search, setSearch] = useState('');
@@ -88,16 +90,18 @@ export function RoutesPage() {
         title={t.routes.title}
         description={t.routes.description}
         actions={
-          <>
-            <Button onClick={() => setCreatingFromModels(true)}>
-              <Sparkles aria-hidden />
-              {t.routes.fromModels}
-            </Button>
-            <Button variant="primary" onClick={() => setEditing('new')}>
-              <Plus aria-hidden />
-              {t.routes.add}
-            </Button>
-          </>
+          canConfigure && (
+            <>
+              <Button onClick={() => setCreatingFromModels(true)}>
+                <Sparkles aria-hidden />
+                {t.routes.fromModels}
+              </Button>
+              <Button variant="primary" onClick={() => setEditing('new')}>
+                <Plus aria-hidden />
+                {t.routes.add}
+              </Button>
+            </>
+          )
         }
       />
       <Card>
@@ -230,43 +234,47 @@ export function RoutesPage() {
                     route.deleted_at ? (
                       <span className="text-xs text-faint">—</span>
                     ) : (
-                      <RouteEnabledToggle route={route} />
+                      <RouteEnabledToggle route={route} disabled={!canConfigure} />
                     ),
                 },
-                {
-                  key: 'actions',
-                  header: t.common.actions,
-                  align: 'right',
-                  cell: (route) => (
-                    <div className="flex justify-end gap-1">
-                      {route.deleted_at ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          loading={mutations.restore.isPending}
-                          onClick={() => mutations.restore.mutate(route.id)}
-                        >
-                          {t.common.restore}
-                        </Button>
-                      ) : (
-                        <>
-                          <Button size="sm" variant="ghost" onClick={() => setEditing(route)}>
-                            {t.common.edit}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-danger"
-                            onClick={() => setDeleting(route)}
-                          >
-                            <Trash2 aria-hidden />
-                            {t.common.delete}
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  ),
-                },
+                ...(canConfigure
+                  ? [
+                      {
+                        key: 'actions',
+                        header: t.common.actions,
+                        align: 'right' as const,
+                        cell: (route: ConsoleRouteView) => (
+                          <div className="flex justify-end gap-1">
+                            {route.deleted_at ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={mutations.restore.isPending}
+                                onClick={() => mutations.restore.mutate(route.id)}
+                              >
+                                {t.common.restore}
+                              </Button>
+                            ) : (
+                              <>
+                                <Button size="sm" variant="ghost" onClick={() => setEditing(route)}>
+                                  {t.common.edit}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-danger"
+                                  onClick={() => setDeleting(route)}
+                                >
+                                  <Trash2 aria-hidden />
+                                  {t.common.delete}
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        ),
+                      },
+                    ]
+                  : []),
               ]}
             />
           )}

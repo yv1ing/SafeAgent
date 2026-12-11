@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -255,7 +256,7 @@ func (store *Store) contentText(ctx context.Context, db bun.IDB, projectID, cont
 	}
 	content := object.Bytes
 	if object.Encrypted {
-		plain, err := secure.OpenContext(store.Secret, string(object.Bytes), []byte("content-object:"+projectID+":"+row.ObjectHash))
+		plain, err := secure.OpenContext(store.EncryptionKey, string(object.Bytes), []byte("content-object:"+projectID+":"+row.ObjectHash))
 		if err != nil {
 			return nil, "", err
 		}
@@ -277,19 +278,24 @@ func (store *Store) ContentTexts(ctx context.Context, projectID string, contentI
 		Bytes      []byte `bun:"bytes"`
 		Encrypted  bool   `bun:"encrypted"`
 	}{}
+	decrypted := map[string][]byte{}
 	if err := store.DB.NewRaw(`SELECT r.id, r.object_hash, o.bytes, o.encrypted
 		FROM content_refs r JOIN content_objects o ON o.project_id = r.project_id AND o.hash = r.object_hash
 		WHERE r.project_id = ? AND r.id IN (?)`, projectID, bun.In(contentIDs)).Scan(ctx, &rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		content := row.Bytes
-		if row.Encrypted {
-			plain, err := secure.OpenContext(store.Secret, string(row.Bytes), []byte("content-object:"+projectID+":"+row.ObjectHash))
-			if err != nil {
-				return nil, err
+		content, found := decrypted[row.ObjectHash]
+		if !found {
+			content = row.Bytes
+			if row.Encrypted {
+				plain, err := secure.OpenContext(store.EncryptionKey, string(row.Bytes), []byte("content-object:"+projectID+":"+row.ObjectHash))
+				if err != nil {
+					return nil, err
+				}
+				content = plain
 			}
-			content = plain
+			decrypted[row.ObjectHash] = content
 		}
 		contents[row.ID] = content
 	}
@@ -362,10 +368,6 @@ func (store *Store) ApprovalsOfTask(ctx context.Context, projectID, taskID strin
 	return rows, nil
 }
 
-func (store *Store) CheckpointsOfInstance(ctx context.Context, instanceID string) ([]entity.Checkpoint, error) {
-	return checkpointsOfInstance(ctx, store.DB, instanceID)
-}
-
 func checkpointsOfInstance(ctx context.Context, db bun.IDB, instanceID string) ([]entity.Checkpoint, error) {
 	rows := []entity.Checkpoint{}
 	if err := db.NewSelect().Model(&rows).Where("instance_id = ?", instanceID).Order("to_seq ASC").Scan(ctx); err != nil {
@@ -399,6 +401,9 @@ func (store *Store) verifyInstance(ctx context.Context, db bun.IDB, projectID, i
 	if events[0].Seq != 1 {
 		return ledger.ChainReport{Status: ledger.StatusIncomplete, Events: int64(len(events)), Error: "pruned_range"}, nil
 	}
+	if chain := ledger.VerifyChain(events); chain.Status != ledger.StatusVerified {
+		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "chain:" + chain.Error}, nil
+	}
 	checkpoints, err := checkpointsOfInstance(ctx, db, instanceID)
 	if err != nil {
 		return ledger.ChainReport{Status: ledger.StatusUnavailable, Events: int64(len(events)), Error: "checkpoints_unavailable"}, err
@@ -406,7 +411,7 @@ func (store *Store) verifyInstance(ctx context.Context, db bun.IDB, projectID, i
 	if len(checkpoints) == 0 {
 		return ledger.ChainReport{Status: ledger.StatusIncomplete, Events: int64(len(events)), Error: "checkpoint_missing"}, nil
 	}
-	verification := evidence.VerifyCheckpoints(events, evidenceCheckpoints(checkpoints), store.Secret)
+	verification := evidence.VerifyCheckpoints(events, evidenceCheckpoints(checkpoints), store.Signer.Public())
 	if !verification.Valid {
 		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: verification.Failures[0]}, nil
 	}
@@ -421,9 +426,13 @@ func evidenceCheckpoints(checkpoints []entity.Checkpoint) []evidence.Checkpoint 
 	converted := make([]evidence.Checkpoint, 0, len(checkpoints))
 	for _, checkpoint := range checkpoints {
 		converted = append(converted, evidence.Checkpoint{
-			ID: checkpoint.ID, InstanceID: checkpoint.InstanceID, FromSeq: checkpoint.FromSeq,
-			ToSeq: checkpoint.ToSeq, MerkleRoot: checkpoint.MerkleRoot, Signature: checkpoint.Signature,
-			PrevHash: checkpoint.PrevHash, CreatedAt: checkpoint.CreatedAt,
+			ID: checkpoint.ID, ProjectID: checkpoint.ProjectID, Scope: evidence.ScopeInstance,
+			TaskID: checkpoint.TaskID, InstanceID: checkpoint.InstanceID,
+			FromSeq: checkpoint.FromSeq, ToSeq: checkpoint.ToSeq, EventCount: checkpoint.EventCount,
+			HeadHash: checkpoint.HeadHash, MerkleRoot: checkpoint.MerkleRoot,
+			MerkleAlgorithm: checkpoint.MerkleAlgorithm, PrevCheckpointHash: checkpoint.PrevCheckpointHash,
+			KeyID: checkpoint.KeyID, Algorithm: checkpoint.Algorithm,
+			Signature: checkpoint.Signature, Final: checkpoint.Final, CreatedAt: checkpoint.CreatedAt,
 		})
 	}
 	return converted
@@ -544,8 +553,122 @@ func (store *Store) RebuildTask(ctx context.Context, projectID, taskID string) e
 				return err
 			}
 		}
+		if err := rebuildTurns(ctx, tx, projectID, taskID); err != nil {
+			return err
+		}
+		if err := pruneFingerprints(ctx, tx, projectID); err != nil {
+			return err
+		}
 		return updateTask(ctx, tx, taskID)
 	})
+}
+
+// rebuildTurns recomputes the turn projection from the event log. A rebuild must reproduce the same
+// ordinals, duplicate counts and closed states an incremental append produced, otherwise a repaired
+// task would disagree with a task that was never rebuilt. Turn rows are replaced wholesale: the event
+// log is the only source, and no other table references a turn by id.
+func rebuildTurns(ctx context.Context, tx bun.Tx, projectID, taskID string) error {
+	rows := []struct {
+		TurnID     string          `bun:"turn_id"`
+		InstanceID string          `bun:"instance_id"`
+		OccurredAt time.Time       `bun:"occurred_at"`
+		Kind       string          `bun:"kind"`
+		Payload    json.RawMessage `bun:"payload"`
+	}{}
+	if err := tx.NewRaw(`SELECT turn_id, instance_id, occurred_at, kind, payload
+		FROM agent_events WHERE project_id = ? AND task_id = ? AND turn_id <> ''
+		ORDER BY occurred_at ASC, seq ASC`, projectID, taskID).Scan(ctx, &rows); err != nil {
+		return err
+	}
+	type turnRow struct {
+		ordinal    int64
+		startedAt  time.Time
+		endedAt    *time.Time
+		goal       string
+		instanceID string
+		duplicates int64
+		open       bool
+	}
+	turns := map[string]*turnRow{}
+	order := []string{}
+	for _, row := range rows {
+		entry, found := turns[row.TurnID]
+		if !found {
+			entry = &turnRow{startedAt: row.OccurredAt, instanceID: row.InstanceID, open: true}
+			turns[row.TurnID] = entry
+			order = append(order, row.TurnID)
+		}
+		switch ledger.Kind(row.Kind) {
+		case ledger.KindTurnStarted:
+			var payload ledger.TurnStarted
+			if err := json.Unmarshal(row.Payload, &payload); err != nil {
+				return err
+			}
+			entry.goal, entry.ordinal = payload.Goal, payload.Ordinal
+			if !payload.StartedAt.IsZero() {
+				entry.startedAt = payload.StartedAt
+			}
+		case ledger.KindTurnEnded, ledger.KindTaskEnded:
+			at := row.OccurredAt
+			entry.endedAt, entry.open = &at, false
+		case ledger.KindLineageResolved:
+			var payload ledger.LineageResolved
+			if err := json.Unmarshal(row.Payload, &payload); err != nil {
+				return err
+			}
+			if payload.Duplicate {
+				entry.duplicates++
+			}
+		}
+	}
+	maxOrdinal := int64(0)
+	for _, id := range order {
+		if turns[id].ordinal > maxOrdinal {
+			maxOrdinal = turns[id].ordinal
+		}
+	}
+	used := map[int64]bool{}
+	for _, id := range order {
+		entry := turns[id]
+		if entry.ordinal <= 0 || used[entry.ordinal] {
+			maxOrdinal++
+			entry.ordinal = maxOrdinal
+		}
+		used[entry.ordinal] = true
+		if entry.ordinal > maxOrdinal {
+			maxOrdinal = entry.ordinal
+		}
+	}
+	if _, err := tx.NewDelete().Model((*entity.Turn)(nil)).Where("project_id = ? AND task_id = ?", projectID, taskID).Exec(ctx); err != nil {
+		return err
+	}
+	for _, id := range order {
+		entry := turns[id]
+		stateValue := "open"
+		if !entry.open {
+			stateValue = "ended"
+		}
+		turn := &entity.Turn{
+			ID: id, TaskID: taskID, ProjectID: projectID, InstanceID: entry.instanceID,
+			Ordinal: entry.ordinal, State: stateValue, Goal: entry.goal, DuplicateCount: entry.duplicates,
+			StartedAt: entry.startedAt, EndedAt: entry.endedAt,
+		}
+		if _, err := tx.NewInsert().Model(turn).Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pruneFingerprints removes content-index rows whose call no longer exists. The fingerprints are
+// keyed digests of request items, which the ledger does not retain as text, so a rebuild cannot
+// recompute them; it guarantees only that an orphan row cannot survive and shadow a real candidate.
+func pruneFingerprints(ctx context.Context, tx bun.Tx, projectID string) error {
+	_, err := tx.NewDelete().Model((*entity.CallFingerprint)(nil)).
+		Where("project_id = ? AND call_id NOT IN (SELECT id FROM model_calls WHERE project_id = ?)",
+			projectID, projectID).
+		Exec(ctx)
+	return err
 }
 
 func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string) (evidence.Bundle, error) {
@@ -559,7 +682,6 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 			return err
 		}
 		allEvents := []ledger.Event{}
-		allContent := []evidence.ContentRef{}
 		allCheckpoints := []evidence.Checkpoint{}
 		for _, instance := range instances {
 			events, err := instanceEvents(ctx, tx, projectID, instance.ID)
@@ -573,34 +695,9 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 			}
 			allCheckpoints = append(allCheckpoints, evidenceCheckpoints(checkpoints)...)
 		}
-		rows := []entity.ContentRef{}
-		contentQuery := tx.NewSelect().Model(&rows).Order("created_at ASC", "id ASC")
-		if referenced := evidence.ReferencedContent(allEvents); len(referenced) > 0 {
-			contentQuery = contentQuery.Where("project_id = ? AND (task_id = ? OR id IN (?))", projectID, taskID, bun.In(referenced))
-		} else {
-			contentQuery = contentQuery.Where("project_id = ? AND task_id = ?", projectID, taskID)
-		}
-		if err := contentQuery.Scan(ctx); err != nil {
+		allContent, err := store.evidenceContent(ctx, tx, projectID, taskID, allEvents)
+		if err != nil {
 			return err
-		}
-		for _, reference := range rows {
-			if reference.Assurance == "opaque" {
-				allContent = append(allContent, evidence.ContentRef{
-					ID: reference.ID, ObjectHash: reference.ObjectHash, MediaType: reference.MediaType,
-					Integrity: reference.Integrity, Confidentiality: reference.Confidentiality,
-					Assurance: reference.Assurance,
-				})
-				continue
-			}
-			content, _, err := store.contentText(ctx, tx, projectID, reference.ID)
-			if err != nil {
-				return err
-			}
-			allContent = append(allContent, evidence.ContentRef{
-				ID: reference.ID, ObjectHash: reference.ObjectHash, MediaType: reference.MediaType,
-				Content: content, Integrity: reference.Integrity, Confidentiality: reference.Confidentiality,
-				Assurance: reference.Assurance,
-			})
 		}
 		edges, err := store.lineageEdgesOfTask(ctx, tx, projectID, taskID)
 		if err != nil {
@@ -608,15 +705,13 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 		}
 		sort.Slice(allCheckpoints, func(left, right int) bool { return allCheckpoints[left].ToSeq < allCheckpoints[right].ToSeq })
 		states := make([]*state.State, 0, len(instances))
+		instanceIDs := make([]string, 0, len(instances))
 		for _, instance := range instances {
 			value, err := store.instanceState(ctx, tx, projectID, instance.ID)
 			if err != nil {
 				return err
 			}
 			states = append(states, value)
-		}
-		instanceIDs := make([]string, 0, len(instances))
-		for _, instance := range instances {
 			instanceIDs = append(instanceIDs, instance.ID)
 		}
 		taskEvents, err := authorityEvents(ctx, tx, projectID, taskID)
@@ -627,7 +722,6 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 		if err != nil {
 			return err
 		}
-		taskCheckpoints := evidenceTaskCheckpoints(taskCheckpointRows)
 		var taskAuthority *authority.State
 		if len(taskEvents) > 0 {
 			taskAuthority, err = taskAuthorityState(ctx, tx, projectID, taskID)
@@ -641,10 +735,59 @@ func (store *Store) EvidenceBundle(ctx context.Context, projectID, taskID string
 		} else if active != nil {
 			policy = evidence.Policy{Version: active.Version, Hash: active.Hash, Rules: active.Document}
 		}
-		bundle = evidence.Build(taskID, instanceIDs, allEvents, allContent, edges, states, allCheckpoints, taskEvents, taskCheckpoints, taskAuthority, policy, store.Secret)
-		return nil
+		bundle, err = evidence.Build(evidence.Bundle{
+			TaskID: taskID, ProjectID: projectID, InstanceIDs: instanceIDs,
+			Events: allEvents, Content: allContent, Edges: edges, States: states,
+			Checkpoints: allCheckpoints, TaskEvents: taskEvents,
+			TaskCheckpoints: evidenceTaskCheckpoints(taskCheckpointRows),
+			Authority:       taskAuthority, Policy: policy,
+		}, store.Signer)
+		return err
 	})
 	return bundle, err
+}
+
+// evidenceContent decrypts every content reference the bundle needs in one query. Sealing is bound
+// to the object, so several references to the same bytes decrypt once and are then copied.
+func (store *Store) evidenceContent(ctx context.Context, db bun.IDB, projectID, taskID string, events []ledger.Event) ([]evidence.ContentRef, error) {
+	rows := []entity.ContentRef{}
+	query := db.NewSelect().Model(&rows).Order("created_at ASC", "id ASC")
+	if referenced := evidence.ReferencedContent(events); len(referenced) > 0 {
+		query = query.Where("project_id = ? AND (task_id = ? OR id IN (?))", projectID, taskID, bun.In(referenced))
+	} else {
+		query = query.Where("project_id = ? AND task_id = ?", projectID, taskID)
+	}
+	if err := query.Scan(ctx); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.Assurance != "opaque" {
+			ids = append(ids, row.ID)
+		}
+	}
+	texts, err := store.ContentTexts(ctx, projectID, ids)
+	if err != nil {
+		return nil, err
+	}
+	content := make([]evidence.ContentRef, 0, len(rows))
+	for _, row := range rows {
+		reference := evidence.ContentRef{
+			ID: row.ID, ObjectHash: row.ObjectHash, MediaType: row.MediaType,
+			Integrity: row.Integrity, Confidentiality: row.Confidentiality,
+			Provenance: row.Provenance, Taint: row.Taint,
+			Assurance: row.Assurance,
+		}
+		if row.Assurance != "opaque" {
+			bytes, found := texts[row.ID]
+			if !found || bytes == nil {
+				return nil, fmt.Errorf("content reference %s has no stored bytes", row.ID)
+			}
+			reference.Content = bytes
+		}
+		content = append(content, reference)
+	}
+	return content, nil
 }
 
 func (store *Store) Approval(ctx context.Context, projectID, taskID, approvalID string) (entity.Approval, bool, error) {

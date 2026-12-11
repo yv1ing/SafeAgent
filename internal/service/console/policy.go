@@ -26,13 +26,15 @@ func NewPolicyService(store *repository.Store) *PolicyService {
 }
 
 type PolicyVersion struct {
-	ID        string
-	Version   int64
-	Document  policy.Document
-	Hash      string
-	Note      string
-	CreatedBy string
-	CreatedAt time.Time
+	ID         string
+	Version    int64
+	Document   policy.Document
+	Hash       string
+	Note       string
+	CreatedBy  string
+	ApprovalID string
+	State      string
+	CreatedAt  time.Time
 }
 
 func (service *PolicyService) List(ctx context.Context, actor access.Actor, projectID string) ([]PolicyVersion, error) {
@@ -64,24 +66,21 @@ func (service *PolicyService) Active(ctx context.Context, actor access.Actor, pr
 	}
 	if row == nil {
 		document := policy.DefaultDocument()
-		return PolicyVersion{Version: 0, Document: document, Hash: document.Hash()}, nil
+		return PolicyVersion{Version: 0, Document: document, Hash: document.Hash(), State: "active"}, nil
 	}
 	return decode(row)
 }
 
-// Save compiles and activates a new version. Policy editing is administrator-only; members can read
-// the active document and its history.
+// Save proposes a new policy version. An administrator submits it; an approver activates it from the
+// project approval queue, and the submitter cannot decide their own request.
 func (service *PolicyService) Save(ctx context.Context, actor access.Actor, projectID string, document policy.Document, note string) (PolicyVersion, error) {
-	if err := actor.RequireProject(ctx, service.projects, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.projects, projectID, access.Admin); err != nil {
 		return PolicyVersion{}, err
 	}
-	if err := actor.RequireAdmin(); err != nil {
-		return PolicyVersion{}, err
-	}
-	return service.save(ctx, actor, projectID, document, note)
+	return service.propose(ctx, actor, projectID, document, note)
 }
 
-func (service *PolicyService) save(ctx context.Context, actor access.Actor, projectID string, document policy.Document, note string) (PolicyVersion, error) {
+func (service *PolicyService) propose(ctx context.Context, actor access.Actor, projectID string, document policy.Document, note string) (PolicyVersion, error) {
 	compiled, err := policy.Compile(document)
 	if err != nil {
 		return PolicyVersion{}, access.Invalid("invalid_policy")
@@ -90,11 +89,16 @@ func (service *PolicyService) save(ctx context.Context, actor access.Actor, proj
 	if err != nil {
 		return PolicyVersion{}, err
 	}
-	row := &entity.PolicyVersion{
-		ID: "pol_" + secure.Random(12), ProjectID: projectID,
-		Document: encoded, Hash: compiled.Hash(), Note: note, CreatedBy: actor.UserID, CreatedAt: time.Now().UTC(),
+	now := time.Now().UTC()
+	approval := &entity.Approval{
+		ID: "apr_" + secure.Random(12), ProjectID: projectID, InvocationHash: compiled.Hash(),
+		State: "pending", RequestedBy: actor.UserID, CreatedAt: now, UpdatedAt: now,
 	}
-	version, err := service.store.SavePolicyVersion(ctx, row)
+	row := &entity.PolicyVersion{
+		ID: "pol_" + secure.Random(12), ProjectID: projectID, Document: encoded, Hash: compiled.Hash(),
+		Note: note, CreatedBy: actor.UserID, ApprovalID: approval.ID, State: "pending", CreatedAt: now,
+	}
+	version, err := service.store.SavePendingPolicy(ctx, approval, row)
 	if err != nil {
 		return PolicyVersion{}, access.Translate(err)
 	}
@@ -102,12 +106,9 @@ func (service *PolicyService) save(ctx context.Context, actor access.Actor, proj
 	return decode(row)
 }
 
-// Rollback saves an older document as a new version. History is never rewritten.
+// Rollback proposes an older document as a new pending version. History is never rewritten.
 func (service *PolicyService) Rollback(ctx context.Context, actor access.Actor, projectID string, version int64) (PolicyVersion, error) {
-	if err := actor.RequireProject(ctx, service.projects, projectID); err != nil {
-		return PolicyVersion{}, err
-	}
-	if err := actor.RequireAdmin(); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.projects, projectID, access.Admin); err != nil {
 		return PolicyVersion{}, err
 	}
 	row, err := service.store.PolicyVersion(ctx, projectID, version)
@@ -118,14 +119,11 @@ func (service *PolicyService) Rollback(ctx context.Context, actor access.Actor, 
 	if err != nil {
 		return PolicyVersion{}, err
 	}
-	return service.save(ctx, actor, projectID, previous.Document, fmt.Sprintf("restore version %d", version))
+	return service.propose(ctx, actor, projectID, previous.Document, fmt.Sprintf("restore version %d", version))
 }
 
 func (service *PolicyService) Validate(ctx context.Context, actor access.Actor, projectID string, document policy.Document) error {
-	if err := actor.RequireProject(ctx, service.projects, projectID); err != nil {
-		return err
-	}
-	if err := actor.RequireAdmin(); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.projects, projectID, access.Admin); err != nil {
 		return err
 	}
 	if _, err := policy.Compile(document); err != nil {
@@ -141,7 +139,8 @@ func decode(row *entity.PolicyVersion) (PolicyVersion, error) {
 	}
 	return PolicyVersion{
 		ID: row.ID, Version: row.Version, Document: document, Hash: row.Hash,
-		Note: row.Note, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt,
+		Note: row.Note, CreatedBy: row.CreatedBy, ApprovalID: row.ApprovalID,
+		State: row.State, CreatedAt: row.CreatedAt,
 	}, nil
 }
 
@@ -156,10 +155,7 @@ type PolicyTestResult struct {
 // Test compiles a document, runs the deterministic detector set over the supplied observation and
 // evaluates every rule against it. It stores nothing.
 func (service *PolicyService) Test(ctx context.Context, actor access.Actor, projectID string, document policy.Document, trace *observation.Trace) (*PolicyTestResult, error) {
-	if err := actor.RequireProject(ctx, service.projects, projectID); err != nil {
-		return nil, err
-	}
-	if err := actor.RequireAdmin(); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.projects, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	compiled, err := policy.Compile(document)

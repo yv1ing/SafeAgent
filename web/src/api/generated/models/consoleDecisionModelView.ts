@@ -18,5 +18,4 @@ export interface ConsoleDecisionModelView {
   model: string;
   timeout_seconds: number;
   updated_at: string;
-  use_raw: boolean;
 }

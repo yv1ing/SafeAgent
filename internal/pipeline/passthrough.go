@@ -58,7 +58,13 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 	if failure != nil {
 		return nil, pipeline.endAuxiliary(ctx, auxiliary, failure)
 	}
+	// The auxiliary path uses the same candidate order, breaker and key pool as a completion: a dead
+	// channel or an exhausted key must fail over instead of ending the request.
+	var last *model.Error
 	for _, candidate := range pipeline.selector.Plan(plan.targets, plan.available.keys, "", string(input.Kind)) {
+		if ctx.Err() != nil {
+			return nil, pipeline.endAuxiliary(ctx, auxiliary, cancelled())
+		}
 		endpoint, found := plan.endpoints[endpointKey(candidate.Target.ChannelID, candidate.Target.ModelID, model.Format(candidate.Target.Format))]
 		if !found {
 			continue
@@ -67,23 +73,50 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 		if !ok || len(candidate.Keys) == 0 {
 			continue
 		}
-		attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate)
+		admission, admitted := pipeline.selector.Admit(candidate)
+		if !admitted {
+			continue
+		}
 		forwarded, err := rewriteAuxiliaryModel(body, candidate.Target.UpstreamModel)
 		if err != nil {
-			auxiliary.recorder.AttemptExecuted(attemptAction, "prepare_failed")
+			pipeline.selector.RecordNeutral(admission)
+			auxiliary.recorder.AttemptExecuted(recordAuxiliaryTarget(auxiliary.recorder, candidate, 1), "prepare_failed")
 			return nil, pipeline.endAuxiliary(ctx, auxiliary, internal("invalid_request_body", "The auxiliary request could not be prepared."))
 		}
-		payload, failure := pipeline.forwardAuxiliary(ctx, forwarded, endpoint, auxiliaryEndpoint, baseURL, candidate)
-		if failure != nil {
+		for index, key := range candidate.Keys {
+			attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, index+1)
+			payload, failure := pipeline.forwardAuxiliary(ctx, forwarded, endpoint, auxiliaryEndpoint, baseURL, candidate, key)
+			if failure != nil && failure.Code == "upstream_unreachable" && ctx.Err() == nil {
+				// A pooled connection the peer already closed surfaces here as unreachable. One retry
+				// opens a fresh connection, matching what the completion path does.
+				payload, failure = pipeline.forwardAuxiliary(ctx, forwarded, endpoint, auxiliaryEndpoint, baseURL, candidate, key)
+			}
+			if failure == nil {
+				auxiliary.recorder.AttemptExecuted(attemptAction, "")
+				pipeline.selector.RecordSuccess("", admission)
+				auxiliary.recordResponse(payload)
+				if refusal := pipeline.endAuxiliary(ctx, auxiliary, nil); refusal != nil {
+					return nil, refusal
+				}
+				return payload, nil
+			}
 			auxiliary.recorder.AttemptExecuted(attemptAction, failure.Code)
-			return nil, pipeline.endAuxiliary(ctx, auxiliary, failure)
+			last = failure
+			if failure.Class == model.ClassTransient {
+				pipeline.selector.RecordFailure(admission)
+			} else {
+				pipeline.selector.RecordNeutral(admission)
+			}
+			if !failsOver(failure) {
+				break
+			}
 		}
-		auxiliary.recorder.AttemptExecuted(attemptAction, "")
-		auxiliary.recordResponse(payload)
-		if refusal := pipeline.endAuxiliary(ctx, auxiliary, nil); refusal != nil {
-			return nil, refusal
+		if last == nil || !failsOver(last) {
+			break
 		}
-		return payload, nil
+	}
+	if last != nil {
+		return nil, pipeline.endAuxiliary(ctx, auxiliary, last)
 	}
 	refusal := rejectAuxiliary("auxiliary_unsupported", "No channel supports this auxiliary endpoint for the model.")
 	return nil, pipeline.endAuxiliary(ctx, auxiliary, refusal)
@@ -106,8 +139,8 @@ func auxiliaryOf(endpoint endpoint, kind provider.AuxiliaryKind) (provider.Auxil
 }
 
 // recordAuxiliaryTarget attributes a routed auxiliary call to the channel model that served it.
-func recordAuxiliaryTarget(recorder *Recorder, candidate routing.Candidate) string {
-	return recorder.AttemptProposed(candidate.Target.ChannelID, "", candidate.Target.ModelID, candidate.Target.UpstreamModel, candidate.Target.Format, 1)
+func recordAuxiliaryTarget(recorder *Recorder, candidate routing.Candidate, attempt int) string {
+	return recorder.AttemptProposed(candidate.Target.ChannelID, "", candidate.Target.ModelID, candidate.Target.UpstreamModel, candidate.Target.Format, attempt)
 }
 
 // rewriteAuxiliaryModel applies the route's upstream model name to a same-format passthrough body.
@@ -125,8 +158,7 @@ func coderOf(pipeline *Pipeline, format model.Format) codec.Codec {
 	return coder
 }
 
-func (pipeline *Pipeline) forwardAuxiliary(ctx context.Context, body []byte, endpoint endpoint, auxiliary provider.AuxiliarySpec, baseURL string, candidate routing.Candidate) ([]byte, *model.Error) {
-	key := candidate.Keys[0]
+func (pipeline *Pipeline) forwardAuxiliary(ctx context.Context, body []byte, endpoint endpoint, auxiliary provider.AuxiliarySpec, baseURL string, candidate routing.Candidate, key routing.Key) ([]byte, *model.Error) {
 	url := endpoint.endpoint.AuxiliaryURL(baseURL, auxiliary)
 	url = endpoint.endpoint.ApplyQuery(url, key.Secret)
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))

@@ -92,7 +92,7 @@ func canonicalArguments(arguments string) string {
 
 func HistoryFingerprint(secret []byte, items []Item) string {
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte("safeagent/history/v1\x00"))
+	mac.Write([]byte("safeagent/history\x00"))
 	mac.Write(Marshal(canonicalize(items)))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }

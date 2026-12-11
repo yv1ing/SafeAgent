@@ -183,7 +183,7 @@ export const toolCases = {
       },
     },
   ],
-  gemini: [
+  agy: [
     {
       tool: 'read_file',
       prompt: 'Use read_file on read.txt. Reply with exactly READ_OK and nothing else.',
@@ -196,63 +196,22 @@ export const toolCases = {
       verify: { tools: ['write_file'], file: { name: 'answer.txt', equals: 'WRITE_OK' } },
     },
     {
-      tool: 'replace',
-      prompt: 'Use replace to change the text old to REPLACE_OK in edit.txt.',
+      tool: 'edit_file',
+      prompt: 'Use edit_file to change the text old to REPLACE_OK in edit.txt.',
       files: { 'edit.txt': 'old\n' },
-      verify: { tools: ['replace'], file: { name: 'edit.txt', contains: 'REPLACE_OK' } },
+      verify: { tools: ['edit_file'], file: { name: 'edit.txt', contains: 'REPLACE_OK' } },
     },
     {
-      tool: 'glob',
-      prompt:
-        'Use glob with the pattern *.txt. Reply with exactly the matching file names in alphabetical order, separated by a space.',
-      files: { 'alpha.txt': 'a', 'beta.txt': 'b', 'other.md': 'c' },
-      verify: { tools: ['glob'], text: 'alpha.txt beta.txt' },
-    },
-    {
-      tool: 'search_file_content',
-      prompt:
-        'Use search_file_content to search for NEEDLE. Reply with exactly the name of the file that contains it.',
-      files: { 'one.txt': 'a NEEDLE is here\n', 'two.txt': 'nothing\n' },
-      verify: { tools: ['search_file_content', 'grep_search'], toolsAny: true, text: 'one.txt' },
-    },
-    {
-      tool: 'run_shell_command',
-      prompt: 'Use run_shell_command to run: printf GEMINI_SHELL > answer.txt',
-      verify: {
-        tools: ['run_shell_command'],
-        file: { name: 'answer.txt', equals: 'GEMINI_SHELL' },
-      },
-    },
-    {
-      tool: 'list_directory',
-      prompt:
-        'Use list_directory on the current directory. Reply with exactly the file names in alphabetical order, separated by a space.',
-      files: { 'alpha.txt': 'a', 'beta.txt': 'b' },
-      verify: { tools: ['list_directory'], text: 'alpha.txt beta.txt' },
-    },
-    {
-      tool: 'read_many_files',
-      prompt:
-        'Use read_many_files on a.txt and b.txt. Reply with exactly the two file contents in the order a.txt then b.txt, separated by a space.',
-      files: { 'a.txt': 'A_MARK\n', 'b.txt': 'B_MARK\n' },
+      tool: 'search_web',
+      prompt: 'Use search_web on https://example.com and reply with the page title.',
       optional: true,
       timeout_ms: 60000,
-      verify: { tools: ['read_many_files'], text: 'A_MARK B_MARK' },
+      verify: { tools: ['search_web'] },
     },
     {
-      tool: 'write_todos',
-      prompt:
-        'Use write_todos to create exactly two pending todos with the descriptions "inspect" and "verify".',
-      optional: true,
-      timeout_ms: 60000,
-      verify: { tools: ['write_todos'] },
-    },
-    {
-      tool: 'web_fetch',
-      prompt: 'Use web_fetch on https://example.com and reply with the page title.',
-      optional: true,
-      timeout_ms: 60000,
-      verify: { tools: ['web_fetch'] },
+      tool: 'run_command',
+      prompt: 'Use run_command to run: printf AGY_SHELL > answer.txt',
+      verify: { tools: ['run_command'], file: { name: 'answer.txt', equals: 'AGY_SHELL' } },
     },
     {
       tool: 'multi-read',
@@ -382,20 +341,20 @@ export const excludedTools = {
         'the multi-agent tools are not exposed in this Codex exec build even with features.multi_agent or multi_agent_v2 enabled',
     },
   ],
-  gemini: [
+  agy: [
+    { tool: 'ask_question', reason: 'requires an interactive answerer' },
     {
-      tool: 'google_web_search',
-      reason:
-        'Gemini CLI runs the search through a hard-coded Gemini model with Google Search grounding, which a third-party gateway route cannot serve',
-    },
-    { tool: 'ask_user', reason: 'requires an interactive answerer' },
-    {
-      tool: 'enter_plan_mode / exit_plan_mode',
-      reason: 'requires an interactive plan-mode session',
+      tool: 'generate_image',
+      reason: 'the tool calls the image backend of the direct Gemini API, not a route model',
     },
     {
-      tool: 'list_mcp_resources / read_mcp_resource',
+      tool: 'list_resources / read_resource',
       reason: 'MCP tool calls are covered by the mcp-tool scenario',
+    },
+    {
+      tool: 'invoke_subagent / send_message / manage_subagents',
+      reason:
+        'delegation is covered by the subagent-delegation scenario, not the single-tool table',
     },
   ],
   pi: [],

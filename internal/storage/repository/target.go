@@ -141,6 +141,17 @@ func (store *Store) RoutesReferencingModel(ctx context.Context, modelID string) 
 	return references, err
 }
 
+func (store *Store) RoutesReferencingProvider(ctx context.Context, providerID string) ([]RouteReference, error) {
+	references := []RouteReference{}
+	err := store.DB.NewRaw(`SELECT r.id AS route_id, r.name AS route_name, r.project_id, count(rt.id) AS target_count
+		FROM model_routes r
+		JOIN route_targets rt ON rt.route_id = r.id
+		JOIN channels c ON c.id = rt.channel_id
+		WHERE r.deleted_at IS NULL AND c.provider_id = ?
+		GROUP BY 1, 2, 3 ORDER BY r.project_id, r.name`, providerID).Scan(ctx, &references)
+	return references, err
+}
+
 func (store *Store) DetachRouteTargetsOfChannel(ctx context.Context, channelID string) (int, error) {
 	return store.detachTargets(ctx, "channel_id", channelID)
 }

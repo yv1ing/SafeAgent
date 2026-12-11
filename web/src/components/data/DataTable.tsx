@@ -7,7 +7,6 @@ export interface DataTableColumn<T> {
   key: string;
   header: ReactNode;
   cell: (row: T) => ReactNode;
-  width?: string;
   align?: 'left' | 'right' | 'center';
   className?: string;
 }
@@ -23,41 +22,22 @@ export function DataTable<T>({
   rows,
   rowKey,
   loading = false,
-  skeletonRows = 5,
   empty,
-  onRowClick,
-  selectedRowId,
-  stickyHeader = false,
-  ariaLabel,
 }: {
   columns: DataTableColumn<T>[];
   rows: T[];
   rowKey: (row: T, index: number) => string;
   loading?: boolean;
-  skeletonRows?: number;
   empty?: ReactNode;
-  onRowClick?: (row: T) => void;
-  selectedRowId?: string;
-  stickyHeader?: boolean;
-  ariaLabel?: string;
 }) {
-  if (loading) return <TableSkeleton rows={skeletonRows} />;
+  if (loading) return <TableSkeleton />;
   if (rows.length === 0) return <>{empty}</>;
-  const handleRowClick = onRowClick;
-  const interactive = Boolean(handleRowClick);
   return (
-    <Table aria-label={ariaLabel}>
+    <Table>
       <thead>
         <tr>
           {columns.map((column) => (
-            <Th
-              key={column.key}
-              style={column.width ? { width: column.width } : undefined}
-              className={cn(
-                alignClass[column.align ?? 'left'],
-                stickyHeader && 'sticky top-0 z-10 bg-sunken',
-              )}
-            >
+            <Th key={column.key} className={alignClass[column.align ?? 'left']}>
               {column.header}
             </Th>
           ))}
@@ -66,27 +46,8 @@ export function DataTable<T>({
       <tbody>
         {rows.map((row, index) => {
           const key = rowKey(row, index);
-          const selected = selectedRowId !== undefined && selectedRowId === key;
           return (
-            <Tr
-              key={key}
-              aria-selected={selected || undefined}
-              tabIndex={interactive ? 0 : undefined}
-              onClick={handleRowClick ? () => handleRowClick(row) : undefined}
-              onKeyDown={
-                handleRowClick
-                  ? (event) => {
-                      if (event.key !== 'Enter' && event.key !== ' ') return;
-                      event.preventDefault();
-                      handleRowClick(row);
-                    }
-                  : undefined
-              }
-              className={cn(
-                interactive && 'cursor-pointer',
-                selected && 'bg-accent-soft hover:bg-accent-soft',
-              )}
-            >
+            <Tr key={key}>
               {columns.map((column) => (
                 <Td
                   key={column.key}

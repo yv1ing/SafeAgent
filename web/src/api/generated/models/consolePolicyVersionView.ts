@@ -5,13 +5,16 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
+import type { ConsolePolicyVersionViewState } from './consolePolicyVersionViewState.ts';
 
 export interface ConsolePolicyVersionView {
+  approval_id: string;
   created_at: string;
   created_by: string;
   document: unknown;
   hash: string;
   id: string;
   note: string;
+  state: ConsolePolicyVersionViewState;
   version: number;
 }

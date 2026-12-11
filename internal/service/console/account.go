@@ -166,32 +166,66 @@ func (service *AccountService) ResetPassword(ctx context.Context, actor access.A
 }
 
 // Members lists the accounts of a project; any member may read it, only administrators change it.
-func (service *AccountService) Members(ctx context.Context, actor access.Actor, projectID string) ([]entity.User, error) {
+func (service *AccountService) Members(ctx context.Context, actor access.Actor, projectID string) ([]entity.ProjectMember, error) {
 	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
 		return nil, err
 	}
 	return service.store.Members(ctx, projectID)
 }
 
-func (service *AccountService) AddMember(ctx context.Context, actor access.Actor, projectID, userID string) (*entity.User, error) {
-	if err := actor.RequireAdmin(); err != nil {
+func (service *AccountService) member(ctx context.Context, projectID, userID string) (*entity.ProjectMember, error) {
+	members, err := service.store.Members(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for index := range members {
+		if members[index].UserID == userID {
+			return &members[index], nil
+		}
+	}
+	return nil, access.NotFound()
+}
+
+// AddMember adds an account to a project with the given role. A missing role is the least privileged.
+func (service *AccountService) AddMember(ctx context.Context, actor access.Actor, projectID, userID, role string) (*entity.ProjectMember, error) {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if _, err := service.store.Project(ctx, projectID); err != nil {
 		return nil, access.Translate(err)
 	}
-	user, err := service.store.UserByID(ctx, userID)
-	if err != nil {
+	if _, err := service.store.UserByID(ctx, userID); err != nil {
 		return nil, access.Translate(err)
 	}
-	if err := service.store.AddMember(ctx, projectID, userID); err != nil {
+	if role == "" {
+		role = string(access.Viewer)
+	}
+	parsed, err := access.ParseRole(role)
+	if err != nil {
 		return nil, err
 	}
-	return user, nil
+	if err := service.store.AddMember(ctx, projectID, userID, string(parsed)); err != nil {
+		return nil, err
+	}
+	return service.member(ctx, projectID, userID)
+}
+
+func (service *AccountService) UpdateMemberRole(ctx context.Context, actor access.Actor, projectID, userID, role string) (*entity.ProjectMember, error) {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
+		return nil, err
+	}
+	parsed, err := access.ParseRole(role)
+	if err != nil {
+		return nil, err
+	}
+	if err := service.store.UpdateMemberRole(ctx, projectID, userID, string(parsed)); err != nil {
+		return nil, access.Translate(err)
+	}
+	return service.member(ctx, projectID, userID)
 }
 
 func (service *AccountService) RemoveMember(ctx context.Context, actor access.Actor, projectID, userID string) (*entity.User, error) {
-	if err := actor.RequireAdmin(); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	user, err := service.store.UserByID(ctx, userID)

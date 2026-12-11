@@ -4,6 +4,7 @@ package pipeline_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/capability"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/pipeline"
 	"github.com/yv1ing/SafeAgent/internal/platform/limit"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/testkit"
@@ -26,7 +29,7 @@ func integrationStore(t *testing.T) *repository.Store {
 	if dsn == "" {
 		t.Skip("SAFEAGENT_TEST_DATABASE is not set")
 	}
-	store := repository.Open(dsn, []byte(testkit.InstanceSecret))
+	store := repository.Open(dsn, []byte(testkit.InstanceSecret), signing.New("integration", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))))
 	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.DB.ExecContext(context.Background(), `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
 		t.Fatal(err)
@@ -74,6 +77,7 @@ func TestLineageAssignsLinkedCallsToOneTask(t *testing.T) {
 	lineage := pipeline.New(store, []byte(testkit.InstanceSecret), pipeline.Options{
 		Providers: registry, Selector: routing.NewSelector(routing.NewBreakers(nil), routing.NewKeyPool(nil), routing.NewSticky(nil), 3),
 		Limiter: limit.New(nil), Settings: pipeline.Settings{MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxStreamBytes: 1 << 20, StreamIdle: 5 * time.Second},
+		Issuer: capability.NewIssuer(signing.New("integration", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))),
 	})
 	header := http.Header{"Authorization": {"Bearer agent-key"}, "Content-Type": {"application/json"}}
 	first := &recorder{httptest.NewRecorder()}
@@ -188,6 +192,7 @@ func TestToolResultClosesTheOwningInstance(t *testing.T) {
 	service := pipeline.New(store, []byte(testkit.InstanceSecret), pipeline.Options{
 		Providers: registry, Selector: routing.NewSelector(routing.NewBreakers(nil), routing.NewKeyPool(nil), routing.NewSticky(nil), 3),
 		Limiter: limit.New(nil), Settings: pipeline.Settings{MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxStreamBytes: 1 << 20, StreamIdle: 5 * time.Second, AutoApproveTools: true},
+		Issuer: capability.NewIssuer(signing.New("integration", ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))),
 	})
 	header := http.Header{"Authorization": {"Bearer agent-key"}, "Content-Type": {"application/json"}}
 	first := &recorder{httptest.NewRecorder()}

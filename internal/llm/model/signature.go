@@ -80,7 +80,7 @@ func OpenSignature(secret []byte, binding, encoded string) (Signature, bool) {
 
 func signatureMAC(secret, payload []byte) []byte {
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte("safeagent/signature/v1\x00"))
+	mac.Write([]byte("safeagent/signature\x00"))
 	mac.Write(payload)
 	return mac.Sum(nil)[:signatureMACBytes]
 }

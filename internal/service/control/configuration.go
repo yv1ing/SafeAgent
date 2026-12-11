@@ -54,6 +54,17 @@ func (service *Service) ModelImpact(ctx context.Context, actor access.Actor, mod
 	return impactOf(references), nil
 }
 
+func (service *Service) ProviderImpact(ctx context.Context, actor access.Actor, providerID string) (*Impact, error) {
+	if err := actor.RequireAdmin(); err != nil {
+		return nil, err
+	}
+	references, err := service.store.RoutesReferencingProvider(ctx, providerID)
+	if err != nil {
+		return nil, access.Translate(err)
+	}
+	return impactOf(references), nil
+}
+
 // ConfigurationWarning is one degraded fact found in the stored graph. Startup logs it instead of
 // refusing to run: a dangling reference degrades routing, it does not corrupt the audit trail.
 type ConfigurationWarning struct {

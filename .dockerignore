@@ -1,12 +1,14 @@
-# The build context is a whitelist: everything is excluded unless listed below.
+# The build context is a whitelist: exclude everything, then re-include the files below.
 **
-!LICENSE
-!NOTICE
+
+# Backend source
 !go.mod
 !go.sum
 !cmd/safeagent/
 !internal/
 !web/*.go
+
+# Console source
 !web/index.html
 !web/package.json
 !web/package-lock.json
@@ -16,6 +18,10 @@
 !web/openapi.json
 !web/src/
 !web/public/
+
+# Licensing
+!LICENSE
+!NOTICE
 
 # Tests and fixtures run in the repository, not in the image build.
 **/*_test.go

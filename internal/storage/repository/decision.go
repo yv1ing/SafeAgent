@@ -38,14 +38,14 @@ func (store *Store) SaveDecisionConfig(ctx context.Context, config *entity.Decis
 	config.APIKey = ""
 	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewInsert().Model(config).
-			On("CONFLICT (project_id) DO UPDATE SET enabled = EXCLUDED.enabled, kind = EXCLUDED.kind, endpoint = EXCLUDED.endpoint, model = EXCLUDED.model, timeout_seconds = EXCLUDED.timeout_seconds, allow_private = EXCLUDED.allow_private, use_raw = EXCLUDED.use_raw, daily_token_budget = EXCLUDED.daily_token_budget, authorize_below = EXCLUDED.authorize_below, updated_at = EXCLUDED.updated_at").
+			On("CONFLICT (project_id) DO UPDATE SET enabled = EXCLUDED.enabled, kind = EXCLUDED.kind, endpoint = EXCLUDED.endpoint, model = EXCLUDED.model, timeout_seconds = EXCLUDED.timeout_seconds, allow_private = EXCLUDED.allow_private, daily_token_budget = EXCLUDED.daily_token_budget, authorize_below = EXCLUDED.authorize_below, updated_at = EXCLUDED.updated_at").
 			Exec(ctx); err != nil {
 			return err
 		}
 		if apiKey == "" {
 			return nil
 		}
-		sealed, err := secure.SealContext(store.Secret, []byte(apiKey), []byte("decision-model:"+config.ProjectID))
+		sealed, err := secure.SealContext(store.EncryptionKey, []byte(apiKey), []byte("decision-model:"+config.ProjectID))
 		if err != nil {
 			return err
 		}

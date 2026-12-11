@@ -8,20 +8,49 @@ import (
 	"testing"
 
 	"github.com/yv1ing/SafeAgent/internal/platform/config"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 )
+
+// fixture writes an encryption key and a signing key pair and returns the configuration body that
+// references them.
+func fixture(t *testing.T) string {
+	t.Helper()
+	private, public, err := signing.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	privatePath := filepath.Join(directory, "signing.pem")
+	publicPath := filepath.Join(directory, "signing.pub")
+	write(t, privatePath, private, 0o600)
+	write(t, publicPath, public, 0o644)
+	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32)))
+	return "database_url = \"postgres://localhost/test\"\n" +
+		"encryption_key = \"" + key + "\"\n" +
+		"signing_key_file = \"" + privatePath + "\"\n" +
+		"signing_public_file = \"" + publicPath + "\"\n" +
+		"signing_key_id = \"test\"\n"
+}
+
+func write(t *testing.T, path string, payload []byte, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, payload, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	write(t, path, []byte(body), 0o600)
 	return path
 }
 
-func TestInstanceKeyIsRequiredAndDecoded(t *testing.T) {
-	key := strings.Repeat("a", 32)
-	configuration, err := config.Load(writeConfig(t, "database_url = \"postgres://localhost/test\"\ninstance_key = \""+base64.StdEncoding.EncodeToString([]byte(key))+"\"\n"))
+func TestEncryptionKeyIsRequiredAndDecoded(t *testing.T) {
+	configuration, err := config.Load(writeConfig(t, fixture(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,35 +58,58 @@ func TestInstanceKeyIsRequiredAndDecoded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(decoded) != key {
+	if string(decoded) != strings.Repeat("a", 32) {
 		t.Fatalf("decoded key = %q", decoded)
 	}
-}
-
-func TestInstanceKeyRejectsMissingAndInvalidValues(t *testing.T) {
-	const database = "database_url = \"postgres://localhost/test\"\n"
-	if _, err := config.Load(writeConfig(t, database)); err == nil {
-		t.Fatal("a missing instance key must fail")
+	signer, err := configuration.Signer()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := config.Load(writeConfig(t, database+"instance_key = \"not-base64\"\n")); err == nil {
-		t.Fatal("an invalid instance key must fail")
-	}
-	short := base64.StdEncoding.EncodeToString([]byte("short"))
-	if _, err := config.Load(writeConfig(t, database+"instance_key = \""+short+"\"\n")); err == nil {
-		t.Fatal("a non-32-byte instance key must fail")
+	if signer.KeyID() != "test" || signer.Sign(signing.DomainEvent, []byte("x")) == "" {
+		t.Fatal("the signer was not loaded")
 	}
 }
 
-func TestInstanceKeyIsNotReadFromTheEnvironment(t *testing.T) {
-	t.Setenv("SAFEAGENT_INSTANCE_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32))))
+func TestKeysRejectMissingAndInvalidValues(t *testing.T) {
+	valid := fixture(t)
+	cases := map[string]string{
+		"no encryption key":   "database_url = \"postgres://localhost/test\"\n",
+		"invalid encryption":  strings.Replace(valid, "encryption_key = \"", "encryption_key = \"not-base64-", 1),
+		"short encryption":    strings.Replace(valid, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32))), base64.StdEncoding.EncodeToString([]byte("short")), 1),
+		"no signing key file": strings.Replace(valid, "signing_key_file", "unused_key_file", 1),
+		"no signing public":   strings.Replace(valid, "signing_public_file", "unused_public_file", 1),
+		"no signing key id":   strings.Replace(valid, "signing_key_id = \"test\"", "", 1),
+		"missing key file":    strings.Replace(valid, "signing_key_file = \"", "signing_key_file = \"/nonexistent/", 1),
+	}
+	for name, body := range cases {
+		if _, err := config.Load(writeConfig(t, body)); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+}
+
+func TestSigningKeyMustNotBeGroupReadable(t *testing.T) {
+	configuration, err := config.Load(writeConfig(t, fixture(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(configuration.SigningKeyFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := configuration.Signer(); err == nil {
+		t.Fatal("a world-readable signing key was loaded")
+	}
+}
+
+func TestKeysAreNotReadFromTheEnvironment(t *testing.T) {
+	t.Setenv("SAFEAGENT_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32))))
 	if _, err := config.Load(writeConfig(t, "database_url = \"postgres://localhost/test\"\n")); err == nil {
-		t.Fatal("an environment variable must not satisfy the instance key")
+		t.Fatal("an environment variable must not satisfy the encryption key")
 	}
 }
 
 func TestMetricsListenMustBeAnAddress(t *testing.T) {
-	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32)))
-	body := "database_url = \"postgres://localhost/test\"\ninstance_key = \"" + key + "\"\nmetrics_listen = \"not-an-address\"\n"
+	body := fixture(t) + "metrics_listen = \"not-an-address\"\n"
 	if _, err := config.Load(writeConfig(t, body)); err == nil {
 		t.Fatal("an invalid metrics address was accepted")
 	}

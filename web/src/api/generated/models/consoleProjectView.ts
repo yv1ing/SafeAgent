@@ -5,6 +5,7 @@
  * Failures return {code, message} with a 4xx or 5xx status. Requests that change state must send X-SafeAgent-Request: 1.
  * OpenAPI spec version: 0.2.0
  */
+import type { ConsoleProjectViewRole } from './consoleProjectViewRole.ts';
 
 export interface ConsoleProjectView {
   /** Days auxiliary calls are kept; 0 keeps them as long as the project retention */
@@ -30,6 +31,8 @@ export interface ConsoleProjectView {
   /** 0 means unlimited */
   requests_per_minute: number;
   retention_days: number;
+  /** The requesting account's role in this project */
+  role: ConsoleProjectViewRole;
   /** Leading streaming text bytes reviewed before the first byte; 0 disables review */
   stream_review_bytes: number;
   /** Delay before a partially filled review window is checked on the next frame */

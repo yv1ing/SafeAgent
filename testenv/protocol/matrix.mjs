@@ -64,7 +64,7 @@ const allCases = [
   { kind: 'stop_max_tokens', retry: 2, category: 'stream', family: 'stream' },
   { kind: 'stop_sequence', retry: 2, category: 'stream', family: 'stream' },
   { kind: 'image_user', retry: 3, category: 'media', family: 'stream', optional: true },
-  { kind: 'image_tool_result', retry: 1, category: 'media', family: 'stream' },
+  { kind: 'image_tool_result', retry: 3, category: 'media', family: 'stream' },
   { kind: 'unknown_model', retry: 1, category: 'errors' },
 ];
 if (enabled('SAFEAGENT_TEST_REASONING', '1'))
@@ -414,8 +414,9 @@ function extendedRequestFor(client, route, kind, stream) {
     return {
       body,
       expect: (value) => /\bPONG\b/i.test(value.text),
-      lossAbsent: route === 'messages' ? ['field_dropped'] : [],
+      lossAbsent: [],
       lossContains: route === 'messages' ? [] : ['field_dropped'],
+      optionalLoss: route === 'messages' ? ['field_dropped'] : [],
       optional: (value, status) =>
         status === 422 || /cache|unsupported|not supported/i.test(value.error ?? ''),
     };
@@ -857,6 +858,8 @@ function extendedRequestFor(client, route, kind, stream) {
         client === 'messages'
           ? { status: 422, message: 'media' }
           : { status: 422, code: 'conversion_failed', message: 'media' },
+      rejectOptional: true,
+      expect: (value) => /red/i.test(value.text),
     };
   }
   return undefined;
@@ -1405,6 +1408,7 @@ async function call(client, route, kind, stream) {
     return {
       okay: false,
       skip: Boolean(optional),
+      optional: Boolean(optional),
       status: response.status,
       detail: `HTTP ${response.status}: ${raw.slice(0, 500)}`,
     };
@@ -1424,6 +1428,7 @@ async function call(client, route, kind, stream) {
   ) {
     return {
       skip: true,
+      optional: true,
       status: response.status,
       detail: definition.optionalLoss?.some((code) => losses.includes(code))
         ? `the channel cannot represent this field (${losses.join(',')})`

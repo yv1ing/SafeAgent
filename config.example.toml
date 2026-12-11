@@ -1,19 +1,33 @@
-# Copy to config.toml and adjust. database_url and instance_key are required; every other key has a default.
+# Copy to config.toml and adjust. database_url, encryption_key and the signing key are required;
+# every other key has a default.
 # In a container, set listen = "0.0.0.0:8080" and mount this file at /app/config.toml.
 # For docker-compose.prod.yml, use postgres as the database host.
 
+# Server
 listen = "127.0.0.1:8080"
 
 # Optional expvar metrics listener. Empty disables it; bind it to loopback or a private network.
 # metrics_listen = "127.0.0.1:9090"
 
+# Storage
 database_url = "postgres://safeagent:change-me@localhost:5432/safeagent?sslmode=disable"
 
-# 32 bytes encoded as standard base64. Required. It authenticates the audit chain and seals
-# channel and decision-model credentials; it is never stored in the database.
+# Keys
+# 32 bytes encoded as standard base64. Required. It seals channel and decision-model credentials and
+# content objects, and keys the redaction placeholder and content-index digests. It is never stored
+# in the database.
 # Generate one with: openssl rand -base64 32
-instance_key = ""
+encryption_key = ""
 
+# Ed25519 identity that signs checkpoints and evidence manifests. The private key must not be group
+# or world readable. Generate the pair with:
+#   openssl genpkey -algorithm ED25519 -out signing.pem
+#   openssl pkey -in signing.pem -pubout -out signing.pub
+signing_key_file = "signing.pem"
+signing_public_file = "signing.pub"
+signing_key_id = "primary"
+
+# HTTP and console
 # Cookies are Secure by default. Set false only for plain-HTTP local development.
 secure_cookies = true
 
@@ -25,6 +39,7 @@ public_origin = ""
 # Empty means no proxy is trusted, so the client address is the connection's remote address.
 # trusted_proxies = ["10.0.0.0/8"]
 
+# Limits and retention
 max_request_bytes = 8388608
 max_response_bytes = 33554432
 max_stream_bytes = 67108864

@@ -1,6 +1,7 @@
--- SafeAgent task-native schema baseline. This is the single source of DDL truth. There is no
--- migration path: an existing database with a different fingerprint is refused at startup and must
--- be recreated. The instance key is supplied by configuration and is never stored here.
+-- SafeAgent schema baseline. This is the single source of DDL truth. There is no migration path: an
+-- existing database with a different fingerprint is refused at startup and must be recreated. The
+-- encryption key is supplied by configuration and is never stored here; signatures use the separate
+-- Ed25519 key and their public half travels with every exported bundle.
 
 CREATE TABLE IF NOT EXISTS users (
     id text PRIMARY KEY,
@@ -49,7 +50,9 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS project_members (
     project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    PRIMARY KEY (project_id, user_id)
+    role text NOT NULL DEFAULT 'viewer',
+    PRIMARY KEY (project_id, user_id),
+    CONSTRAINT project_members_role CHECK (role IN ('admin','approver','viewer'))
 );
 CREATE INDEX IF NOT EXISTS project_members_user ON project_members (user_id);
 
@@ -207,8 +210,11 @@ CREATE TABLE IF NOT EXISTS policy_versions (
     hash text NOT NULL,
     note text NOT NULL DEFAULT '',
     created_by text NOT NULL DEFAULT '',
+    approval_id text NOT NULL DEFAULT '',
+    state text NOT NULL DEFAULT 'active',
     created_at timestamptz NOT NULL,
-    UNIQUE (project_id, version)
+    UNIQUE (project_id, version),
+    CONSTRAINT policy_versions_state CHECK (state IN ('pending','active','rejected'))
 );
 CREATE INDEX IF NOT EXISTS policy_versions_project ON policy_versions (project_id, version DESC);
 
@@ -251,7 +257,8 @@ CREATE TABLE IF NOT EXISTS turns (
     goal text NOT NULL DEFAULT '',
     duplicate_count bigint NOT NULL DEFAULT 0,
     started_at timestamptz NOT NULL,
-    ended_at timestamptz
+    ended_at timestamptz,
+    UNIQUE (task_id, ordinal)
 );
 CREATE INDEX IF NOT EXISTS turns_task ON turns (task_id, ordinal, started_at);
 CREATE INDEX IF NOT EXISTS turns_project ON turns (project_id, started_at DESC);
@@ -324,6 +331,7 @@ CREATE TABLE IF NOT EXISTS agent_events (
     payload jsonb NOT NULL,
     prev_hash text NOT NULL,
     hash text NOT NULL,
+    schema_version text NOT NULL DEFAULT '',
     UNIQUE (instance_id, seq)
 );
 CREATE INDEX IF NOT EXISTS agent_events_kind ON agent_events (instance_id, kind, seq);
@@ -353,6 +361,7 @@ CREATE TABLE IF NOT EXISTS task_events (
     payload jsonb NOT NULL,
     prev_hash text NOT NULL,
     hash text NOT NULL,
+    schema_version text NOT NULL DEFAULT '',
     UNIQUE (task_id, seq)
 );
 CREATE INDEX IF NOT EXISTS task_events_kind ON task_events (task_id, kind, seq);
@@ -375,9 +384,15 @@ CREATE TABLE IF NOT EXISTS task_checkpoints (
     task_id text NOT NULL,
     from_seq bigint NOT NULL,
     to_seq bigint NOT NULL,
+    event_count bigint NOT NULL,
+    head_hash text NOT NULL,
     merkle_root text NOT NULL,
+    merkle_algorithm text NOT NULL,
+    prev_checkpoint_hash text NOT NULL DEFAULT '',
+    key_id text NOT NULL,
+    algorithm text NOT NULL,
     signature text NOT NULL,
-    prev_hash text NOT NULL,
+    final boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS task_checkpoints_task ON task_checkpoints (task_id, to_seq DESC);
@@ -408,6 +423,8 @@ CREATE TABLE IF NOT EXISTS content_refs (
     size bigint NOT NULL,
     integrity text NOT NULL,
     confidentiality text NOT NULL,
+    provenance jsonb NOT NULL DEFAULT '{}',
+    taint jsonb NOT NULL DEFAULT '[]',
     assurance text NOT NULL DEFAULT 'observed',
     retention_class text NOT NULL DEFAULT 'task',
     created_at timestamptz NOT NULL
@@ -431,6 +448,7 @@ CREATE TABLE IF NOT EXISTS lineage_edges (
     PRIMARY KEY (project_id, from_node, to_node, relation)
 );
 CREATE INDEX IF NOT EXISTS lineage_edges_task ON lineage_edges (project_id, task_id);
+CREATE INDEX IF NOT EXISTS lineage_edges_created ON lineage_edges (project_id, task_id, created_at);
 CREATE INDEX IF NOT EXISTS lineage_edges_to ON lineage_edges (project_id, to_node, relation);
 CREATE INDEX IF NOT EXISTS lineage_edges_from ON lineage_edges (project_id, from_node, relation);
 
@@ -450,11 +468,18 @@ CREATE TABLE IF NOT EXISTS instance_checkpoints (
     id text PRIMARY KEY,
     project_id text NOT NULL,
     instance_id text NOT NULL,
+    task_id text NOT NULL DEFAULT '',
     from_seq bigint NOT NULL,
     to_seq bigint NOT NULL,
+    event_count bigint NOT NULL,
+    head_hash text NOT NULL,
     merkle_root text NOT NULL,
+    merkle_algorithm text NOT NULL,
+    prev_checkpoint_hash text NOT NULL DEFAULT '',
+    key_id text NOT NULL,
+    algorithm text NOT NULL,
     signature text NOT NULL,
-    prev_hash text NOT NULL,
+    final boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS instance_checkpoints_instance ON instance_checkpoints (instance_id, to_seq DESC);
@@ -534,7 +559,7 @@ CREATE TABLE IF NOT EXISTS model_calls (
     CONSTRAINT model_calls_state CHECK (state IN ('running','completed','failed','cancelled','interrupted')),
     CONSTRAINT model_calls_outcome CHECK (outcome IN (
         '','ok','blocked','rejected','client_error','upstream_error','unsupported','not_found',
-        'rate_limited','cancelled'
+        'rate_limited','cancelled','internal_error'
     )),
     CONSTRAINT model_calls_resolution CHECK (resolution IN ('','exact','alias','explicit','fallback'))
 );
@@ -550,6 +575,9 @@ CREATE INDEX IF NOT EXISTS model_calls_agent_conversation ON model_calls (agent_
 CREATE INDEX IF NOT EXISTS model_calls_agent_response ON model_calls (agent_key_id, response_id) WHERE response_id <> '';
 CREATE INDEX IF NOT EXISTS model_calls_project_severity ON model_calls (project_id, max_severity, created_at DESC) WHERE max_severity <> '';
 CREATE INDEX IF NOT EXISTS model_calls_tool_calls ON model_calls USING GIN (tool_call_ids);
+CREATE INDEX IF NOT EXISTS model_calls_parent ON model_calls (parent_call_id) WHERE parent_call_id <> '';
+CREATE INDEX IF NOT EXISTS model_calls_task_created ON model_calls (project_id, task_id, created_at);
+CREATE INDEX IF NOT EXISTS model_calls_running ON model_calls (created_at) WHERE state = 'running';
 
 -- Item fingerprints of stored calls. The lineage resolver uses this inverted index to find earlier
 -- calls that share content with a new request; the candidate list stays bounded by the resolver.
@@ -670,6 +698,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     invocation_hash text NOT NULL DEFAULT '',
     state text NOT NULL DEFAULT 'pending',
     approver text NOT NULL DEFAULT '',
+    requested_by text NOT NULL DEFAULT '',
     expires_at timestamptz,
     execution_count bigint NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL,
@@ -678,6 +707,7 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 CREATE INDEX IF NOT EXISTS approvals_task ON approvals (task_id, created_at);
 CREATE INDEX IF NOT EXISTS approvals_invocation ON approvals (task_id, invocation_hash) WHERE invocation_hash <> '';
+CREATE INDEX IF NOT EXISTS approvals_pending ON approvals (project_id, task_id, state);
 
 CREATE TABLE IF NOT EXISTS capability_grants (
     id text PRIMARY KEY,
@@ -685,13 +715,24 @@ CREATE TABLE IF NOT EXISTS capability_grants (
     task_id text NOT NULL,
     instance_id text NOT NULL,
     parent_instance_id text NOT NULL DEFAULT '',
+    parent_token text NOT NULL DEFAULT '',
+    approval_id text NOT NULL DEFAULT '',
     capability text NOT NULL,
     source text NOT NULL,
+    constraints jsonb NOT NULL DEFAULT '{}',
+    intent_hash text NOT NULL DEFAULT '',
+    token jsonb NOT NULL DEFAULT '{}',
+    key_id text NOT NULL DEFAULT '',
+    issued_at timestamptz NOT NULL,
+    expires_at timestamptz,
+    used bigint NOT NULL DEFAULT 0,
+    revoked_at timestamptz,
     created_at timestamptz NOT NULL,
     UNIQUE (task_id, instance_id, capability)
 );
 CREATE INDEX IF NOT EXISTS capability_grants_task ON capability_grants (task_id, created_at);
 CREATE INDEX IF NOT EXISTS capability_grants_instance ON capability_grants (instance_id);
+CREATE INDEX IF NOT EXISTS capability_grants_capability ON capability_grants (task_id, capability);
 
 CREATE TABLE IF NOT EXISTS delegations (
     task_id text NOT NULL,
@@ -735,6 +776,7 @@ CREATE TABLE IF NOT EXISTS findings (
     UNIQUE (instance_id, event_id, fingerprint)
 );
 CREATE INDEX IF NOT EXISTS findings_project ON findings (project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS findings_project_task ON findings (project_id, task_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS findings_task ON findings (task_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS findings_instance ON findings (instance_id, event_id);
 CREATE INDEX IF NOT EXISTS findings_call ON findings (call_id) WHERE call_id <> '';
@@ -762,6 +804,7 @@ CREATE TABLE IF NOT EXISTS lineage_assignments (
 );
 CREATE INDEX IF NOT EXISTS lineage_assignments_call ON lineage_assignments (call_id);
 CREATE INDEX IF NOT EXISTS lineage_assignments_task ON lineage_assignments (task_id, created_at);
+CREATE INDEX IF NOT EXISTS lineage_assignments_project_task ON lineage_assignments (project_id, task_id, created_at);
 CREATE INDEX IF NOT EXISTS lineage_assignments_project_duration ON lineage_assignments (project_id, duration_micros);
 CREATE INDEX IF NOT EXISTS lineage_assignments_project_unresolved ON lineage_assignments (project_id, created_at) WHERE unresolved;
 
@@ -790,7 +833,6 @@ CREATE TABLE IF NOT EXISTS decision_model_configs (
     model text NOT NULL,
     timeout_seconds integer NOT NULL DEFAULT 20,
     allow_private boolean NOT NULL DEFAULT false,
-    use_raw boolean NOT NULL DEFAULT false,
     daily_token_budget bigint NOT NULL DEFAULT 0,
     authorize_below double precision NOT NULL DEFAULT 0.15,
     updated_at timestamptz NOT NULL
@@ -854,7 +896,28 @@ CREATE TABLE IF NOT EXISTS secrets (
 );
 CREATE INDEX IF NOT EXISTS secrets_project ON secrets (project_id);
 
+-- One row per append attempt that reached the database. A retry of the same attempt names the same
+-- key, so a connection that dropped after commit is recognised rather than replayed.
+CREATE TABLE IF NOT EXISTS append_receipts (
+    idempotency_key text PRIMARY KEY,
+    project_id text NOT NULL,
+    instance_id text NOT NULL DEFAULT '',
+    task_id text NOT NULL DEFAULT '',
+    first_event_id text NOT NULL DEFAULT '',
+    event_count integer NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS system_state (
     id integer PRIMARY KEY,
     schema_fingerprint text NOT NULL
+);
+
+-- One watermark per granularity is the only boundary between pre-aggregated buckets and the calls
+-- table. A bucket at or after the watermark is still open, so the read model completes it from
+-- model_calls instead of adding a rollup row and a call count for the same request.
+CREATE TABLE IF NOT EXISTS rollup_watermarks (
+    bucket_size text PRIMARY KEY,
+    watermark timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL
 );

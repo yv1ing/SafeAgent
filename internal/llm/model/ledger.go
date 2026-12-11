@@ -21,6 +21,7 @@ const (
 	LossItemIDMapped           LossCode = "item_id_synthesized"
 	LossCapabilityRemoved      LossCode = "capability_field_removed"
 	LossMultiChoicePassthrough LossCode = "multi_choice_requires_passthrough"
+	LossSystemBlocksMerged     LossCode = "system_blocks_merged"
 )
 
 // LossClass separates a conversion that cannot preserve core semantics (fatal, rejected before

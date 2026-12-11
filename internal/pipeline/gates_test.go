@@ -240,25 +240,52 @@ func TestCleanSideEffectingToolDoesNotRequireApproval(t *testing.T) {
 	}
 }
 
-func TestProviderServerToolIsRecordedWithoutClientHold(t *testing.T) {
+func TestProviderServerToolIsGatedLikeAnyOtherAction(t *testing.T) {
 	rig := newRigFor(t, "anthropic_messages", func(testkit.Received) testkit.Reply {
 		return testkit.Reply{Body: `{"id":"msg_1","type":"message","role":"assistant","model":"claude","content":[{"type":"server_tool_use","id":"srvt_1","name":"web_search","input":{"query":"safeagent"}}],"stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":1}}`}
 	})
 	response := rig.chat(`{"model":"gpt-5","messages":[{"role":"user","content":"search for safeagent"}]}`)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("an undeclared provider tool was released: status=%d body=%s", response.Code, response.Body)
+	}
+	tool := rig.store.ToolRows["srvt_1"]
+	if tool == nil || tool.Execution != "provider" || tool.Lifecycle != "blocked" {
+		t.Fatalf("the refused provider tool call was not recorded as blocked: %+v", rig.store.ToolRows)
 	}
 	call := rig.store.Calls[0]
-	tool := rig.store.ToolRows["srvt_1"]
-	if tool == nil {
-		t.Fatalf("the provider tool call was not recorded: %+v", rig.store.ToolRows)
+	terminal := 0
+	for _, event := range rig.store.EventsOfInstance(call.AgentInstanceID) {
+		if event.Kind != ledger.KindToolCallExecuted {
+			continue
+		}
+		payload, err := ledger.DecodePayload[ledger.ActionExecuted](&event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if payload.ActionID == tool.ID && payload.State == "blocked" && event.Actor == ledger.ActorTool {
+			terminal++
+		}
 	}
-	if tool.Execution != "provider" || tool.Lifecycle != "proposed" {
-		t.Fatalf("provider tool=%+v", tool)
+	if terminal != 1 {
+		t.Fatalf("the refused tool call carries %d terminal events", terminal)
 	}
 	for _, event := range rig.store.EventsOfTask(call.TaskID) {
 		if event.Kind == ledger.KindApprovalRequested {
 			t.Fatal("a provider-executed tool must not ask the client for approval")
 		}
+	}
+}
+
+func TestDeclaredProviderServerToolIsReleased(t *testing.T) {
+	rig := newRigFor(t, "anthropic_messages", func(testkit.Received) testkit.Reply {
+		return testkit.Reply{Body: `{"id":"msg_1","type":"message","role":"assistant","model":"claude","content":[{"type":"server_tool_use","id":"srvt_1","name":"web_search","input":{"query":"safeagent"}}],"stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":1}}`}
+	})
+	response := rig.chat(`{"model":"gpt-5","messages":[{"role":"user","content":"search for safeagent"}],"tools":[{"type":"function","function":{"name":"web_search","description":"search the web","parameters":{"type":"object","properties":{"query":{"type":"string"}}}}}]}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	tool := rig.store.ToolRows["srvt_1"]
+	if tool == nil || tool.Execution != "provider" || tool.Lifecycle == "blocked" {
+		t.Fatalf("provider tool=%+v", tool)
 	}
 }

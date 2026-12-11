@@ -100,7 +100,7 @@ const L = {
   pattern: 'Pattern',
   policyActive: 'The policy is active.',
   policyDocument: 'Policy document',
-  policyRestored: 'The earlier version is active again.',
+  policyRestored: 'The earlier version was submitted for approval.',
   policyValid: 'The document is valid.',
   project: 'Project',
   purpose: 'Purpose',
@@ -111,7 +111,8 @@ const L = {
   ruleTest: 'Rule to test',
   sampleText: 'Sample text',
   save: 'Save',
-  saveAndActivate: 'Save and activate',
+  policySave: 'Submit for approval',
+  policySubmitted: 'The policy change was submitted for approval.',
   secretStored: 'Secret stored',
   selectAll: 'Select all',
   showAuxiliary: 'Show auxiliary calls',
@@ -257,6 +258,78 @@ async function waitForApi(loader, predicate, description, attempts = 75) {
     await page.waitForTimeout(200);
   }
   throw new Error(`timed out waiting for ${description}`);
+}
+
+let approverAccount = null;
+const approverProjects = new Set();
+
+// A policy change is decided by a second account: the submitter cannot approve their own change.
+async function approver() {
+  if (approverAccount) return approverAccount;
+  const username = `browser-approver-${stamp}`;
+  const created = await api('/users', 'POST', { username, administrator: false });
+  const headers = {
+    'X-SafeAgent-Request': '1',
+    Origin: base,
+    'Content-Type': 'application/json',
+  };
+  const login = await fetch(`${consoleBase}/api/session`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ username, password: created.initial_password }),
+  });
+  if (!login.ok) throw new Error(`approver login -> HTTP ${login.status}`);
+  let cookie = login.headers.get('set-cookie').split(';')[0];
+  const changed = await fetch(`${consoleBase}/api/session/password`, {
+    method: 'PUT',
+    headers: { ...headers, Cookie: cookie },
+    body: JSON.stringify({
+      current: created.initial_password,
+      next: 'BrowserApproverPass123456',
+    }),
+  });
+  if (!changed.ok) throw new Error(`approver password change -> HTTP ${changed.status}`);
+  const rotated = changed.headers.get('set-cookie');
+  if (rotated) cookie = rotated.split(';')[0];
+  approverAccount = { userId: created.id, cookie };
+  return approverAccount;
+}
+
+async function approverApi(path, method = 'GET', data) {
+  const { cookie } = await approver();
+  const response = await fetch(`${consoleBase}/api${path}`, {
+    method,
+    headers: {
+      Cookie: cookie,
+      'X-SafeAgent-Request': '1',
+      Origin: base,
+      'Content-Type': 'application/json',
+    },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`${method} ${path} -> HTTP ${response.status} ${text.slice(0, 200)}`);
+  }
+  return text === '' ? null : JSON.parse(text);
+}
+
+async function approvePendingPolicy(project) {
+  const account = await approver();
+  if (!approverProjects.has(project)) {
+    await api(`/projects/${project}/members`, 'POST', {
+      user_id: account.userId,
+      role: 'approver',
+    });
+    approverProjects.add(project);
+  }
+  const items = await waitForApi(
+    () => api(`/projects/${project}/approvals`),
+    (rows) => rows.some((row) => row.kind === 'policy.change' && row.state === 'pending'),
+    'the policy change to be queued for approval',
+  );
+  const pending = items.find((row) => row.kind === 'policy.change' && row.state === 'pending');
+  await approverApi(`/projects/${project}/approvals/${pending.id}/grant`, 'POST', {});
 }
 
 async function openDialog() {
@@ -691,17 +764,20 @@ async function savePolicy() {
   await page.getByLabel(L.policyDocument).fill(JSON.stringify(document, null, 2));
   await page.getByRole('button', { name: L.check, exact: true }).click();
   await expectText(L.policyValid);
-  await page.getByRole('button', { name: L.saveAndActivate, exact: true }).click();
-  await expectText(L.policyActive);
+  await page.getByRole('button', { name: L.policySave, exact: true }).click();
+  await expectText(L.policySubmitted);
+  await approvePendingPolicy(projectId);
   const active = await waitForApi(
     () => api(`/projects/${projectId}/policies/active`),
     (version) => (version.document.rules ?? []).length === 1,
-    'the saved policy to become active',
+    'the submitted policy to become active',
   );
+  await goto(`/projects/${projectId}/policies`);
   await shot('31-policy-saved', false);
   const first = page.locator('li').filter({ has: page.getByText('v1', { exact: true }) });
   await first.getByRole('button', { name: L.restore, exact: true }).click();
   await expectText(L.policyRestored);
+  await approvePendingPolicy(projectId);
   await waitForApi(
     () => api(`/projects/${projectId}/policies/active`),
     (version) => (version.document.rules ?? []).length === 0,

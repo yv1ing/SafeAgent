@@ -13,13 +13,15 @@ import (
 )
 
 type PolicyVersionView struct {
-	ID        string          `json:"id" required:"true"`
-	Version   int64           `json:"version" required:"true"`
-	Document  json.RawMessage `json:"document" required:"true"`
-	Hash      string          `json:"hash" required:"true"`
-	Note      string          `json:"note" required:"true"`
-	CreatedBy string          `json:"created_by" required:"true"`
-	CreatedAt string          `json:"created_at" required:"true"`
+	ID         string          `json:"id" required:"true"`
+	Version    int64           `json:"version" required:"true"`
+	Document   json.RawMessage `json:"document" required:"true"`
+	Hash       string          `json:"hash" required:"true"`
+	Note       string          `json:"note" required:"true"`
+	CreatedBy  string          `json:"created_by" required:"true"`
+	ApprovalID string          `json:"approval_id" required:"true"`
+	State      string          `json:"state" required:"true" enum:"pending,active,rejected"`
+	CreatedAt  string          `json:"created_at" required:"true"`
 }
 
 type PolicyPage struct {
@@ -83,7 +85,8 @@ func policyVersionView(value *service.PolicyVersion) PolicyVersionView {
 	encoded, _ := json.Marshal(value.Document)
 	return PolicyVersionView{
 		ID: value.ID, Version: value.Version, Document: encoded, Hash: value.Hash,
-		Note: value.Note, CreatedBy: value.CreatedBy, CreatedAt: stamp(value.CreatedAt),
+		Note: value.Note, CreatedBy: value.CreatedBy, ApprovalID: value.ApprovalID,
+		State: value.State, CreatedAt: stamp(value.CreatedAt),
 	}
 }
 

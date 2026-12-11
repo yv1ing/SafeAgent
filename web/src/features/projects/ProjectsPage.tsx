@@ -26,7 +26,7 @@ import { formatDate, formatNumber } from '../../lib/format';
 import { ProjectDialog } from './components/ProjectDialog';
 import { useProjectMutations } from './hooks';
 
-function Metric({ label, value }: { label: string; value: string }) {
+function ProjectMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0 bg-surface px-3 py-2.5">
       <p className="text-xs text-muted">{label}</p>
@@ -97,9 +97,12 @@ function ProjectCard({
       </div>
 
       <div className="grid grid-cols-3 gap-px border-y bg-line">
-        <Metric label={t.projects.calls24h} value={formatNumber(project.calls_24h ?? 0)} />
-        <Metric label={t.projects.blocked24h} value={formatNumber(project.blocked_24h ?? 0)} />
-        <Metric label={t.projects.failureRate} value={project.failure_rate || '0.0%'} />
+        <ProjectMetric label={t.projects.calls24h} value={formatNumber(project.calls_24h ?? 0)} />
+        <ProjectMetric
+          label={t.projects.blocked24h}
+          value={formatNumber(project.blocked_24h ?? 0)}
+        />
+        <ProjectMetric label={t.projects.failureRate} value={project.failure_rate || '0.0%'} />
       </div>
 
       <div className="flex flex-1 flex-col justify-between gap-3 p-4">

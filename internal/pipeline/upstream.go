@@ -184,18 +184,21 @@ func isReservedHeader(name string) bool {
 	return false
 }
 
+// applyHeaders writes channel headers last for every reserved protocol header: a channel is the
+// operator's decision about which revision and which beta features the upstream is called with, so a
+// client must not be able to override it. Non-reserved client headers still reach the upstream.
 func applyHeaders(request *http.Request, channel *entity.Channel, forwarded http.Header) {
-	for name, value := range channel.Headers {
-		if !isReservedHeader(name) {
-			request.Header.Set(name, value)
-		}
-	}
 	for name, values := range forwarded {
 		for _, value := range values {
 			if name == "Anthropic-Beta" && request.Header.Get(name) != "" {
 				request.Header.Set(name, request.Header.Get(name)+","+value)
 				continue
 			}
+			request.Header.Set(name, value)
+		}
+	}
+	for name, value := range channel.Headers {
+		if !isReservedHeader(name) {
 			request.Header.Set(name, value)
 		}
 	}

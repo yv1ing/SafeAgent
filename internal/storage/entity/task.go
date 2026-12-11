@@ -102,6 +102,7 @@ type AgentEvent struct {
 	Payload       json.RawMessage `bun:"type:jsonb" json:"payload"`
 	PrevHash      string          `json:"prev_hash"`
 	Hash          string          `json:"hash"`
+	SchemaVersion string          `bun:"schema_version" json:"schema_version"`
 }
 
 type TaskEvent struct {
@@ -122,6 +123,7 @@ type TaskEvent struct {
 	Payload       json.RawMessage `bun:"type:jsonb" json:"payload"`
 	PrevHash      string          `json:"prev_hash"`
 	Hash          string          `json:"hash"`
+	SchemaVersion string          `bun:"schema_version" json:"schema_version"`
 }
 
 type TaskAuthorityStateRow struct {
@@ -136,28 +138,44 @@ type TaskAuthorityStateRow struct {
 }
 
 type TaskCheckpoint struct {
-	bun.BaseModel `bun:"table:task_checkpoints,alias:tcp"`
-	ID            string    `bun:",pk" json:"id"`
-	ProjectID     string    `json:"project_id"`
-	TaskID        string    `json:"task_id"`
-	FromSeq       int64     `json:"from_seq"`
-	ToSeq         int64     `json:"to_seq"`
-	MerkleRoot    string    `json:"merkle_root"`
-	Signature     string    `json:"signature"`
-	PrevHash      string    `json:"prev_hash"`
-	CreatedAt     time.Time `json:"created_at"`
+	bun.BaseModel      `bun:"table:task_checkpoints,alias:tcp"`
+	ID                 string    `bun:",pk" json:"id"`
+	ProjectID          string    `json:"project_id"`
+	TaskID             string    `json:"task_id"`
+	FromSeq            int64     `json:"from_seq"`
+	ToSeq              int64     `json:"to_seq"`
+	EventCount         int64     `json:"event_count"`
+	HeadHash           string    `json:"head_hash"`
+	MerkleRoot         string    `json:"merkle_root"`
+	MerkleAlgorithm    string    `json:"merkle_algorithm"`
+	PrevCheckpointHash string    `json:"prev_checkpoint_hash"`
+	KeyID              string    `json:"key_id"`
+	Algorithm          string    `json:"algorithm"`
+	Signature          string    `json:"signature"`
+	Final              bool      `json:"final"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 type CapabilityGrant struct {
 	bun.BaseModel    `bun:"table:capability_grants,alias:cg"`
-	ID               string    `bun:",pk" json:"id"`
-	ProjectID        string    `json:"project_id"`
-	TaskID           string    `json:"task_id"`
-	InstanceID       string    `json:"agent_instance_id"`
-	ParentInstanceID string    `json:"parent_instance_id"`
-	Capability       string    `json:"capability"`
-	Source           string    `json:"source"`
-	CreatedAt        time.Time `json:"created_at"`
+	ID               string          `bun:",pk" json:"id"`
+	ProjectID        string          `json:"project_id"`
+	TaskID           string          `json:"task_id"`
+	InstanceID       string          `json:"agent_instance_id"`
+	ParentInstanceID string          `json:"parent_instance_id"`
+	ParentToken      string          `json:"parent_token"`
+	ApprovalID       string          `json:"approval_id"`
+	Capability       string          `json:"capability"`
+	Source           string          `json:"source"`
+	Constraints      json.RawMessage `bun:"type:jsonb" json:"constraints"`
+	IntentHash       string          `json:"intent_hash"`
+	Token            json.RawMessage `bun:"type:jsonb" json:"token"`
+	KeyID            string          `json:"key_id"`
+	IssuedAt         time.Time       `json:"issued_at"`
+	ExpiresAt        time.Time       `json:"expires_at"`
+	Used             int64           `json:"used"`
+	RevokedAt        *time.Time      `json:"revoked_at,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
 }
 
 type Delegation struct {
@@ -184,20 +202,22 @@ type ContentObject struct {
 
 type ContentRef struct {
 	bun.BaseModel   `bun:"table:content_refs,alias:cr"`
-	ID              string    `bun:",pk" json:"id"`
-	ProjectID       string    `json:"project_id"`
-	ObjectHash      string    `json:"object_hash"`
-	TaskID          string    `json:"task_id"`
-	InstanceID      string    `json:"agent_instance_id"`
-	EventID         string    `json:"event_id"`
-	Role            string    `json:"role"`
-	MediaType       string    `json:"media_type"`
-	Size            int64     `json:"size"`
-	Integrity       string    `json:"integrity"`
-	Confidentiality string    `json:"confidentiality"`
-	Assurance       string    `json:"assurance"`
-	RetentionClass  string    `json:"retention_class"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID              string          `bun:",pk" json:"id"`
+	ProjectID       string          `json:"project_id"`
+	ObjectHash      string          `json:"object_hash"`
+	TaskID          string          `json:"task_id"`
+	InstanceID      string          `json:"agent_instance_id"`
+	EventID         string          `json:"event_id"`
+	Role            string          `json:"role"`
+	MediaType       string          `json:"media_type"`
+	Size            int64           `json:"size"`
+	Integrity       string          `json:"integrity"`
+	Confidentiality string          `json:"confidentiality"`
+	Provenance      json.RawMessage `bun:"type:jsonb" json:"provenance"`
+	Taint           json.RawMessage `bun:"type:jsonb" json:"taint"`
+	Assurance       string          `json:"assurance"`
+	RetentionClass  string          `json:"retention_class"`
+	CreatedAt       time.Time       `json:"created_at"`
 }
 
 type Edge struct {
@@ -215,16 +235,23 @@ type Edge struct {
 }
 
 type Checkpoint struct {
-	bun.BaseModel `bun:"table:instance_checkpoints,alias:cp"`
-	ID            string    `bun:",pk" json:"id"`
-	ProjectID     string    `json:"project_id"`
-	InstanceID    string    `json:"instance_id"`
-	FromSeq       int64     `json:"from_seq"`
-	ToSeq         int64     `json:"to_seq"`
-	MerkleRoot    string    `json:"merkle_root"`
-	Signature     string    `json:"signature"`
-	PrevHash      string    `json:"prev_hash"`
-	CreatedAt     time.Time `json:"created_at"`
+	bun.BaseModel      `bun:"table:instance_checkpoints,alias:cp"`
+	ID                 string    `bun:",pk" json:"id"`
+	ProjectID          string    `json:"project_id"`
+	InstanceID         string    `json:"instance_id"`
+	TaskID             string    `json:"task_id"`
+	FromSeq            int64     `json:"from_seq"`
+	ToSeq              int64     `json:"to_seq"`
+	EventCount         int64     `json:"event_count"`
+	HeadHash           string    `json:"head_hash"`
+	MerkleRoot         string    `json:"merkle_root"`
+	MerkleAlgorithm    string    `json:"merkle_algorithm"`
+	PrevCheckpointHash string    `json:"prev_checkpoint_hash"`
+	KeyID              string    `json:"key_id"`
+	Algorithm          string    `json:"algorithm"`
+	Signature          string    `json:"signature"`
+	Final              bool      `json:"final"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 type InstanceStateRow struct {
@@ -314,6 +341,7 @@ type Approval struct {
 	InvocationHash  string     `json:"invocation_hash"`
 	State           string     `json:"state"`
 	Approver        string     `json:"approver"`
+	RequestedBy     string     `json:"requested_by"`
 	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
 	ExecutionCount  int64      `json:"execution_count"`
 	CreatedAt       time.Time  `json:"created_at"`

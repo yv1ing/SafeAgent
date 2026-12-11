@@ -69,7 +69,7 @@ func (store *Store) sealChannelHeaders(channel *entity.Channel) error {
 	if err != nil {
 		return err
 	}
-	sealed, err := secure.SealContext(store.Secret, payload, []byte("channel-headers:"+channel.ID))
+	sealed, err := secure.SealContext(store.EncryptionKey, payload, []byte("channel-headers:"+channel.ID))
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (store *Store) openChannel(channel *entity.Channel) error {
 		channel.Headers = map[string]string{}
 		return nil
 	}
-	plain, err := secure.OpenContext(store.Secret, channel.HeadersSealed, []byte("channel-headers:"+channel.ID))
+	plain, err := secure.OpenContext(store.EncryptionKey, channel.HeadersSealed, []byte("channel-headers:"+channel.ID))
 	if err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ func (store *Store) CreateChannelBundle(ctx context.Context, provider *entity.Pr
 		keys[index].ID = secure.Random(12)
 		keys[index].ChannelID = channel.ID
 		keys[index].Enabled = true
-		sealed, err := secure.SealContext(store.Secret, []byte(keys[index].Secret), []byte("channel-key:"+keys[index].ID))
+		sealed, err := secure.SealContext(store.EncryptionKey, []byte(keys[index].Secret), []byte("channel-key:"+keys[index].ID))
 		if err != nil {
 			return err
 		}
@@ -353,7 +353,7 @@ func (store *Store) ChannelKeys(ctx context.Context, channelID string) ([]entity
 
 func (store *Store) CreateChannelKey(ctx context.Context, channelID, label, secret, visibleSuffix string) (*entity.ChannelKey, error) {
 	id := secure.Random(12)
-	sealed, err := secure.SealContext(store.Secret, []byte(secret), []byte("channel-key:"+id))
+	sealed, err := secure.SealContext(store.EncryptionKey, []byte(secret), []byte("channel-key:"+id))
 	if err != nil {
 		return nil, err
 	}

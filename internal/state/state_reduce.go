@@ -206,7 +206,7 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Model = payload.PublicModel
 	case ledger.KindApprovalRequested, ledger.KindApprovalGranted,
 		ledger.KindApprovalDenied, ledger.KindApprovalConsumed,
-		ledger.KindCapabilityGranted, ledger.KindDelegationGranted:
+		ledger.KindCapabilityGranted, ledger.KindCapabilityConsumed, ledger.KindDelegationGranted:
 		// Authority events belong to the task authority chain, never to an instance chain.
 	case ledger.KindGateDecision:
 		payload, err := ledger.DecodePayload[ledger.GateDecision](event)

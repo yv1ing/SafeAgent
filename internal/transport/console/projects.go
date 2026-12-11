@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yv1ing/SafeAgent/internal/service/access"
 	service "github.com/yv1ing/SafeAgent/internal/service/console"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
@@ -26,6 +27,7 @@ type ProjectView struct {
 	CoverageThreshold      float64 `json:"coverage_threshold" required:"true" description:"Minimum observed-boundary coverage for a safe verdict"`
 	Version                int64   `json:"version" required:"true"`
 	CreatedAt              string  `json:"created_at" required:"true"`
+	Role                   string  `json:"role" required:"true" enum:"admin,approver,viewer" description:"The requesting account's role in this project"`
 	// Summary fields for project card display (24h window)
 	Calls24h          int64  `json:"calls_24h"`
 	Blocked24h        int64  `json:"blocked_24h"`
@@ -151,7 +153,13 @@ func (console *Console) registerProjects() {
 			if value, found := summaries[project.ID]; found {
 				summary = &value
 			}
-			views = append(views, projectViewWithSummary(&project, summary))
+			view := projectViewWithSummary(&project, summary)
+			role, err := console.Project.Role(ctx.Request.Context(), identity.actor(), project.ID)
+			if err != nil {
+				return nil, err
+			}
+			view.Role = string(role)
+			views = append(views, view)
 		}
 		return views, nil
 	})
@@ -169,14 +177,22 @@ func (console *Console) registerProjects() {
 		if err != nil {
 			return nil, err
 		}
-		return projectViewWithSummary(created, &entity.ProjectSummary{}), nil
+		view := projectViewWithSummary(created, &entity.ProjectSummary{})
+		view.Role = string(access.Admin)
+		return view, nil
 	})
 	console.add("GET", "/projects/{project_id}", "getProject", projectPath{}, ProjectView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		found, err := console.Project.Get(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"))
 		if err != nil {
 			return nil, err
 		}
-		return console.projectSummaryView(ctx.Request.Context(), found), nil
+		view := console.projectSummaryView(ctx.Request.Context(), found)
+		role, err := console.Project.Role(ctx.Request.Context(), identity.actor(), found.ID)
+		if err != nil {
+			return nil, err
+		}
+		view.Role = string(role)
+		return view, nil
 	})
 	console.add("PUT", "/projects/{project_id}", "updateProject", updateProjectInput{}, ProjectView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		var input ProjectUpdate
@@ -192,7 +208,9 @@ func (console *Console) registerProjects() {
 		if err != nil {
 			return nil, err
 		}
-		return console.projectSummaryView(ctx.Request.Context(), updated), nil
+		view := console.projectSummaryView(ctx.Request.Context(), updated)
+		view.Role = string(access.Admin)
+		return view, nil
 	})
 	console.add("DELETE", "/projects/{project_id}", "deleteProject", projectPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
 		_, err := console.Project.Delete(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"))

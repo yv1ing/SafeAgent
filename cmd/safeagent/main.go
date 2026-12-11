@@ -16,10 +16,17 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/evidence"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/platform/config"
+	"github.com/yv1ing/SafeAgent/internal/platform/signing"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/transport/console"
 	"github.com/yv1ing/SafeAgent/web"
+)
+
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildTime = "unknown"
 )
 
 func main() {
@@ -38,13 +45,18 @@ func run() error {
 	if flag.NArg() > 0 {
 		command = flag.Arg(0)
 	}
+	// Commands that do not serve traffic do not need a configuration. keygen runs on a fresh host
+	// before any configuration exists, which is exactly when an operator needs the signing pair.
 	configuration, err := config.Load(*configurationPath)
-	if err != nil && command != "openapi" && command != "schema" {
+	if err != nil && command != "openapi" && command != "schema" && command != "version" && command != "keygen" && command != "verify-bundle" {
 		return err
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	switch command {
+	case "version":
+		fmt.Printf("safeagent version=%s commit=%s build_time=%s\n", version, commit, buildTime)
+		return nil
 	case "openapi":
 		payload, err := console.Specification()
 		if err != nil {
@@ -52,25 +64,23 @@ func run() error {
 		}
 		return write(*output, payload)
 	case "schema":
-		dsn := configuration.DatabaseURL
-		if dsn == "" {
-			// Baseline only builds SQL strings via the query builder; it never connects.
-			// A syntactically valid placeholder prevents the driver from panicking.
-			dsn = "postgres://localhost/safeagent"
-		}
-		database := repository.Open(dsn, nil)
-		defer database.Close()
-		baseline, err := database.Baseline()
+		baseline, err := repository.Baseline()
 		if err != nil {
 			return err
 		}
 		return write(*output, []byte(baseline))
+	case "keygen":
+		return keygen(flag.Args()[1:])
 	case "serve":
 		key, err := configuration.Key()
 		if err != nil {
 			return err
 		}
-		database := repository.Open(configuration.DatabaseURL, key)
+		signer, err := configuration.Signer()
+		if err != nil {
+			return err
+		}
+		database := repository.Open(configuration.DatabaseURL, key, signer)
 		defer database.Close()
 		frontend, err := web.Assets()
 		if err != nil {
@@ -78,29 +88,58 @@ func run() error {
 		}
 		return app.Run(ctx, configuration, database, frontend)
 	case "verify-task":
-		key, err := configuration.Key()
+		database, err := openStore(configuration)
 		if err != nil {
 			return err
 		}
-		return verifyTask(ctx, configuration.DatabaseURL, key, flag.Args()[1:])
+		defer database.Close()
+		return verifyTask(ctx, database, flag.Args()[1:])
 	case "export-bundle":
-		key, err := configuration.Key()
+		database, err := openStore(configuration)
 		if err != nil {
 			return err
 		}
-		return exportBundle(ctx, configuration.DatabaseURL, key, flag.Args()[1:])
+		defer database.Close()
+		return exportBundle(ctx, database, flag.Args()[1:])
 	case "verify-bundle":
-		key, err := configuration.Key()
-		if err != nil {
-			return err
-		}
-		return verifyBundle(key, flag.Args()[1:])
+		return verifyBundle(flag.Args()[1:])
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}
 }
 
-func verifyTask(ctx context.Context, databaseURL string, instanceKey []byte, args []string) error {
+// openStore opens the database for a command that reads or writes the ledger. The encryption key and
+// the signing key are both needed: one decrypts stored content, the other verifies checkpoint chains.
+func openStore(configuration config.Config) (*repository.Store, error) {
+	key, err := configuration.Key()
+	if err != nil {
+		return nil, err
+	}
+	signer, err := configuration.Signer()
+	if err != nil {
+		return nil, err
+	}
+	return repository.Open(configuration.DatabaseURL, key, signer), nil
+}
+
+func keygen(args []string) error {
+	flags := flag.NewFlagSet("keygen", flag.ContinueOnError)
+	privatePath := flags.String("private", "signing.pem", "private key output path")
+	publicPath := flags.String("public", "signing.pub", "public key output path")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	private, public, err := signing.Generate()
+	if err != nil {
+		return err
+	}
+	if err := writeMode(*privatePath, private, 0o600); err != nil {
+		return err
+	}
+	return write(*publicPath, public)
+}
+
+func verifyTask(ctx context.Context, database *repository.Store, args []string) error {
 	flags := flag.NewFlagSet("verify-task", flag.ContinueOnError)
 	projectID := flags.String("project", "", "verify one project")
 	taskID := flags.String("task", "", "verify one task id")
@@ -112,8 +151,6 @@ func verifyTask(ctx context.Context, databaseURL string, instanceKey []byte, arg
 	if *limit < 0 {
 		return fmt.Errorf("-limit must be zero or positive")
 	}
-	database := repository.Open(databaseURL, instanceKey)
-	defer database.Close()
 	if err := database.VerifySchema(ctx); err != nil {
 		return err
 	}
@@ -144,7 +181,7 @@ func verifyTask(ctx context.Context, databaseURL string, instanceKey []byte, arg
 	return nil
 }
 
-func exportBundle(ctx context.Context, databaseURL string, instanceKey []byte, args []string) error {
+func exportBundle(ctx context.Context, database *repository.Store, args []string) error {
 	flags := flag.NewFlagSet("export-bundle", flag.ContinueOnError)
 	projectID := flags.String("project", "", "project id")
 	taskID := flags.String("task", "", "task id")
@@ -155,8 +192,6 @@ func exportBundle(ctx context.Context, databaseURL string, instanceKey []byte, a
 	if *projectID == "" || *taskID == "" {
 		return fmt.Errorf("-project and -task are required")
 	}
-	database := repository.Open(databaseURL, instanceKey)
-	defer database.Close()
 	if err := database.VerifySchema(ctx); err != nil {
 		return err
 	}
@@ -165,10 +200,12 @@ func exportBundle(ctx context.Context, databaseURL string, instanceKey []byte, a
 		return err
 	}
 	detail, _ := json.Marshal(map[string]string{"task_id": *taskID})
-	_ = database.RecordOperation(ctx, &entity.OperationLog{
+	if err := database.RecordOperation(ctx, &entity.OperationLog{
 		ID: ledger.NewID("op"), Action: "cli.export_bundle", ProjectID: *projectID,
 		Detail: detail, CreatedAt: time.Now().UTC(),
-	})
+	}); err != nil {
+		return err
+	}
 	payload, err := evidence.Marshal(bundle)
 	if err != nil {
 		return err
@@ -176,9 +213,13 @@ func exportBundle(ctx context.Context, databaseURL string, instanceKey []byte, a
 	return writePrivate(*output, payload)
 }
 
-func verifyBundle(instanceKey []byte, args []string) error {
+// verifyBundle checks an exported bundle offline: it needs the file and, optionally, a pinned public
+// key. Without a pin it trusts the key the bundle carries, which proves internal consistency but not
+// which process produced it.
+func verifyBundle(args []string) error {
 	flags := flag.NewFlagSet("verify-bundle", flag.ContinueOnError)
 	path := flags.String("file", "", "bundle file")
+	pinned := flags.String("public-key", "", "pinned public key file; defaults to the key inside the bundle")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -193,7 +234,21 @@ func verifyBundle(instanceKey []byte, args []string) error {
 	if err != nil {
 		return err
 	}
-	report := evidence.Verify(bundle, instanceKey)
+	public, err := evidence.PublicKeyOf(bundle)
+	if err != nil {
+		return err
+	}
+	if *pinned != "" {
+		value, err := os.ReadFile(*pinned)
+		if err != nil {
+			return err
+		}
+		public, err = signing.ParsePublicKey(value)
+		if err != nil {
+			return err
+		}
+	}
+	report := evidence.Verify(bundle, public)
 	encoded, _ := json.MarshalIndent(report, "", "  ")
 	fmt.Println(string(encoded))
 	if !report.Valid {

@@ -39,6 +39,9 @@
 | PUT | `/console/api/projects/{project_id}` | `updateProject` | projects |
 | GET | `/console/api/projects/{project_id}/agent-instances` | `listAgentInstances` | agent-instances |
 | GET | `/console/api/projects/{project_id}/agents` | `listAgents` | agents |
+| GET | `/console/api/projects/{project_id}/approvals` | `listApprovals` | approvals |
+| POST | `/console/api/projects/{project_id}/approvals/{approval_id}/deny` | `denyProjectApproval` | approvals |
+| POST | `/console/api/projects/{project_id}/approvals/{approval_id}/grant` | `grantProjectApproval` | approvals |
 | GET | `/console/api/projects/{project_id}/calls` | `listCalls` | calls |
 | GET | `/console/api/projects/{project_id}/calls/{call_id}` | `getCall` | calls |
 | GET | `/console/api/projects/{project_id}/channel-options` | `listChannelOptions` | channel-options |
@@ -52,6 +55,7 @@
 | GET | `/console/api/projects/{project_id}/members` | `listMembers` | members |
 | POST | `/console/api/projects/{project_id}/members` | `addMember` | members |
 | DELETE | `/console/api/projects/{project_id}/members/{user_id}` | `removeMember` | members |
+| PUT | `/console/api/projects/{project_id}/members/{user_id}` | `updateMemberRole` | members |
 | GET | `/console/api/projects/{project_id}/operations` | `listProjectOperations` | operations |
 | GET | `/console/api/projects/{project_id}/policies` | `listPolicies` | policies |
 | POST | `/console/api/projects/{project_id}/policies` | `savePolicy` | policies |

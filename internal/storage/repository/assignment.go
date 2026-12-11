@@ -231,6 +231,9 @@ func ensureTurn(ctx context.Context, tx bun.Tx, task *entity.Task, resolution li
 		}
 		return turn, false, nil
 	}
+	if _, err := tx.NewRaw(`SELECT id FROM tasks WHERE id = ? FOR UPDATE`, task.ID).Exec(ctx); err != nil {
+		return nil, false, err
+	}
 	var ordinal int64
 	if err := tx.NewRaw(`SELECT COALESCE(max(ordinal), 0) + 1 FROM turns WHERE task_id = ?`, task.ID).Scan(ctx, &ordinal); err != nil {
 		return nil, false, err

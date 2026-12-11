@@ -2,8 +2,8 @@ package ledger
 
 import (
 	"bytes"
-	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	chainAlgorithm = "HMAC-SHA256"
-	chainVersion   = 1
-	chainKeyLabel  = "SafeAgent/ledger-chain/key/v1"
+	// SchemaVersion is written into every event envelope. A reader that does not know this value
+	// must refuse the chain rather than guess at its shape.
+	SchemaVersion = "2026.12"
+	hashDomain    = "SafeAgent/event"
 )
 
 func Canonicalize(raw []byte) ([]byte, error) {
@@ -149,13 +150,10 @@ func SanitizePayload(payload []byte) []byte {
 	return result
 }
 
-func chainKey(secret []byte) []byte {
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(chainKeyLabel))
-	return mac.Sum(nil)
-}
-
-func Sign(event *Event, secret []byte) error {
+// Seal canonicalises the payload and computes the keyless event hash. The hash proves that two
+// readers see the same event bytes; it deliberately does not prove who wrote them, because that is
+// the job of the checkpoint signature over a range of hashes. A verifier therefore needs no secret.
+func Seal(event *Event) error {
 	payload, err := Canonicalize(SanitizePayload(event.Payload))
 	if err != nil {
 		return fmt.Errorf("ledger: event %s: %w", event.ID, err)
@@ -165,8 +163,11 @@ func Sign(event *Event, secret []byte) error {
 	event.Inputs = nonNilRefs(event.Inputs)
 	event.Outputs = nonNilRefs(event.Outputs)
 	event.Checks = nonNilChecks(event.Checks)
+	if event.Schema == "" {
+		event.Schema = SchemaVersion
+	}
 	material, err := marshalCanonical(hashMaterial{
-		Algorithm: chainAlgorithm, Version: chainVersion,
+		Algorithm: hashAlgorithm, Schema: event.Schema,
 		ID: event.ID, TaskID: event.TaskID, TurnID: event.TurnID, InstanceID: event.InstanceID, ProjectID: event.ProjectID,
 		Seq: event.Seq, Kind: event.Kind, Boundary: event.Boundary, Actor: event.Actor,
 		Principal: event.Principal, CallID: event.CallID, ActionID: event.ActionID,
@@ -178,15 +179,16 @@ func Sign(event *Event, secret []byte) error {
 	if err != nil {
 		return err
 	}
-	mac := hmac.New(sha256.New, chainKey(secret))
-	mac.Write(material)
-	event.Hash = hex.EncodeToString(mac.Sum(nil))
+	digest := sha256.Sum256(append([]byte(hashDomain+"\x00"), material...))
+	event.Hash = hex.EncodeToString(digest[:])
 	return nil
 }
 
+const hashAlgorithm = "SHA-256"
+
 type hashMaterial struct {
 	Algorithm  string          `json:"alg"`
-	Version    int             `json:"v"`
+	Schema     string          `json:"schema"`
 	ID         string          `json:"id"`
 	TaskID     string          `json:"task_id,omitempty"`
 	TurnID     string          `json:"turn_id,omitempty"`
@@ -208,7 +210,9 @@ type hashMaterial struct {
 	PrevHash   string          `json:"prev_hash"`
 }
 
-func VerifyChain(events []Event, secret []byte) ChainReport {
+// VerifyChain recomputes every hash and checks the previous-hash chain. It needs no key, so any
+// reader of an exported bundle can run it.
+func VerifyChain(events []Event) ChainReport {
 	report := ChainReport{Status: StatusVerified}
 	previous := ""
 	for index := range events {
@@ -220,12 +224,15 @@ func VerifyChain(events []Event, secret []byte) ChainReport {
 		if event.PrevHash != previous {
 			return brokenReport(event.Seq, "previous_hash_mismatch")
 		}
+		if event.Schema != SchemaVersion {
+			return brokenReport(event.Seq, "unknown_schema")
+		}
 		expected := event
 		expected.Hash = ""
-		if err := Sign(&expected, secret); err != nil {
+		if err := Seal(&expected); err != nil {
 			return brokenReport(event.Seq, "invalid_payload")
 		}
-		if !hmac.Equal([]byte(expected.Hash), []byte(event.Hash)) {
+		if subtle.ConstantTimeCompare([]byte(expected.Hash), []byte(event.Hash)) != 1 {
 			return brokenReport(event.Seq, "hash_mismatch")
 		}
 		previous = event.Hash

@@ -15,6 +15,41 @@ import (
 
 const MaximumNameLength = 120
 
+// Role is a project membership role. Administrator is the global superuser flag, not a project role.
+type Role string
+
+const (
+	Viewer   Role = "viewer"
+	Approver Role = "approver"
+	Admin    Role = "admin"
+)
+
+func ParseRole(value string) (Role, error) {
+	switch role := Role(strings.TrimSpace(value)); role {
+	case Viewer, Approver, Admin:
+		return role, nil
+	}
+	return "", Invalid("invalid_project_role")
+}
+
+func (role Role) rank() int {
+	switch role {
+	case Viewer:
+		return 1
+	case Approver:
+		return 2
+	case Admin:
+		return 3
+	}
+	return 0
+}
+
+func (role Role) Allows(minimum Role) bool { return role.rank() >= minimum.rank() }
+
+// CanApprove admits an approver and above; CanConfigure admits only a project administrator.
+func (role Role) CanApprove() bool   { return role.Allows(Approver) }
+func (role Role) CanConfigure() bool { return role.Allows(Admin) }
+
 type Actor struct {
 	UserID        string
 	Administrator bool
@@ -71,22 +106,55 @@ func (actor Actor) RequireAdmin() error {
 // ProjectAccess is what RequireProject needs from storage.
 type ProjectAccess interface {
 	Project(ctx context.Context, id string) (*entity.Project, error)
-	Membership(ctx context.Context, projectID, userID string) (bool, error)
+	Membership(ctx context.Context, projectID, userID string) (string, bool, error)
+}
+
+// ProjectRole resolves the actor's role in an existing project. Administrators are admitted to every
+// project as its administrator; non-members get the same not-found answer as a missing project.
+func (actor Actor) ProjectRole(ctx context.Context, access ProjectAccess, projectID string) (Role, error) {
+	if actor.Administrator {
+		if _, err := access.Project(ctx, projectID); err != nil {
+			return "", Translate(err)
+		}
+		return Admin, nil
+	}
+	stored, member, err := access.Membership(ctx, projectID, actor.UserID)
+	if err != nil {
+		return "", err
+	}
+	if !member {
+		return "", NotFound()
+	}
+	role, err := ParseRole(stored)
+	if err != nil {
+		return "", Forbidden()
+	}
+	return role, nil
 }
 
 // RequireProject admits administrators and members of an existing project. Everyone else gets the
 // same not-found answer as for a project that does not exist, so ids cannot be probed.
 func (actor Actor) RequireProject(ctx context.Context, access ProjectAccess, projectID string) error {
-	if actor.Administrator {
-		_, err := access.Project(ctx, projectID)
-		return Translate(err)
-	}
-	member, err := access.Membership(ctx, projectID, actor.UserID)
+	_, err := actor.ProjectRole(ctx, access, projectID)
+	return err
+}
+
+// RequireProjectRole admits administrators and members whose role meets minimum.
+func (actor Actor) RequireProjectRole(ctx context.Context, access ProjectAccess, projectID string, minimum Role) error {
+	role, err := actor.ProjectRole(ctx, access, projectID)
 	if err != nil {
 		return err
 	}
-	if !member {
-		return NotFound()
+	if !role.Allows(minimum) {
+		return Forbidden()
+	}
+	return nil
+}
+
+// RequireDecider refuses a decision by the user who requested it.
+func (actor Actor) RequireDecider(requestedBy string) error {
+	if requestedBy != "" && requestedBy == actor.UserID {
+		return Denied("self_approval")
 	}
 	return nil
 }

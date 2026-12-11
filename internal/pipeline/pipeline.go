@@ -41,6 +41,7 @@ type Pipeline struct {
 	policies   *policyCache
 	veto       Veto
 	inflight   *inflight
+	issuer     Issuer
 }
 
 type Options struct {
@@ -51,6 +52,7 @@ type Options struct {
 	Logger    *slog.Logger
 	IDs       func() string
 	Veto      Veto
+	Issuer    Issuer
 }
 
 // New wires a pipeline; every option has a usable default.
@@ -108,6 +110,7 @@ func New(repository Repository, secret []byte, options Options) *Pipeline {
 		policies:   &policyCache{entries: map[string]policyEntry{}},
 		veto:       options.Veto,
 		inflight:   newInflight(),
+		issuer:     options.Issuer,
 	}
 }
 

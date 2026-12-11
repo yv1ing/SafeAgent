@@ -19,7 +19,7 @@ test('task tones follow the verdict and coverage threshold', () => {
   assert.equal(taskStateTone('ended'), 'neutral');
 });
 
-test('approvals are decidable only for an administrator with a pending idle approval', () => {
+test('approvals are decidable only for an approver with a pending idle approval', () => {
   assert.equal(approvalDecidable(true, 'pending', false), true);
   assert.equal(approvalDecidable(false, 'pending', false), false);
   assert.equal(approvalDecidable(true, 'granted', false), false);

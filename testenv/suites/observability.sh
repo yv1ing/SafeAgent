@@ -143,7 +143,7 @@ check "the gateway response carries nosniff" "$(sed -n 's/^[Xx]-[Cc]ontent-[Tt]y
 check "the gateway response forbids framing" "$(sed -n 's/^[Xx]-[Ff]rame-[Oo]ptions: //p' "$LAB_RUNTIME/observability/failover.headers" | tr -d '\r' | head -1)" "DENY"
 
 # A policy block settles as a blocked call, so both the decision and the terminal block counters move.
-api_post "/projects/$project/policies" '{"document":{"rules":[{"id":"observability-block","name":"Observability block","enabled":true,"priority":100,"phase":"request","when":"true","action":"block","severity":"info","reason":"observability probe"}]},"note":"observability"}' >/dev/null
+policy_save "$project" '{"document":{"rules":[{"id":"observability-block","name":"Observability block","enabled":true,"priority":100,"phase":"request","when":"true","action":"block","severity":"info","reason":"observability probe"}]},"note":"observability"}' >/dev/null
 block_body=$(jq -nc --arg model "$route" '{model:$model,stream:false,max_tokens:16,messages:[{role:"user",content:"blocked"}]}')
 http=$(gateway_send chat "$route" "$key" "$LAB_RUNTIME/observability/blocked.json" "$block_body" false 60)
 check "the policy probe is refused" "$http" "403"
@@ -156,7 +156,7 @@ check "the blocked call metric delta" "$(( $(counter safeagent_blocked_total) - 
 check "the gate decision metric delta" "$(( $(counter safeagent_gate_decisions_total) - decisions_before ))" "1"
 blocked_state=$(api_get "/projects/$project/calls?limit=10" | jq -r '.items[0] | "\(.state)/\(.outcome)"')
 check "the blocked call is recorded completed with a blocked outcome" "$blocked_state" "completed/blocked"
-api_post "/projects/$project/policies" '{"document":{"rules":[]},"note":"observability reset"}' >/dev/null
+policy_save "$project" '{"document":{"rules":[]},"note":"observability reset"}' >/dev/null
 
 for _ in $(seq 1 30); do
   [ "$(counter safeagent_in_flight)" = "0" ] && break

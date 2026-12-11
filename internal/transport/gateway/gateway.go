@@ -26,26 +26,6 @@ func NewHandler(service *pipeline.Pipeline, settings pipeline.Settings) *Handler
 	return &Handler{pipeline: service, settings: settings}
 }
 
-func (handler *Handler) Register(router *gin.Engine) {
-	router.POST("/v1/chat/completions", handler.endpoint(model.Chat))
-	router.POST("/v1/responses", handler.endpoint(model.Responses))
-	router.POST("/v1/messages", handler.endpoint(model.Messages))
-	router.POST("/v1/messages/count_tokens", handler.countTokens(model.Messages, classify.CountTokens))
-	router.POST("/v1/responses/input_tokens", handler.countTokens(model.Responses, classify.CountTokens))
-	router.GET("/v1/models", handler.models)
-	router.GET("/v1/models/:model", handler.model)
-	router.GET("/v1beta/models", handler.geminiModels)
-	router.GET("/v1beta/models/:model", handler.geminiModel)
-	router.POST("/v1beta/models/*action", handler.geminiAction)
-	router.GET("/v1/responses", handler.responsesSocket)
-	router.GET("/v1/responses/:id", handler.retrieveResponse)
-	router.GET("/v1/responses/:id/input_items", handler.inputItems)
-	router.POST("/v1/responses/:id/cancel", handler.cancelResponse)
-	router.DELETE("/v1/responses/:id", handler.deleteResponse)
-	router.POST("/v1/embeddings", handler.passthrough(provider.AuxiliaryEmbeddings, classify.Embeddings))
-	router.POST("/v1/moderations", handler.passthrough(provider.AuxiliaryModerations, classify.Moderations))
-}
-
 func (handler *Handler) endpoint(kind model.Format) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		body, failure := handler.readBody(ctx)

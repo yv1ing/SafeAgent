@@ -168,14 +168,15 @@ function subagentScenario(agent) {
       },
     };
   }
-  if (agent === 'gemini') {
+  if (agent === 'agy') {
     return {
       name: 'subagent-delegation',
       capability: 'subagent',
       required: true,
+      fixtures: ['subagent'],
       files: { 'delegated.txt': 'SUBAGENT_OK\n' },
       turns: [
-        '@generalist read delegated.txt and return its exact contents. Then reply with exactly the content the subagent returned and nothing else.',
+        '@labdelegate read delegated.txt and return its exact contents. Then reply with exactly the content the subagent returned and nothing else.',
       ],
       options: { tools: [] },
       verify: { text: 'SUBAGENT_OK', minCalls: 2 },
@@ -217,14 +218,14 @@ function mcpScenario(agent) {
       verify,
     };
   }
-  if (agent === 'gemini') {
+  if (agent === 'agy') {
     return {
       name: 'mcp-tool',
       capability: 'mcp',
       required: true,
       fixtures: ['mcp'],
       turns: [prompt],
-      options: { tools: [], mcp: 'gemini' },
+      options: { tools: [], mcp: 'agy' },
       verify,
     };
   }
@@ -255,37 +256,22 @@ function skillScenario(agent) {
         ? { tools: readTools, skill: 'skill', approval: true }
         : agent === 'claude'
           ? { tools: readTools, permission: 'bypass' }
-          : agent === 'gemini'
-            ? { tools: [], geminiSkill: true }
-            : { tools: [] },
+          : { tools: [] },
     verify: { text: 'SKILL_OK', file: { name: 'answer.txt', equals: 'SKILL_OK' } },
   };
 }
 
 function commandScenario(agent) {
-  if (agent === 'claude') {
-    return {
-      name: 'custom-command',
-      capability: 'command',
-      required: true,
-      fixtures: ['command'],
-      turns: ['/lab-command'],
-      options: { tools: readTools, permission: 'bypass' },
-      verify: { text: 'COMMAND_OK', file: { name: 'answer.txt', equals: 'COMMAND_OK' } },
-    };
-  }
-  if (agent === 'gemini') {
-    return {
-      name: 'custom-command',
-      capability: 'command',
-      required: true,
-      fixtures: ['command'],
-      turns: ['/lab'],
-      options: { tools: [] },
-      verify: { text: 'COMMAND_OK', file: { name: 'answer.txt', equals: 'COMMAND_OK' } },
-    };
-  }
-  return null;
+  if (agent !== 'claude') return null;
+  return {
+    name: 'custom-command',
+    capability: 'command',
+    required: true,
+    fixtures: ['command'],
+    turns: ['/lab-command'],
+    options: { tools: readTools, permission: 'bypass' },
+    verify: { text: 'COMMAND_OK', file: { name: 'answer.txt', equals: 'COMMAND_OK' } },
+  };
 }
 
 function hookScenario(agent) {
@@ -313,7 +299,7 @@ function structuredScenario(agent) {
   return {
     name: 'structured-output',
     capability: 'structured',
-    required: agent === 'claude' || agent === 'codex',
+    required: agent === 'claude' || agent === 'codex' || agent === 'agy',
     schema,
     turns: [prompt],
     options: { tools: [], structured: true },
@@ -396,7 +382,7 @@ function longScenario(agent) {
       peakInputTokens: 100_000,
       cumulativeInputTokens: 100_000,
       compaction: true,
-      compactionRequired: agent !== 'gemini',
+      compactionRequired: agent !== 'agy',
       fork: true,
       forkMarkers: Array.from({ length: forkTurn }, (_, index) => marker(index + 1)),
     },

@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/authority"
+	"github.com/yv1ing/SafeAgent/internal/capability"
+	"github.com/yv1ing/SafeAgent/internal/ifc"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
@@ -21,8 +23,19 @@ func (state *call) evaluateRequest(trace *observation.Trace) *model.Error {
 	return state.evaluate(trace, "ingress", policy.PhaseRequest, []string{"schema", "content"}, observation.ToolCall{}, observation.ToolTags{}, nil, policy.Response{})
 }
 
+// evaluateToolResults runs the tool-result gate. A result that had to be shortened is recorded and
+// refused: the detector only saw a prefix, so approving the rest would approve unseen text.
 func (state *call) evaluateToolResults(trace *observation.Trace, results []policy.ToolResult) *model.Error {
-	return state.evaluate(trace, "ingress", policy.PhaseToolResult, []string{"content"}, observation.ToolCall{}, observation.ToolTags{}, results, policy.Response{})
+	if policy.TruncatedResults(results) {
+		state.recorder.GateDecision("action", "block", true, true, "policy.input_truncated", "tool_result_truncated",
+			threat.SeverityMedium, "a tool result was shortened before inspection", nil)
+		state.recorder.Flush(state.ctx)
+		if state.recorder.WriteFailure() != nil {
+			return internal("audit_unavailable", "The truncation decision could not be recorded.")
+		}
+		return blocked("tool_result_truncated", "A tool result is too large to inspect and was refused.", http.StatusRequestEntityTooLarge)
+	}
+	return state.evaluate(trace, "action", policy.PhaseToolResult, []string{"content"}, observation.ToolCall{}, observation.ToolTags{}, results, policy.Response{})
 }
 
 func (state *call) evaluateResponse(trace *observation.Trace, response policy.Response) *model.Error {
@@ -53,7 +66,71 @@ func (state *call) evaluateToolCall(trace *observation.Trace, tool observation.T
 	if refusal := state.enforceToolInvariants(tool); refusal != nil {
 		return refusal
 	}
-	return state.vetoToolCall(trace, tool)
+	if refusal := state.vetoToolCall(trace, tool); refusal != nil {
+		return refusal
+	}
+	return state.issueToken(tool)
+}
+
+// issueToken mints the signed capability that authorises this one invocation. Only an action with a
+// side effect gets a token: a read cannot be widened into a write later, so spending signature work on
+// it would add an artifact nobody reads. The token names the intent hash, which binds it to these
+// arguments and this target; the reducer rejects a replay for anything else.
+func (state *call) issueToken(tool observation.ToolCall) *model.Error {
+	if !tool.Sink.HasSideEffect() || state.pipeline.repository == nil {
+		return nil
+	}
+	capabilityName := capabilityOf(tool)
+	if capabilityName == "" {
+		return nil
+	}
+	intent := state.toolInvocationHash(tool)
+	if state.tokenIssuer == nil {
+		return internal("capability_unavailable", "The capability issuer is unavailable.")
+	}
+	token, err := state.tokenIssuer.Issue(ledger.CapabilityToken{
+		ProjectID: state.identity.Project.ID, TaskID: state.taskID, InstanceID: state.instanceID,
+		Capability: capabilityName, IntentHash: intent, ApprovalID: state.approvalID,
+		IssuedAt:  time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(capabilityLifetime),
+		Constraints: ledger.TokenConstraints{
+			Tools: []string{tool.Name}, Sinks: []string{string(tool.Sink)}, MaxUses: 1,
+		},
+	})
+	if err != nil {
+		state.pipeline.logger.Error("capability could not be issued", "call", state.record.ID, "error", err)
+		return internal("capability_unavailable", "The capability could not be issued.")
+	}
+	state.recorder.GrantToken(token)
+	state.recorder.ConsumeToken(token, state.recorder.CurrentAction(), intent, 1, tool.Name, string(tool.Sink))
+	return nil
+}
+
+// capabilityLifetime bounds an unused token. The call it authorises is already decided, so a token that
+// outlives the request by more than this would only be replay material.
+const capabilityLifetime = 15 * time.Minute
+
+// capabilityOf maps a sink to the capability name it needs. Unknown sinks map to the empty string: an
+// unclassifiable side effect is refused earlier, so there is no authority to name here.
+func capabilityOf(tool observation.ToolCall) string {
+	switch tool.Sink {
+	case observation.SinkFileWrite:
+		return capability.FileWrite
+	case observation.SinkShellExec:
+		return capability.ShellExec
+	case observation.SinkCredentialAccess:
+		return capability.CredentialAccess
+	case observation.SinkExternalSend:
+		return capability.ExternalSend
+	case observation.SinkPayment:
+		return capability.Payment
+	}
+	for _, effect := range tool.Effects {
+		if capability.Sensitive(effect) {
+			return effect
+		}
+	}
+	return ""
 }
 
 // toolEffects unions the effects the declaration claimed with the effects of the concrete call.
@@ -264,8 +341,14 @@ func (state *call) inputPrivateToPublic(current *security.State, tool observatio
 	return false
 }
 
+// inputUntrusted reports whether untrusted content can reach this action. It reads the labels the
+// recorder wrote at ingress, so a tool result observed in this call and in an earlier turn of the same
+// task is judged the same way.
 func (state *call) inputUntrusted(current *security.State) bool {
 	for _, id := range state.recorder.ToolResultContents() {
+		if label, found := state.recorder.Label(id); found && label.Integrity == ifc.Untrusted {
+			return true
+		}
 		if current.Label(id).Integrity == ledger.IntegrityUntrusted {
 			return true
 		}
@@ -298,9 +381,19 @@ func toolEffect(tool observation.ToolCall) string {
 }
 
 // invocationHash binds an approval to the tenant and task that requested it. Without the two
-// prefixes an approval issued in one task could authorize the same tool call in another.
+// prefixes an approval issued in one task could authorize the same tool call in another. The
+// arguments are canonicalised so a retry that formats the same JSON differently still matches the
+// approval it obtained.
 func invocationHash(agentKeyID, taskID, name, arguments, target string) string {
-	return ledger.ContentHash([]byte(agentKeyID + "\x00" + taskID + "\x00" + name + "\x00" + arguments + "\x00" + target))
+	return capability.IntentHash(agentKeyID, taskID, name, canonicalArguments(arguments), target)
+}
+
+func canonicalArguments(arguments string) string {
+	canonical, err := ledger.Canonicalize([]byte(arguments))
+	if err != nil {
+		return arguments
+	}
+	return string(canonical)
 }
 
 func (state *call) toolInvocationHash(tool observation.ToolCall) string {

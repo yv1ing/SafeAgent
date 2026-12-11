@@ -194,15 +194,14 @@ type Media struct {
 // Item is one typed part of a turn. Tool results carry nested items. Origin and Trust travel with
 // the content itself, so a detector never has to infer them from the turn's role.
 type Item struct {
-	Kind       ItemKind       `json:"kind"`
-	Origin     Origin         `json:"origin"`
-	Trust      Trust          `json:"trust"`
-	Text       Value          `json:"text,omitempty"`
-	ToolCall   *ToolCall      `json:"tool_call,omitempty"`
-	ToolResult *ToolResult    `json:"tool_result,omitempty"`
-	Media      *Media         `json:"media,omitempty"`
-	Attributes map[string]any `json:"attributes,omitempty"`
-	Locator    Locator        `json:"locator,omitempty"`
+	Kind       ItemKind    `json:"kind"`
+	Origin     Origin      `json:"origin"`
+	Trust      Trust       `json:"trust"`
+	Text       Value       `json:"text,omitempty"`
+	ToolCall   *ToolCall   `json:"tool_call,omitempty"`
+	ToolResult *ToolResult `json:"tool_result,omitempty"`
+	Media      *Media      `json:"media,omitempty"`
+	Locator    Locator     `json:"locator,omitempty"`
 }
 
 type Turn struct {

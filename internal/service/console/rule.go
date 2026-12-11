@@ -46,17 +46,6 @@ func (input RuleInput) validate() error {
 	return nil
 }
 
-// A blocking redaction rule refuses whole requests, so only an administrator may introduce or
-// keep one; members may still manage replacing and alerting rules.
-func requireRuleAdmin(actor access.Actor, actions ...string) error {
-	for _, action := range actions {
-		if action == string(redact.ActionBlock) {
-			return actor.RequireAdmin()
-		}
-	}
-	return nil
-}
-
 func (service *RuleService) Detectors() []redact.Detector { return redact.Detectors }
 
 func (service *RuleService) List(ctx context.Context, actor access.Actor, projectID string) ([]entity.Rule, error) {
@@ -67,13 +56,10 @@ func (service *RuleService) List(ctx context.Context, actor access.Actor, projec
 }
 
 func (service *RuleService) Create(ctx context.Context, actor access.Actor, projectID string, input RuleInput) (*entity.Rule, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if err := input.validate(); err != nil {
-		return nil, err
-	}
-	if err := requireRuleAdmin(actor, input.Action); err != nil {
 		return nil, err
 	}
 	created, err := service.store.CreateRule(ctx, projectID, input.entity(), redact.MaximumRules)
@@ -84,7 +70,7 @@ func (service *RuleService) Create(ctx context.Context, actor access.Actor, proj
 }
 
 func (service *RuleService) Update(ctx context.Context, actor access.Actor, projectID, ruleID string, input RuleInput) (*entity.Rule, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if err := access.RequireVersion(input.Version); err != nil {
@@ -93,27 +79,20 @@ func (service *RuleService) Update(ctx context.Context, actor access.Actor, proj
 	if err := input.validate(); err != nil {
 		return nil, err
 	}
-	existing, err := service.store.Rule(ctx, projectID, ruleID)
-	if err != nil {
+	if _, err := service.store.Rule(ctx, projectID, ruleID); err != nil {
 		return nil, access.Translate(err)
-	}
-	if err := requireRuleAdmin(actor, input.Action, existing.Action); err != nil {
-		return nil, err
 	}
 	updated, err := service.store.UpdateRule(ctx, projectID, ruleID, input.entity(), input.Version)
 	return updated, access.Translate(err)
 }
 
 func (service *RuleService) Delete(ctx context.Context, actor access.Actor, projectID, ruleID string) (*entity.Rule, error) {
-	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	rule, err := service.store.Rule(ctx, projectID, ruleID)
 	if err != nil {
 		return nil, access.Translate(err)
-	}
-	if err := requireRuleAdmin(actor, rule.Action); err != nil {
-		return nil, err
 	}
 	return rule, access.Translate(service.store.DeleteRule(ctx, projectID, ruleID, rule.Action, rule.Version))
 }

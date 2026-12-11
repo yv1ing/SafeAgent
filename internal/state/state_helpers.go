@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/ifc"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 )
 
@@ -48,33 +49,17 @@ func mergeLabel(state *State, contentID, integrity, confidentiality string) {
 // IntegrityRank returns the monotonic rank of an integrity label. Callers compare ranks instead
 // of enumerating values, so a stricter label can never be read as weaker.
 func IntegrityRank(value string) int {
-	switch value {
-	case ledger.IntegrityUntrusted:
-		return 3
-	case ledger.IntegrityUnknown:
-		return 2
-	case ledger.IntegrityTrusted:
-		return 1
-	}
-	return 0
+	return ifc.IntegrityRank(ifc.Integrity(value))
 }
 
 // ConfidentialityRank returns the monotonic rank of a confidentiality label.
 func ConfidentialityRank(value string) int {
-	switch value {
-	case ledger.ConfidentialityUserIdentity:
-		return 3
-	case ledger.ConfidentialityPrivate:
-		return 2
-	case ledger.ConfidentialityPublic:
-		return 1
-	}
-	return 0
+	return ifc.ConfidentialityRank(ifc.Confidentiality(value))
 }
 
 // ConfidentialityAtLeast reports whether a label is at least as restrictive as the threshold.
 func ConfidentialityAtLeast(value, threshold string) bool {
-	return ConfidentialityRank(value) >= ConfidentialityRank(threshold)
+	return ifc.AtLeast(ifc.Confidentiality(value), ifc.Confidentiality(threshold))
 }
 
 func grantCapability(state *State, capability Capability) {

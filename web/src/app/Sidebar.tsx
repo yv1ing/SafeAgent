@@ -4,7 +4,7 @@ import { useLocale } from '../i18n';
 import { cn } from '../lib/cn';
 import { Badge } from '../components/ui/badge';
 import { Tooltip } from '../components/ui/tooltip';
-import { useCurrentProjectId, useCurrentUser } from './context';
+import { useCurrentProjectId, useCurrentUser, useProjectPermissions } from './context';
 import { globalGroups, globalItems, projectGroups, visibleItems, type NavItem } from './navigation';
 
 const navItemClass =
@@ -83,6 +83,7 @@ export function Sidebar({
 }) {
   const { t } = useLocale();
   const user = useCurrentUser();
+  const { canApprove } = useProjectPermissions();
   const projectId = useCurrentProjectId();
   const inProject = Boolean(projectId);
   const compact = collapsed && !mobile;
@@ -122,7 +123,7 @@ export function Sidebar({
         {inProject ? (
           <>
             {projectGroups.map((group) => {
-              const items = visibleItems(group.items, user.administrator);
+              const items = visibleItems(group.items, user.administrator, canApprove);
               if (items.length === 0) return null;
               return (
                 <div key={group.key} className="flex flex-col gap-0.5">
@@ -141,14 +142,14 @@ export function Sidebar({
             })}
             <div className="mt-3 flex flex-col gap-0.5 border-t pt-1">
               <SectionTitle collapsed={compact}>{t.app.consoleGroup}</SectionTitle>
-              {visibleItems(globalItems, user.administrator).map((item) => (
+              {visibleItems(globalItems, user.administrator, canApprove).map((item) => (
                 <NavLink key={item.key} item={item} collapsed={compact} onNavigate={onNavigate} />
               ))}
             </div>
           </>
         ) : (
           globalGroups.map((group) => {
-            const items = visibleItems(group.items, user.administrator);
+            const items = visibleItems(group.items, user.administrator, canApprove);
             if (items.length === 0) return null;
             return (
               <div key={group.key} className="flex flex-col gap-0.5">

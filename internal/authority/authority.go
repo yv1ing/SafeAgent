@@ -5,17 +5,22 @@
 package authority
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/yv1ing/SafeAgent/internal/capability"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 )
 
 var (
+	ErrEscalation   = errors.New("the capability token widens its parent")
 	ErrNotPending   = errors.New("the approval is not pending")
 	ErrConsumed     = errors.New("the approval has already been consumed")
 	ErrUnknownGrant = errors.New("the grant is unknown")
+	ErrExhausted    = errors.New("the capability has no uses left")
+	ErrUnapproved   = errors.New("the capability is not backed by a granted approval")
 )
 
 type Approval struct {
@@ -53,14 +58,23 @@ type State struct {
 	HeadEvent    string                `json:"head_event"`
 	Approvals    map[string]Approval   `json:"approvals"`
 	Capabilities []Capability          `json:"capabilities"`
+	Tokens       map[string]TokenState `json:"tokens"`
 	Delegations  map[string]Delegation `json:"delegations"`
 	UpdatedAt    time.Time             `json:"updated_at,omitempty"`
+}
+
+// TokenState is the reduced life of one signed capability token: the token itself plus the number
+// of times the chain records it being spent.
+type TokenState struct {
+	Token ledger.CapabilityToken `json:"token"`
+	Uses  int64                  `json:"uses"`
 }
 
 func New(taskID, projectID string) *State {
 	return &State{
 		TaskID: taskID, ProjectID: projectID,
 		Approvals: map[string]Approval{}, Delegations: map[string]Delegation{},
+		Tokens: map[string]TokenState{},
 	}
 }
 
@@ -73,6 +87,9 @@ func Clone(previous *State) *State {
 	next.Capabilities = append([]Capability(nil), previous.Capabilities...)
 	for id, delegation := range previous.Delegations {
 		next.Delegations[id] = delegation
+	}
+	for id, token := range previous.Tokens {
+		next.Tokens[id] = token
 	}
 	return next
 }
@@ -166,10 +183,42 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		if err != nil {
 			return nil, err
 		}
+		if payload.Token != nil {
+			if err := recordToken(state, event, payload); err != nil {
+				return nil, err
+			}
+			break
+		}
 		state.Capabilities = append(state.Capabilities, Capability{
 			ID: payload.Capability, InstanceID: payload.InstanceID,
 			Parent: payload.ParentInstance, Source: payload.Source, CreatedAt: event.At,
 		})
+	case ledger.KindCapabilityConsumed:
+		payload, err := ledger.DecodePayload[ledger.CapabilityConsumed](event)
+		if err != nil {
+			return nil, err
+		}
+		recorded, found := state.Tokens[payload.TokenID]
+		if !found {
+			return nil, ErrUnknownGrant
+		}
+		request := capability.Request{
+			ProjectID: recorded.Token.ProjectID, TaskID: recorded.Token.TaskID,
+			InstanceID: payload.InstanceID, Capability: payload.Capability,
+			Tool: payload.Tool, Sink: payload.Sink, Label: payload.Label,
+			IntentHash: payload.IntentHash, Uses: recorded.Uses,
+		}
+		if err := capability.Authorize(recorded.Token, request, event.At); err != nil {
+			return nil, err
+		}
+		if recorded.Token.ApprovalID != "" {
+			approval, found := state.Approvals[recorded.Token.ApprovalID]
+			if !found || approval.State != "granted" {
+				return nil, ErrUnapproved
+			}
+		}
+		recorded.Uses++
+		state.Tokens[payload.TokenID] = recorded
 	case ledger.KindDelegationGranted:
 		payload, err := ledger.DecodePayload[ledger.DelegationGranted](event)
 		if err != nil {
@@ -226,4 +275,68 @@ func Allows(held []string, capability string) bool {
 		}
 	}
 	return false
+}
+
+// recordToken stores a signed capability token and checks that its constrained dimensions agree
+// with the event that carries it. A token that names another subject is rejected here; the signature
+// is checked by VerifyTokens, because the reducer runs without the signing key in a replay while the
+// verifier holds the public half.
+func recordToken(state *State, event *ledger.Event, payload ledger.CapabilityGranted) error {
+	token := *payload.Token
+	if token.TaskID != state.TaskID || token.ProjectID != state.ProjectID {
+		return ErrEscalation
+	}
+	if token.InstanceID != payload.InstanceID || token.Capability != payload.Capability {
+		return ErrEscalation
+	}
+	if token.Signature == "" {
+		return ErrUnknownGrant
+	}
+	if recorded, found := state.Tokens[token.ID]; found {
+		if recorded.Token.Capability != token.Capability || recorded.Token.InstanceID != token.InstanceID {
+			return ErrEscalation
+		}
+		return nil
+	}
+	if token.ParentToken != "" {
+		parent, found := state.Tokens[token.ParentToken]
+		if !found {
+			return ErrUnknownGrant
+		}
+		narrowed, err := capability.Attenuate(parent.Token, token)
+		if err != nil {
+			return ErrEscalation
+		}
+		token = narrowed
+	}
+	state.Tokens[token.ID] = TokenState{Token: token}
+	state.Capabilities = append(state.Capabilities, Capability{
+		ID: payload.Capability, InstanceID: payload.InstanceID,
+		Parent: payload.ParentInstance, Source: payload.Source, CreatedAt: event.At,
+	})
+	return nil
+}
+
+// VerifyTokens checks the Ed25519 signature on every capability grant that carries a token. The
+// reducer stays keyless so a replay works without the signing key; a verifier that holds the public
+// key calls this pass before reducing, which turns "the gateway recorded this token" into "the key
+// signed these exact constraints".
+func VerifyTokens(events []ledger.Event, public ed25519.PublicKey) error {
+	for index := range events {
+		event := &events[index]
+		if event.Kind != ledger.KindCapabilityGranted {
+			continue
+		}
+		payload, err := ledger.DecodePayload[ledger.CapabilityGranted](event)
+		if err != nil {
+			return err
+		}
+		if payload.Token == nil {
+			continue
+		}
+		if err := capability.Verify(*payload.Token, public); err != nil {
+			return err
+		}
+	}
+	return nil
 }

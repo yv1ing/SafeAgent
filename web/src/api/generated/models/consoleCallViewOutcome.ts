@@ -19,4 +19,5 @@ export const ConsoleCallViewOutcome = {
   not_found: 'not_found',
   rate_limited: 'rate_limited',
   cancelled: 'cancelled',
+  internal_error: 'internal_error',
 } as const;

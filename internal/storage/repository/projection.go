@@ -246,6 +246,7 @@ func updateInstance(ctx context.Context, tx bun.Tx, instance *entity.AgentInstan
 		AnalysisIncomplete: counts.Incomplete, Gaps: current.Gaps,
 	}).Value
 	instance.State = "open"
+	instance.EndedAt = nil
 	if !current.Open {
 		instance.State = "ended"
 		if current.Interrupted {

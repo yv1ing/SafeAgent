@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yv1ing/SafeAgent/internal/capability"
 	"github.com/yv1ing/SafeAgent/internal/llm/provider"
 	"github.com/yv1ing/SafeAgent/internal/pipeline"
 	"github.com/yv1ing/SafeAgent/internal/platform/config"
@@ -36,7 +37,10 @@ func assemble(configuration config.Config, database *repository.Store, providers
 	}
 	controlService := control.New(database, providers, selector)
 	guardService := guard.New(database)
-	online := pipeline.New(database, database.Secret, pipeline.Options{Settings: settings, Providers: providers, Selector: selector, Limiter: limit.New(nil), Veto: guardService})
+	online := pipeline.New(database, database.EncryptionKey, pipeline.Options{
+		Settings: settings, Providers: providers, Selector: selector, Limiter: limit.New(nil),
+		Veto: guardService, Issuer: capability.NewIssuer(database.Signer),
+	})
 	calls := serviceconsole.NewCallService(database)
 	taskService := serviceconsole.NewTaskService(database)
 	agentService := serviceconsole.NewAgentService(database)
@@ -51,6 +55,7 @@ func assemble(configuration config.Config, database *repository.Store, providers
 		Operations: serviceconsole.NewOperationService(database),
 		Guard:      guardService,
 		Policy:     serviceconsole.NewPolicyService(database),
+		Approval:   serviceconsole.NewApprovalService(database),
 		Monitor:    serviceconsole.NewMonitorService(database),
 		Task:       taskService,
 		Agent:      agentService,

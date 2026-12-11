@@ -37,7 +37,7 @@ const (
 	maximumPlaceholderBytes  = 1 + 23 + 1 + longDigestLength + 1
 	shortDigestLength        = 8
 	longDigestLength         = 16
-	placeholderDomainContext = "safeagent/placeholder/v1\x00"
+	placeholderDomainContext = "safeagent/placeholder\x00"
 )
 
 var (
@@ -261,12 +261,19 @@ func (engine *Engine) Empty() bool {
 }
 
 // Alert rules are skipped: they never alter or reject content, so they cannot make a position immutable.
+// structural reports whether a value that cannot be rewritten would carry content a rule
+// recognises. The generic high-entropy detector is skipped: tool call ids, item ids, reasoning
+// signatures and generated filenames are random without being secrets, so checking them would
+// refuse ordinary agent traffic. Explicit key patterns still refuse the request.
 func (engine *Engine) structural(text string) bool {
 	if text == "" {
 		return false
 	}
 	for _, rule := range engine.rules {
-		if rule.rule.Action != ActionAlert && len(rule.find(text)) > 0 {
+		if rule.rule.Action == ActionAlert || rule.detector.ID == "high_entropy_token" {
+			continue
+		}
+		if len(rule.find(text)) > 0 {
 			return true
 		}
 	}

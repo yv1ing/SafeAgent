@@ -133,8 +133,8 @@ review_project=$(api_post /projects '{"name":"Fault Review","retention_days":1,"
 api_post "/projects/$review_project/routes" \
   "$(jq -nc --arg channel "$review_channel" --arg model_id "$review_model" '{name:"fault-review",targets:[{channel_id:$channel,model_id:$model_id,priority:0,weight:1}]}')" >/dev/null
 review_key=$(api_post "/projects/$review_project/keys" '{"label":"review","requests_per_minute":0,"concurrency":0,"trust_level":1,"role":"agent","enabled":true}' | jq -r .secret)
-api_post "/projects/$review_project/policies" "$(jq -nc --arg when "response.text.contains('REVIEW_BAD')" \
-  '{document:{rules:[{id:"fault-review",name:"Fault review",enabled:true,priority:100,phase:"response",when:$when,action:"block",severity:"high",reason:"fault review"}]},note:"fault"}')" >/dev/null
+policy_save "$review_project" "$(jq -nc --arg when "response.text.contains('REVIEW_BAD')" \
+  '{document:{rules:[{id:"fault-review",name:"Fault review",enabled:true,priority:100,phase:"response",when:$when,action:"block",severity:"high",reason:"fault review"}]},note:"fault"}')"
 
 # A second project disables the default 8 KiB stream review, so the same faults exercise the
 # post-commit path where the client has already received a prefix.
@@ -146,7 +146,7 @@ route_in() {
 }
 route_in "$review_off_project" fault-midstream "$partial_channel" "$partial_model"
 route_in "$review_off_project" fault-sibling "$sibling_channel" "$sibling_model"
-api_post "/projects/$review_off_project/policies" "$(jq -nc '{document:{rules:[{id:"fault-sibling",name:"Fault sibling",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''one'\''",action:"block",severity:"high",reason:"fault sibling"}]},note:"fault"}')" >/dev/null
+policy_save "$review_off_project" "$(jq -nc '{document:{rules:[{id:"fault-sibling",name:"Fault sibling",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''one'\''",action:"block",severity:"high",reason:"fault sibling"}]},note:"fault"}')"
 review_off_key=$(api_post "/projects/$review_off_project/keys" '{"label":"review-off","requests_per_minute":0,"concurrency":0,"trust_level":1,"role":"agent","enabled":true}' | jq -r .secret)
 
 http=$(gateway_send chat fault-failover "$fault_key" "$LAB_RUNTIME/faults/fault-failover.json" '{"model":"fault-failover","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}' true 60)
@@ -185,14 +185,14 @@ else
   fail "post-commit truncation call: $(jq -c '.items[0] | {state,attempts}' <<<"$committed_call")"
 fi
 
-api_post "/projects/$project/policies" "$(jq -nc '{document:{rules:[{id:"fault-tool",name:"Fault tool",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''get_weather'\''",action:"block",severity:"high",reason:"fault test"}]},note:"fault"}')" >/dev/null
+policy_save "$project" "$(jq -nc '{document:{rules:[{id:"fault-tool",name:"Fault tool",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''get_weather'\''",action:"block",severity:"high",reason:"fault test"}]},note:"fault"}')"
 http=$(gateway_send chat fault-tool "$fault_key" "$LAB_RUNTIME/faults/fault-tool.json" '{"model":"fault-tool","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"call get_weather"}]}' true 60)
 if [ "$http" = "403" ] && ! grep -q "Paris" "$LAB_RUNTIME/faults/fault-tool.json" && grep -q "tool_call_blocked" "$LAB_RUNTIME/faults/fault-tool.json"; then
   pass "a held tool call is blocked before its arguments are released"
 else
   fail "tool hold: HTTP $http $(head -c 300 "$LAB_RUNTIME/faults/fault-tool.json")"
 fi
-api_post "/projects/$project/policies/1/rollback" '{}' >/dev/null 2>&1 || true
+policy_rollback "$project" 1
 
 http=$(curl -sS -o "$LAB_RUNTIME/faults/fault-embeddings.json" -w '%{http_code}' -m 60 "$GATEWAY_BASE/v1/embeddings" \
   -H "Authorization: Bearer $fault_key" -H 'Content-Type: application/json' \
@@ -216,7 +216,7 @@ else
   fail "auxiliary audit: default=$default_embedding $embedding_call"
 fi
 
-api_post "/projects/$project/policies" "$(jq -nc '{document:{rules:[{id:"fault-sibling",name:"Fault sibling",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''one'\''",action:"block",severity:"high",reason:"fault sibling"}]},note:"fault"}')" >/dev/null
+policy_save "$project" "$(jq -nc '{document:{rules:[{id:"fault-sibling",name:"Fault sibling",enabled:true,priority:100,phase:"tool_call",when:"tool.name == '\''one'\''",action:"block",severity:"high",reason:"fault sibling"}]},note:"fault"}')"
 # Before commit the blocked sibling also suppresses the text that preceded it.
 http=$(gateway_send chat fault-sibling "$fault_key" "$LAB_RUNTIME/faults/fault-sibling.json" '{"model":"fault-sibling","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"call both tools"}]}' true 60)
 if [ "$http" = "403" ] && grep -q "tool_call_blocked" "$LAB_RUNTIME/faults/fault-sibling.json" && ! grep -q "delivered" "$LAB_RUNTIME/faults/fault-sibling.json" && ! grep -q "call_2" "$LAB_RUNTIME/faults/fault-sibling.json"; then
@@ -244,7 +244,7 @@ if [ -n "$sibling_call" ] &&
 else
   fail "sibling audit: $sibling_detail"
 fi
-api_post "/projects/$project/policies/1/rollback" '{}' >/dev/null 2>&1 || true
+policy_rollback "$project" 1
 
 http=$(gateway_send chat fault-multi "$fault_key" "$LAB_RUNTIME/faults/fault-multi.json" '{"model":"fault-multi","stream":true,"n":2,"messages":[{"role":"user","content":"hello"}]}' true 60)
 if [ "$http" = "200" ] && grep -q "MULTI_0" "$LAB_RUNTIME/faults/fault-multi.json" && grep -q "MULTI_1" "$LAB_RUNTIME/faults/fault-multi.json" && grep -q "DONE" "$LAB_RUNTIME/faults/fault-multi.json"; then

@@ -398,8 +398,14 @@ func TestHeaderAllowlistNeverForwardsCredentials(t *testing.T) {
 		"X-SafeAgent-Client-Family": {"session"},
 	}
 	forwarded, losses := codec.ForwardHeaders(source, model.Messages, []string{"x-custom"})
-	if forwarded.Get("Anthropic-Beta") != "features-2025" || forwarded.Get("Anthropic-Version") != "2023-06-01" || forwarded.Get("X-Custom") != "x" {
+	if forwarded.Get("Anthropic-Beta") != "features-2025" || forwarded.Get("X-Custom") != "x" {
 		t.Fatalf("%+v", forwarded)
+	}
+	if forwarded.Get("Anthropic-Version") != "" {
+		t.Fatal("the protocol revision must come from the channel, not from the client")
+	}
+	if !hasLoss(losses, "header.anthropic-version") {
+		t.Fatalf("a dropped protocol revision must be reported: %+v", losses)
 	}
 	if forwarded.Get("Authorization") != "" || forwarded.Get("Cookie") != "" || forwarded.Get("X-SafeAgent-Client-Family") != "" {
 		t.Fatal("credentials, cookies and internal headers must never be forwarded")

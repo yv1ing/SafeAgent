@@ -6,11 +6,13 @@ import (
 	"errors"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/authority"
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ifc"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
@@ -45,6 +47,7 @@ type Recorder struct {
 	request              string
 	observed             []string
 	observedText         map[string]string
+	labels               map[string]ifc.Label
 	toolResults          []string
 	actionID             string
 	finishEventID        string
@@ -68,7 +71,7 @@ func NewRecorder(writer Repository, logger *slog.Logger, call *entity.Call, assi
 		taskID: taskID, turnID: turnID, instanceID: instanceID,
 		modelAction: "act_model_" + call.ID, actionID: "act_model_" + call.ID,
 		refs: map[string]ledger.ContentRef{}, objects: map[string]ledger.ContentObject{},
-		observedText: map[string]string{},
+		observedText: map[string]string{}, labels: map[string]ifc.Label{},
 	}
 }
 
@@ -278,7 +281,7 @@ func lineagePayload(resolution lineage.Resolution) any {
 		CallID: resolution.CallID, TaskID: resolution.TaskID, TurnID: resolution.TurnID,
 		InstanceID: resolution.InstanceID, ParentInstanceID: resolution.ParentInstanceID,
 		ParentCallID: resolution.ParentCallID, Origin: string(resolution.Origin), Score: resolution.Score,
-		Delegation: resolution.Delegation, Reasons: reasons, RuleVersion: resolution.RuleVersion,
+		Delegation: resolution.Delegation, Duplicate: resolution.Duplicate, Reasons: reasons, RuleVersion: resolution.RuleVersion,
 	}
 }
 
@@ -324,6 +327,7 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 	for index := offset; index < len(items); index++ {
 		item := items[index]
 		integrity, confidentiality := labelsForItem(item)
+		label := recorder.LabelFor(item, "client")
 		for partIndex := range item.Parts {
 			part := &item.Parts[partIndex]
 			if part.Text == "" {
@@ -339,7 +343,7 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 				labels = append(labels, ledger.LabelRef{Content: content, Integrity: integrity, Confidentiality: confidentiality})
 				continue
 			}
-			content := recorder.ContentRef(eventID, "observation", []byte(part.Text), "text/plain", integrity, confidentiality)
+			content := recorder.recordLabelled(eventID, "observation", []byte(part.Text), "text/plain", label)
 			if content != "" {
 				refs = append(refs, ledger.Ref{Content: content, Role: "observation"})
 				labels = append(labels, ledger.LabelRef{Content: content, Integrity: integrity, Confidentiality: confidentiality})
@@ -452,7 +456,12 @@ func (recorder *Recorder) ToolResultContent(content string) (string, ledger.Cont
 		return "", ledger.ContentRef{}, ledger.ContentObject{}, false
 	}
 	eventID := ledger.NewID("evt")
-	contentID := recorder.recordContent(eventID, "tool_result", []byte(content), "text/plain", ledger.IntegrityUntrusted, ledger.ConfidentialityPrivate)
+	label := ifc.Label{
+		Integrity: ifc.Untrusted, Confidentiality: ifc.Private,
+		Provenance: ifc.Provenance{Origin: "tool_result", CallID: recorder.call.ID, InstanceID: recorder.instanceID},
+		Taint:      []ifc.Taint{ifc.TaintInstruction},
+	}
+	contentID := recorder.recordLabelled(eventID, "tool_result", []byte(content), "text/plain", label)
 	reference, found := recorder.refs[contentID]
 	if !found {
 		return "", ledger.ContentRef{}, ledger.ContentObject{}, false
@@ -588,6 +597,14 @@ func (recorder *Recorder) Finish(ctx context.Context, state, outcome, code strin
 	return recorder.writeFailure
 }
 
+// appendRetries bounds how often a transient database error is retried before the call is declared
+// unauditable. Event identifiers are stable across retries, so an append that the database committed
+// but the connection lost is not written twice.
+const appendRetries = 3
+
+// Flush writes every pending event in one transaction. A transient failure is retried with a bounded
+// backoff; a permanent one marks the recorder failed, and the caller must then refuse to release any
+// further action for this call.
 func (recorder *Recorder) Flush(ctx context.Context) {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
@@ -601,6 +618,9 @@ func (recorder *Recorder) Flush(ctx context.Context) {
 	batch := ledger.Batch{
 		InstanceID: recorder.instanceID, ProjectID: recorder.call.ProjectID,
 		TaskID: taskID, TurnID: turnID, Events: recorder.pending, TaskEvents: recorder.taskPending,
+		// The key is derived from the first pending event, so every retry of this batch names the same
+		// attempt while a later batch starts a new one.
+		IdempotencyKey: firstEventKey(recorder.pending, recorder.taskPending),
 	}
 	for _, reference := range recorder.refs {
 		batch.ContentRefs = append(batch.ContentRefs, reference)
@@ -609,7 +629,26 @@ func (recorder *Recorder) Flush(ctx context.Context) {
 		batch.Objects = append(batch.Objects, object)
 	}
 	batch.Fingerprints = recorder.fingerprints
-	result, err := recorder.writer.Append(ctx, batch)
+	var result repository.AppendResult
+	var err error
+	for attempt := 0; attempt < appendRetries; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				recorder.writeFailure = ctx.Err()
+				return
+			case <-time.After(time.Duration(50<<attempt) * time.Millisecond):
+			}
+		}
+		result, err = recorder.writer.Append(ctx, batch)
+		if err == nil {
+			break
+		}
+		if !transientWrite(err) {
+			break
+		}
+		recorder.logger.Warn("agent events could not be appended; retrying", "instance", recorder.instanceID, "call", recorder.call.ID, "attempt", attempt+1, "error", err)
+	}
 	if err != nil {
 		recorder.logger.Error("agent events could not be appended", "instance", recorder.instanceID, "call", recorder.call.ID, "error", err)
 		recorder.writeFailure = err
@@ -625,7 +664,37 @@ func (recorder *Recorder) Flush(ctx context.Context) {
 	recorder.fingerprints = nil
 }
 
+// transientWrite reports whether an append failure may succeed on retry. A constraint or validation
+// error is a programming error and must not be retried, because the same bytes will fail again.
+func transientWrite(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	text := err.Error()
+	for _, permanent := range []string{
+		"does not match", "is not", "must not", "belongs to another", "not open",
+		"duplicate key", "constraint", "invalid input",
+	} {
+		if strings.Contains(text, permanent) {
+			return false
+		}
+	}
+	return true
+}
+
 func (recorder *Recorder) WriteFailure() error { return recorder.writeFailure }
+
+// firstEventKey names one append attempt by its first event. Event identifiers are assigned when the
+// event is queued and never regenerated, so a retry reuses the key and a new batch does not.
+func firstEventKey(events, taskEvents []ledger.Draft) string {
+	if len(events) > 0 && events[0].ID != "" {
+		return events[0].ID
+	}
+	if len(taskEvents) > 0 {
+		return taskEvents[0].ID
+	}
+	return ""
+}
 
 func (recorder *Recorder) append(draft ledger.Draft) {
 	recorder.mu.Lock()
@@ -660,6 +729,52 @@ func (recorder *Recorder) ConsumeApproval(approvalID, invocationHash string, exe
 		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.actionID,
 		At:      time.Now().UTC(),
 		Payload: ledger.ApprovalConsumed{ApprovalID: approvalID, InvocationHash: invocationHash, ExecutionCount: executionCount},
+	})
+}
+
+// GrantToken records a signed per-call capability token on the task authority chain. Declaration
+// grants say which effects an instance may perform; a token binds one concrete invocation to its
+// arguments, target and approval, so replaying it against a different payload fails on the intent
+// hash instead of silently authorising a second action.
+func (recorder *Recorder) GrantToken(token ledger.CapabilityToken) {
+	recorder.appendTask(ledger.Draft{
+		Kind: ledger.KindCapabilityGranted, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: recorder.actionID,
+		At: time.Now().UTC(),
+		Payload: ledger.CapabilityGranted{
+			InstanceID: token.InstanceID, ParentInstance: "", Capability: token.Capability,
+			Source: "action_authorized", Token: &token,
+		},
+	})
+}
+
+// ConsumeToken records that one token has been spent. It is written in the same batch as the
+// authorization, so a token can never be consumed without the action it authorised being recorded.
+func (recorder *Recorder) ConsumeToken(token ledger.CapabilityToken, actionID, intentHash string, uses int64, tool, sink string) {
+	recorder.appendTask(ledger.Draft{
+		Kind: ledger.KindCapabilityConsumed, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
+		At: time.Now().UTC(),
+		Payload: ledger.CapabilityConsumed{
+			TokenID: token.ID, InstanceID: token.InstanceID, Capability: token.Capability,
+			ActionID: actionID, Tool: tool, Sink: sink, IntentHash: intentHash, Uses: uses,
+		},
+	})
+}
+
+// ToolBlocked records that a proposed tool call ended without executing because a gate refused it.
+// Without the terminal event the action would stay open in the projection forever, even though the
+// call it belonged to was already settled. The tool actor owns the terminal event, as it does for a
+// result observed back from the tool; a refused call is one the tool never ran.
+func (recorder *Recorder) ToolBlocked(actionID, code string) {
+	recorder.append(ledger.Draft{
+		ID: ledger.NewID("evt"), Kind: ledger.KindToolCallExecuted, Boundary: ledger.BoundaryAction,
+		Actor: ledger.ActorTool, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
+		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
+		Payload: ledger.ActionExecuted{
+			ActionID: actionID, ActionType: ledger.ActionTool, CallID: recorder.call.ID,
+			State: "blocked", Outcome: classify.OutcomeBlocked, ErrorCode: code, Blocked: true,
+		},
 	})
 }
 

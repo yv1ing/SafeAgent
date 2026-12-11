@@ -12,6 +12,7 @@ import {
   StateBadge,
 } from '../../../components/feedback/Badges';
 import { DataTable } from '../../../components/data/DataTable';
+import { InlineMetric } from '../../../components/data/InlineMetric';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardHeader } from '../../../components/ui/card';
@@ -40,17 +41,37 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <Metric label={t.call.duration} value={formatDuration(call.duration_ms)} />
-              <Metric
+              <InlineMetric
+                size="xs"
+                label={t.call.duration}
+                value={formatDuration(call.duration_ms)}
+              />
+              <InlineMetric
                 label={t.call.firstToken}
                 value={call.first_token_ms ? `${call.first_token_ms} ms` : '—'}
               />
-              <Metric label={t.call.inputTokens} value={formatTokens(call.input_tokens)} />
-              <Metric label={t.call.outputTokens} value={formatTokens(call.output_tokens)} />
-              <Metric label={t.call.clientFormat} value={call.client_format} />
-              <Metric label={t.call.upstreamModel} value={call.upstream_model || '—'} />
-              <Metric label={t.call.attempts} value={String(call.attempts)} />
-              <Metric label={t.call.redactionValues} value={String(call.redaction_values)} />
+              <InlineMetric
+                size="xs"
+                label={t.call.inputTokens}
+                value={formatTokens(call.input_tokens)}
+              />
+              <InlineMetric
+                size="xs"
+                label={t.call.outputTokens}
+                value={formatTokens(call.output_tokens)}
+              />
+              <InlineMetric size="xs" label={t.call.clientFormat} value={call.client_format} />
+              <InlineMetric
+                size="xs"
+                label={t.call.upstreamModel}
+                value={call.upstream_model || '—'}
+              />
+              <InlineMetric size="xs" label={t.call.attempts} value={String(call.attempts)} />
+              <InlineMetric
+                size="xs"
+                label={t.call.redactionValues}
+                value={String(call.redaction_values)}
+              />
             </div>
             <div className="flex flex-wrap gap-2 text-xs">
               <LaneBadge lane={call.lane} />
@@ -199,14 +220,5 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
         );
       }}
     </QueryState>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col gap-0.5 rounded bg-sunken px-2 py-1.5">
-      <span className="text-[10px] uppercase tracking-wide text-faint">{label}</span>
-      <span className="font-mono text-xs">{value}</span>
-    </div>
   );
 }

@@ -25,7 +25,7 @@ func clientFamily(header http.Header) string {
 		return "claude-code"
 	case header.Get("X-Codex-Turn-Metadata") != "" || strings.Contains(userAgent, "codex"):
 		return "codex"
-	case strings.Contains(userAgent, "gemini") || header.Get("X-Gemini-Cli-Session-Id") != "":
+	case strings.Contains(userAgent, "gemini") || strings.Contains(userAgent, "google-genai-sdk") || header.Get("X-Gemini-Cli-Session-Id") != "":
 		return "gemini-cli"
 	case strings.Contains(userAgent, "pi-cli") || header.Get("X-Pi-Session-Id") != "":
 		return "pi"

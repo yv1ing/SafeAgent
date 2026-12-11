@@ -221,19 +221,19 @@ func Edges(event ledger.Event) []ledger.Edge {
 	for _, ref := range event.Inputs {
 		edges = append(edges, ledger.Edge{
 			ProjectID: event.ProjectID, TaskID: event.TaskID, From: ref.Content, To: anchor, Relation: ledger.RelationUsedData,
-			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
+			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection", CreatedAt: event.At,
 		})
 	}
 	for _, ref := range event.Outputs {
 		edges = append(edges, ledger.Edge{
 			ProjectID: event.ProjectID, TaskID: event.TaskID, From: anchor, To: ref.Content, Relation: ledger.RelationDerivedFrom,
-			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
+			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection", CreatedAt: event.At,
 		})
 	}
 	if event.Kind == ledger.KindToolCallAuthorized && event.ActionID != "" {
 		edges = append(edges, ledger.Edge{
 			ProjectID: event.ProjectID, TaskID: event.TaskID, From: event.ActionID, To: event.ID, Relation: ledger.RelationAuthorizedBy,
-			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection/v1", CreatedAt: event.At,
+			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection", CreatedAt: event.At,
 		})
 	}
 	return edges

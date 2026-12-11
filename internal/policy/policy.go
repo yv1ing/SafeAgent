@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,11 +126,12 @@ type Finding struct {
 }
 
 type ToolResult struct {
-	CallID  string `cel:"call_id"`
-	Name    string `cel:"name"`
-	IsError bool   `cel:"is_error"`
-	Text    string `cel:"text"`
-	Trust   string `cel:"trust"`
+	CallID    string `cel:"call_id"`
+	Name      string `cel:"name"`
+	IsError   bool   `cel:"is_error"`
+	Text      string `cel:"text"`
+	Trust     string `cel:"trust"`
+	Truncated bool   `cel:"truncated"`
 }
 
 type Response struct {
@@ -142,7 +144,8 @@ type Response struct {
 }
 
 type Env struct {
-	Phase string `cel:"phase"`
+	Phase            string `cel:"phase"`
+	ResultsTruncated bool   `cel:"results_truncated"`
 }
 
 var typedValues = []any{
@@ -161,6 +164,21 @@ type Input struct {
 	Findings  []threat.Finding
 	Results   []ToolResult
 	Response  Response
+	// ResultsTruncated is set when a tool result was shortened before evaluation. A request-phase or
+	// tool-call rule then sees less than the caller sent, so the gate must refuse rather than conclude
+	// the result was clean.
+	ResultsTruncated bool
+}
+
+// TruncatedResults reports whether any evaluated tool result was shortened. The caller records it and,
+// for a non-terminal phase, fails closed.
+func TruncatedResults(results []ToolResult) bool {
+	for _, result := range results {
+		if result.Truncated {
+			return true
+		}
+	}
+	return false
 }
 
 type Outcome struct {
@@ -330,7 +348,7 @@ func activationFor(input Input) map[string]any {
 		"findings":  findingValues(input.Findings),
 		"results":   resultValues(input.Results),
 		"response":  input.Response,
-		"env":       Env{Phase: input.Phase},
+		"env":       Env{Phase: input.Phase, ResultsTruncated: input.ResultsTruncated || TruncatedResults(input.Results)},
 		"args":      flatArguments(policyInput(input.Tool)),
 	}
 }
@@ -431,10 +449,10 @@ func flatten(result map[string]any, prefix string, value any, depth int) {
 			flatten(result, joinKey(prefix, key), typed[key], depth+1)
 		}
 	case []any:
-		for _, entry := range typed {
-			if scalar(entry) {
-				flatten(result, prefix, entry, depth+1)
-			}
+		// Each element keeps its own key. Writing every element under the same prefix would make the
+		// last value win, so a rule matching one element would silently match a different one.
+		for index, entry := range typed {
+			flatten(result, prefix+"["+strconv.Itoa(index)+"]", entry, depth+1)
 		}
 	case string, bool, float64, int, int64:
 		if prefix != "" {
@@ -449,14 +467,6 @@ func flatten(result map[string]any, prefix string, value any, depth int) {
 			}
 		}
 	}
-}
-
-func scalar(value any) bool {
-	switch value.(type) {
-	case string, bool, float64, int, int64, json.Number:
-		return true
-	}
-	return false
 }
 
 func joinKey(prefix, key string) string {

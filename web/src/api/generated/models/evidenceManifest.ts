@@ -7,8 +7,11 @@
  */
 
 export interface EvidenceManifest {
+  algorithm?: string;
   bundle_hash?: string;
   generated_at?: string;
+  key_id?: string;
+  public_key?: string;
   signature?: string;
   verifier?: string;
   version?: number;

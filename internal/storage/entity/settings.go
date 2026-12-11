@@ -18,7 +18,6 @@ type DecisionModelConfig struct {
 	APIKey           string    `bun:"-" json:"-"`
 	TimeoutSeconds   int       `json:"timeout_seconds"`
 	AllowPrivate     bool      `json:"allow_private"`
-	UseRaw           bool      `json:"use_raw"`
 	DailyTokenBudget int64     `json:"daily_token_budget"`
 	AuthorizeBelow   float64   `json:"authorize_below"`
 	UpdatedAt        time.Time `json:"updated_at"`
@@ -34,8 +33,18 @@ type PolicyVersion struct {
 	Hash          string          `json:"hash"`
 	Note          string          `json:"note"`
 	CreatedBy     string          `json:"created_by"`
+	ApprovalID    string          `json:"approval_id"`
+	State         string          `json:"state"`
 	CreatedAt     time.Time       `json:"created_at"`
 }
+
+// PolicyStateActive is the only state the request path reads. A pending version waits for an
+// approver; a rejected one is kept so the submitter can see why it did not take effect.
+const (
+	PolicyStatePending  = "pending"
+	PolicyStateActive   = "active"
+	PolicyStateRejected = "rejected"
+)
 
 // Secret is one sealed value in the shared secret store. The AAD binds it to its kind and owner;
 // callers never store plaintext here.

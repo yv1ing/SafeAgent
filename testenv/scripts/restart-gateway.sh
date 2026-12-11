@@ -24,6 +24,8 @@ fi
 
 cd "$LAB_ROOT"
 start_gateway() {
+  # The configuration path is absolute, so the process can start from the repository root; a failed
+  # start leaves its reason in gateway.log next to the configuration it tried to load.
   setsid ./build/bin/safeagent -config "$config" serve >> "$LAB_RUNTIME/gateway.log" 2>&1 < /dev/null &
   local gateway_pid=$!
   disown "$gateway_pid" 2>/dev/null || true

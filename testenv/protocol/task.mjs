@@ -100,8 +100,8 @@ function evidenceChecks(taskID, { expectAuthority = true } = {}) {
   expect(verified.valid === true, 'the evidence bundle verifies offline', JSON.stringify(verified));
   const payload = JSON.parse(fs.readFileSync(bundle, 'utf8'));
   expect(
-    payload.manifest?.version === 4,
-    'the bundle uses the v4 manifest',
+    payload.manifest?.version === 5,
+    'the bundle manifest has version 5',
     JSON.stringify(payload.manifest),
   );
   if (expectAuthority) {

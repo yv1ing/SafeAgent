@@ -140,7 +140,7 @@ func (session *Session) emit(event model.Event) *model.Error {
 		session.materialize(state)
 		session.normalizeTool(&state.item)
 		event.Item = &state.item
-		if state.tool && !state.judged {
+		if (state.tool || state.item.Kind == model.ItemServerToolResult) && !state.judged {
 			state.judged = true
 			if session.gate != nil {
 				if failure := session.judge(event.ItemIndex, state); failure != nil {

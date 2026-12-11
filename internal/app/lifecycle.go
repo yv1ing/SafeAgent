@@ -42,6 +42,14 @@ func Run(ctx context.Context, configuration config.Config, database *repository.
 	} else if interrupted > 0 {
 		slog.Warn("calls left running by a previous process were marked interrupted", "calls", interrupted)
 	}
+	// InterruptRunning writes closing events for instances that are still open. A call whose instance
+	// already ended, or whose row lost its instance id, has no chain to write to; reconcile those rows
+	// directly so no call keeps looking alive after a restart.
+	if reconciled, err := database.ReconcileRunningCalls(ctx, time.Now().UTC()); err != nil {
+		return fmt.Errorf("reconcile running calls: %w", err)
+	} else if reconciled > 0 {
+		slog.Warn("calls left running by a previous process were reconciled", "calls", reconciled)
+	}
 	if err := control.SeedProviders(ctx, database, builtin.All()); err != nil {
 		return fmt.Errorf("seed the built-in providers: %w", err)
 	}

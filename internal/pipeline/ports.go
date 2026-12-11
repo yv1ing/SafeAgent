@@ -18,6 +18,7 @@ import (
 type Repository interface {
 	EnsureAssignment(ctx context.Context, projectID, agentKeyID string, resolution lineage.Resolution, definition entity.AgentDefinition, goal string) (*repository.Assignment, error)
 	Append(ctx context.Context, batch ledger.Batch) (repository.AppendResult, error)
+	FailCall(ctx context.Context, callID, code string) error
 	ContentText(ctx context.Context, projectID, contentID string) ([]byte, string, error)
 	ContentTexts(ctx context.Context, projectID string, contentIDs []string) (map[string][]byte, error)
 	InstanceState(ctx context.Context, projectID, instanceID string) (*state.State, error)
@@ -47,6 +48,13 @@ type Repository interface {
 	CallByConversationHash(ctx context.Context, agentKeyID, hash string) (*entity.Call, error)
 	CallChain(ctx context.Context, callID string) ([]entity.Call, error)
 	EventsOfCalls(ctx context.Context, projectID string, callIDs []string) ([]ledger.Event, error)
+}
+
+// Issuer signs the capability that binds one action to one invocation. It is supplied separately from
+// the repository, so a deployment that never issues tokens still works and the signature stays with
+// the process identity rather than the storage layer.
+type Issuer interface {
+	Issue(token ledger.CapabilityToken) (ledger.CapabilityToken, error)
 }
 
 type Identity struct {

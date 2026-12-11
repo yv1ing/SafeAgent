@@ -7,7 +7,7 @@ import (
 )
 
 func TestChannelHeadersAreSealedAtRest(t *testing.T) {
-	store := &Store{Secret: []byte("0123456789abcdef0123456789abcdef")}
+	store := &Store{EncryptionKey: []byte("0123456789abcdef0123456789abcdef")}
 	channel := &entity.Channel{ID: "channel_1", Headers: map[string]string{"X-Custom-Secret": "value"}}
 	if err := store.sealChannelHeaders(channel); err != nil {
 		t.Fatal(err)

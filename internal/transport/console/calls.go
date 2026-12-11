@@ -31,7 +31,7 @@ type CallView struct {
 	RouteID                string     `json:"route_id" required:"true"`
 	Resolution             string     `json:"resolution,omitempty" enum:"exact,alias,explicit,fallback"`
 	State                  string     `json:"state" required:"true" enum:"running,completed,failed,cancelled,interrupted"`
-	Outcome                string     `json:"outcome,omitempty" enum:"ok,blocked,rejected,client_error,upstream_error,unsupported,not_found,rate_limited,cancelled"`
+	Outcome                string     `json:"outcome,omitempty" enum:"ok,blocked,rejected,client_error,upstream_error,unsupported,not_found,rate_limited,cancelled,internal_error"`
 	ErrorCode              string     `json:"error_code" required:"true"`
 	Stream                 bool       `json:"stream" required:"true"`
 	FirstTokenMilliseconds int        `json:"first_token_ms" required:"true"`

@@ -429,6 +429,10 @@ function benchmarkScenarios() {
   return benchmark?.scenarios ?? [];
 }
 
+function benchmarkScenarioName(scenario) {
+  return scenario.format ? `${scenario.format} ${scenario.label}` : scenario.label;
+}
+
 function benchmarkChecks() {
   const rows = [];
   const limit = criteria.benchmark;
@@ -449,7 +453,7 @@ function benchmarkChecks() {
     const baselineThroughput = baseline.throughput_rps ?? 0;
     const baselineErrorRate = baseline.error_rate ?? 1;
     rows.push({
-      name: `${scenario.label} errors`,
+      name: `${benchmarkScenarioName(scenario)} errors`,
       passed:
         errorRate <= limit.maxErrorRate &&
         baselineErrorRate <= limit.maxErrorRate &&
@@ -459,24 +463,24 @@ function benchmarkChecks() {
       )}% (limit ${(limit.maxErrorRate * 100).toFixed(2)}%)`,
     });
     rows.push({
-      name: `${scenario.label} p95`,
+      name: `${benchmarkScenarioName(scenario)} p95`,
       passed: p95 <= allowedP95,
       detail: `${p95.toFixed(1)} ms (limit ${allowedP95.toFixed(1)} ms)`,
     });
     rows.push({
-      name: `${scenario.label} p99`,
+      name: `${benchmarkScenarioName(scenario)} p99`,
       passed: p99 <= allowedP99,
       detail: `${p99.toFixed(1)} ms (limit ${allowedP99.toFixed(1)} ms)`,
     });
     rows.push({
-      name: `${scenario.label} first token`,
+      name: `${benchmarkScenarioName(scenario)} first token`,
       passed: baselineTTFT <= 0 || ttft <= baselineTTFT + limit.maxFirstTokenOverheadMS,
       detail: `${ttft.toFixed(1)} ms (direct ${baselineTTFT.toFixed(1)} ms + ${
         limit.maxFirstTokenOverheadMS
       } ms)`,
     });
     rows.push({
-      name: `${scenario.label} throughput`,
+      name: `${benchmarkScenarioName(scenario)} throughput`,
       passed:
         baselineThroughput <= 0 || throughput >= baselineThroughput * limit.minThroughputRatio,
       detail: `${throughput.toFixed(2)} req/s (minimum ${(
@@ -484,7 +488,7 @@ function benchmarkChecks() {
       ).toFixed(2)})`,
     });
     rows.push({
-      name: `${scenario.label} audit coverage`,
+      name: `${benchmarkScenarioName(scenario)} audit coverage`,
       passed:
         (audit.coverage ?? 0) >= limit.minAuditCoverage &&
         (audit.calls ?? 0) === (audit.expected ?? -1) &&
@@ -499,12 +503,12 @@ function benchmarkChecks() {
     );
     const tokenBase = baseline.usage?.completion_tokens ?? 0;
     rows.push({
-      name: `${scenario.label} token comparability`,
+      name: `${benchmarkScenarioName(scenario)} token comparability`,
       passed: tokenBase === 0 || tokenDelta <= Math.max(5, tokenBase * limit.maxTokenDeltaRatio),
       detail: `${gateway.usage?.completion_tokens ?? 0} vs ${tokenBase} tokens`,
     });
     rows.push({
-      name: `${scenario.label} paired samples`,
+      name: `${benchmarkScenarioName(scenario)} paired samples`,
       passed:
         scenario.paired != null &&
         (scenario.paired.blocks ?? 0) >= 2 &&
@@ -520,7 +524,7 @@ function benchmarkChecks() {
         (scenario.paired?.peer_first_half_p95_ms ?? 0),
     );
     rows.push({
-      name: `${scenario.label} baseline drift`,
+      name: `${benchmarkScenarioName(scenario)} baseline drift`,
       passed:
         (scenario.paired?.drift_ratio ?? 1) <= limit.maxBaselineDriftRatio ||
         driftAbsolute <= (limit.driftFloorMS ?? 10),
@@ -1507,6 +1511,7 @@ if (benchmark) {
   markdown.push(
     table(
       [
+        'format',
         'scenario',
         'workload',
         'concurrency',
@@ -1524,6 +1529,7 @@ if (benchmark) {
         'audit',
       ],
       benchmarkScenarios().map((scenario) => [
+        scenario.format ?? '-',
         scenario.label,
         scenario.workload ?? 'text',
         `${scenario.effective_concurrency ?? scenario.concurrency ?? benchmark.concurrency}${

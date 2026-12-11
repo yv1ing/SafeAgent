@@ -72,6 +72,8 @@ type call struct {
 	reviewBytes           int
 	reviewTimeout         time.Duration
 	reviewBlocked         bool
+	policyTruncated       bool
+	policyTruncationShown bool
 	toolKinds             map[string]model.ToolKind
 	failureLedger         model.Ledger
 	findings              []threat.Finding
@@ -84,6 +86,7 @@ type call struct {
 	opened                bool
 	approvalID            string
 	approvalExecution     int64
+	tokenIssuer           Issuer
 	taskID                string
 	turnID                string
 	instanceID            string
@@ -162,6 +165,7 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 		lane:             classification.Lane,
 		definitionStable: true, clientFamily: family, nativeHints: hints,
 	}
+	state.tokenIssuer = pipeline.issuer
 	compiled, version, err := pipeline.compiledPolicy(ctx, identity.Project.ID)
 	if err != nil {
 		pipeline.logger.Error("project policy could not be compiled", "project", identity.Project.ID, "error", err)
@@ -500,7 +504,13 @@ func estimateTokens(request *model.Request) int64 {
 	if request.MaxOutputTokens != nil {
 		output = min(max(*request.MaxOutputTokens, 1), maximumOutputEstimate)
 	}
-	return int64(len(model.Marshal(request))/4) + output
+	return localTokenEstimate(request) + output
+}
+
+// localTokenEstimate is the input half of the quota estimate. count_tokens reports it on its own, so
+// both paths measure the same request the same way.
+func localTokenEstimate(request *model.Request) int64 {
+	return int64(len(model.Marshal(request)) / 4)
 }
 
 const (

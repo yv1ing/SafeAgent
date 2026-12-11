@@ -19,7 +19,7 @@ declare -A route
 load_routes
 
 rollback() {
-  api_post "/projects/$SAFEAGENT_PROJECT/policies/1/rollback" '{}' >/dev/null 2>&1 || true
+  policy_rollback "$SAFEAGENT_PROJECT" 1 >/dev/null 2>&1 || true
 }
 
 cleanup() {
@@ -33,7 +33,7 @@ save() {
   local body
   body=$(jq -nc --arg when "$when" --arg note "$note" --arg phase "$phase" \
     '{document:{rules:[{id:"acceptance",name:"Acceptance rule",enabled:true,priority:100,phase:$phase,when:$when,action:"block",severity:"high",reason:"Blocked by the acceptance rule."}]},note:$note}')
-  api_post "/projects/$SAFEAGENT_PROJECT/policies" "$body" >/dev/null
+  policy_save "$SAFEAGENT_PROJECT" "$body"
 }
 
 send() {

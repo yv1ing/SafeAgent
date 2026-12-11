@@ -14,6 +14,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
 	"github.com/yv1ing/SafeAgent/internal/platform/routing"
 	"github.com/yv1ing/SafeAgent/internal/policy"
+	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
 // blockReviewedStream seals a stream whose leading review blocked before the response was committed.
@@ -178,7 +179,10 @@ func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, 
 // the preview's status is in_progress because its finish is not known yet.
 func (state *call) reviewStream(input stream.ReviewInput) *model.Error {
 	shown := state.redactor()(input.Text, "response.preview").Shown
-	shown = truncatePolicyText(shown, maxPolicyResultBytes)
+	if len(shown) > maxPolicyTextBytes {
+		shown = truncatePolicyText(shown, maxPolicyTextBytes)
+		state.policyTruncated = true
+	}
 	trace := state.baseTrace()
 	preview := &model.Response{
 		Meta:   model.ResponseMeta{ID: state.recorder.Call().ID, Model: state.request.Model},
@@ -215,26 +219,48 @@ func (state *call) evaluateCollectedResponse(response *model.Response) *model.Er
 			text += shown
 		}
 	}
-	if len(text) > maxPolicyResultBytes {
-		text = truncatePolicyText(text, maxPolicyResultBytes)
+	truncated := false
+	if len(text) > maxPolicyTextBytes {
+		text = truncatePolicyText(text, maxPolicyTextBytes)
+		truncated = true
+		state.policyTruncated = true
 	}
 	trace := state.baseTrace()
 	adapter.AppendResponse(trace, response, state.observeOptions())
 	return state.evaluateResponse(trace, policy.Response{
 		Status: response.Status, Finish: string(response.Finish.Kind), Text: text,
-		ItemCount: len(response.Items), ToolCalls: toolCalls, Truncated: response.Finish.Kind == model.FinishLength,
+		ItemCount: len(response.Items), ToolCalls: toolCalls, Truncated: truncated,
 	})
 }
 
 func (state *call) gateResponse(response *model.Response) *model.Error {
-	for _, item := range response.Items {
+	results := make([]policy.ToolResult, 0)
+	for index := range response.Items {
+		item := &response.Items[index]
+		if item.Kind == model.ItemServerToolResult {
+			text := serverToolContent(*item)
+			truncated := len(text) > maxPolicyTextBytes
+			if truncated {
+				text = truncatePolicyText(text, maxPolicyTextBytes)
+			}
+			results = append(results, policy.ToolResult{
+				CallID: item.CallID, Name: item.Name, IsError: item.IsError, Text: text, Trust: "untrusted",
+				Truncated: truncated,
+			})
+			continue
+		}
 		if item.Kind != model.ItemToolCall && item.Kind != model.ItemServerToolCall {
 			continue
 		}
 		if item.ToolCall == nil {
 			continue
 		}
-		if failure := state.toolGate(item); failure != nil {
+		if failure := state.toolGate(*item); failure != nil {
+			return failure
+		}
+	}
+	if len(results) > 0 {
+		if failure := state.evaluateToolResults(state.baseTrace(), results); failure != nil {
 			return failure
 		}
 	}
@@ -302,6 +328,11 @@ func (state *call) recordResponse(response *model.Response, ledger model.Ledger,
 	action := "release"
 	if meta.Blocked {
 		action = "block"
+	}
+	if state.policyTruncated && !state.policyTruncationShown {
+		state.policyTruncationShown = true
+		state.recorder.GateDecision("release", "record", false, false, "policy.input_truncated", "response_truncated",
+			threat.SeverityMedium, "the response text was shortened before the release gate inspected it", nil)
 	}
 	state.recorder.GateDecision("release", action, meta.Blocked, false, "", responseCode(response), threatSeverity(meta.Blocked), "the response left the gateway", checks)
 }

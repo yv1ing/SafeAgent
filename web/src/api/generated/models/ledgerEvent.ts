@@ -27,6 +27,7 @@ export interface LedgerEvent {
   prev_hash?: string;
   principal?: string;
   project_id?: string;
+  schema?: string;
   seq?: number;
   task_id?: string;
   turn_id?: string;

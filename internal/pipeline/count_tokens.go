@@ -72,7 +72,7 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 		if !found || endpoint.endpoint.CountTokensPath == "" || !endpoint.endpoint.Capability.NativeCount || len(candidate.Keys) == 0 {
 			continue
 		}
-		attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate)
+		attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, 1)
 		if counted, ok := pipeline.forwardCount(ctx, request, endpoint, candidate); ok {
 			auxiliary.recorder.AttemptExecuted(attemptAction, "")
 			auxiliary.recordResponse([]byte(strconv.FormatInt(counted, 10)))
@@ -86,7 +86,7 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 	if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
 		return 0, false, failure
 	}
-	return int64(len(model.Marshal(request)) / 4), true, nil
+	return localTokenEstimate(request), true, nil
 }
 
 // forwardCount asks one candidate's native counting endpoint for the input token count.

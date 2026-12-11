@@ -56,7 +56,7 @@ func TestCallFilterEnumsTrackClassify(t *testing.T) {
 	}, func(value string) bool { return classify.Purpose(value).Valid() })
 	assertEnum(t, "Outcome", []string{
 		"ok", "blocked", "rejected", "client_error", "upstream_error", "unsupported", "not_found",
-		"rate_limited", "cancelled",
+		"rate_limited", "cancelled", "internal_error",
 	}, func(value string) bool { return classify.Outcome(value).Valid() })
 }
 
@@ -108,7 +108,7 @@ func TestQueryParametersAreDeclared(t *testing.T) {
 		"/console/api/models":                       {"provider_id", "unassociated", "include_deleted"},
 		"/console/api/projects/{project_id}/routes": {"include_deleted"},
 		"/console/api/providers":                    {"include_deleted"},
-		"/console/api/configuration/impact":         {"channel_id", "model_id"},
+		"/console/api/configuration/impact":         {"channel_id", "model_id", "provider_id"},
 		"/console/api/projects/{project_id}/calls":  {"state", "lane", "purpose", "outcome", "min_severity", "task_id", "agent_instance_id"},
 		"/console/api/projects/{project_id}/tasks":  {"state", "agent_key_id", "kind", "min_severity"},
 	}
@@ -126,6 +126,50 @@ func TestQueryParametersAreDeclared(t *testing.T) {
 		for _, name := range names {
 			if !declared[name] {
 				t.Errorf("%s does not declare query parameter %q", path, name)
+			}
+		}
+	}
+}
+
+func TestEveryOperationDeclaresCsrfHeaderAndRole(t *testing.T) {
+	payload, err := Specification()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Paths map[string]map[string]struct {
+			Role       string `json:"x-safeagent-role"`
+			Parameters []struct {
+				Name     string `json:"name"`
+				In       string `json:"in"`
+				Required bool   `json:"required"`
+			} `json:"parameters"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(payload, &document); err != nil {
+		t.Fatal(err)
+	}
+	for path, item := range document.Paths {
+		for method, operation := range item {
+			switch method {
+			case "get", "post", "put", "delete", "patch":
+			default:
+				continue
+			}
+			if operation.Role == "" {
+				t.Errorf("%s %s declares no minimum role", method, path)
+			}
+			if method == "get" {
+				continue
+			}
+			declared := false
+			for _, parameter := range operation.Parameters {
+				if parameter.Name == requestMarker && parameter.In == "header" && parameter.Required {
+					declared = true
+				}
+			}
+			if !declared {
+				t.Errorf("%s %s does not require the %s header", method, path, requestMarker)
 			}
 		}
 	}

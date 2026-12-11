@@ -1,6 +1,7 @@
 import { Pencil, PlugZap, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useGetConfigurationHealth } from '../../api/generated/configuration/configuration';
+import { useListProjects } from '../../api/generated/projects/projects';
 import { useListProviders } from '../../api/generated/providers/providers';
 import type { ConsoleProviderView } from '../../api/generated/models';
 import { DataTable, TableSkeleton } from '../../components/data/DataTable';
@@ -18,8 +19,16 @@ import { interpolate, useLocale } from '../../i18n';
 import type { Messages } from '../../i18n/messages';
 import { formatNumber } from '../../lib/format';
 import { ConnectProviderWizard } from './components/ConnectProviderWizard';
+import { DeleteImpactDialog } from './components/DeleteImpactDialog';
+import { projectNameMap } from './impact';
 import { ProviderDialog, type ProviderDraft } from './components/ProviderDialog';
-import { useCreateProvider, useDeleteProvider, useResetProvider, useUpdateProvider } from './hooks';
+import {
+  useConfigurationImpact,
+  useCreateProvider,
+  useDeleteProvider,
+  useResetProvider,
+  useUpdateProvider,
+} from './hooks';
 
 function warningMessage(t: Messages, code: string, fallback: string) {
   const codes = t.providers.warningCodes as Record<string, string>;
@@ -145,11 +154,13 @@ function ProviderEditor({
 export function ProvidersPage() {
   const { t } = useLocale();
   const providers = useListProviders();
+  const projects = useListProjects();
   const remove = useDeleteProvider();
   const reset = useResetProvider();
   const [wizard, setWizard] = useState(false);
   const [editing, setEditing] = useState<ConsoleProviderView | 'new' | null>(null);
   const [deleting, setDeleting] = useState<ConsoleProviderView | null>(null);
+  const impact = useConfigurationImpact(deleting ? { providerId: deleting.id } : null);
   const [resetting, setResetting] = useState<ConsoleProviderView | null>(null);
   const rows = providers.data ?? [];
   return (
@@ -272,7 +283,7 @@ export function ProvidersPage() {
           resetting && reset.mutate(resetting.id, { onSuccess: () => setResetting(null) })
         }
       />
-      <ConfirmDialog
+      <DeleteImpactDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={interpolate(t.providers.deleteTitle, { label: deleting?.label ?? '' })}
@@ -283,6 +294,11 @@ export function ProvidersPage() {
         }
         confirmLabel={t.common.delete}
         pending={remove.isPending}
+        impact={impact.data}
+        loading={impact.isPending}
+        error={impact.error}
+        projectNames={projectNameMap(projects.data)}
+        replacements={[]}
         onConfirm={() =>
           deleting && remove.mutate(deleting.id, { onSuccess: () => setDeleting(null) })
         }

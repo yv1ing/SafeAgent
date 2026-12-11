@@ -130,15 +130,22 @@ function validateFiles() {
     JSON.parse(claude['.claude/settings.json']).hooks.PreToolUse.length > 0,
     'the Claude hook settings are empty',
   );
-  const gemini = fixtureFiles('gemini', ['skill', 'command', 'mcp'], '/workspace/selfcheck');
-  check(gemini['.gemini/commands/lab.toml']?.includes('COMMAND_OK'), 'the Gemini command is empty');
+  const agy = fixtureFiles('agy', ['skill', 'mcp', 'subagent'], '/workspace/selfcheck');
   check(
-    JSON.parse(gemini['.gemini/settings.json']).mcpServers?.lab != null,
-    'the Gemini settings lack the MCP server',
+    agy['.agents/skills/lab-marker/SKILL.md']?.includes('name: lab-marker'),
+    'the Agy skill lacks frontmatter',
   );
   check(
-    JSON.parse(gemini['.gemini/settings.json']).model?.compressionThreshold === 0.15,
-    'the Gemini settings lack the compression threshold',
+    JSON.parse(agy['.agents/mcp_config.json']).mcpServers?.lab != null,
+    'the Agy MCP config lacks the lab server',
+  );
+  check(
+    agy['.agents/agents/labdelegate/agent.md']?.includes('name: labdelegate'),
+    'the Agy subagent lacks frontmatter',
+  );
+  check(
+    JSON.parse(agy['.agy/settings.json']).modelConfig?.compressionThreshold === 0.15,
+    'the Agy settings lack the compression threshold',
   );
   const pi = fixtureFiles('pi', ['mcp', 'skill'], '/workspace/selfcheck');
   check(pi['skill/SKILL.md']?.includes('SKILL_OK'), 'the Pi skill is empty');

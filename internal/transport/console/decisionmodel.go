@@ -17,7 +17,6 @@ type DecisionModelView struct {
 	APIKeySet        bool    `json:"api_key_set" required:"true"`
 	TimeoutSeconds   int     `json:"timeout_seconds" required:"true"`
 	AllowPrivate     bool    `json:"allow_private" required:"true"`
-	UseRaw           bool    `json:"use_raw" required:"true"`
 	DailyTokenBudget int64   `json:"daily_token_budget" required:"true"`
 	AuthorizeBelow   float64 `json:"authorize_below" required:"true"`
 	UpdatedAt        string  `json:"updated_at" required:"true"`
@@ -31,7 +30,6 @@ type DecisionModelInput struct {
 	APIKey           string  `json:"api_key"`
 	TimeoutSeconds   int     `json:"timeout_seconds"`
 	AllowPrivate     bool    `json:"allow_private"`
-	UseRaw           bool    `json:"use_raw"`
 	DailyTokenBudget int64   `json:"daily_token_budget"`
 	AuthorizeBelow   float64 `json:"authorize_below" minimum:"0" maximum:"1"`
 }
@@ -45,7 +43,7 @@ func decisionModelView(value *entity.DecisionModelConfig) DecisionModelView {
 	return DecisionModelView{
 		Enabled: value.Enabled, Kind: value.Kind, Endpoint: value.Endpoint, Model: value.Model,
 		APIKeySet: value.APIKey != "", TimeoutSeconds: value.TimeoutSeconds,
-		AllowPrivate: value.AllowPrivate, UseRaw: value.UseRaw,
+		AllowPrivate:     value.AllowPrivate,
 		DailyTokenBudget: value.DailyTokenBudget, AuthorizeBelow: value.AuthorizeBelow,
 		UpdatedAt: stamp(value.UpdatedAt),
 	}
@@ -66,7 +64,7 @@ func (console *Console) registerDecisionModel() {
 		}
 		config := entity.DecisionModelConfig{
 			Enabled: input.Enabled, Kind: input.Kind, Endpoint: input.Endpoint, Model: input.Model,
-			TimeoutSeconds: input.TimeoutSeconds, AllowPrivate: input.AllowPrivate, UseRaw: input.UseRaw,
+			TimeoutSeconds: input.TimeoutSeconds, AllowPrivate: input.AllowPrivate,
 			DailyTokenBudget: input.DailyTokenBudget, AuthorizeBelow: input.AuthorizeBelow,
 		}
 		saved, err := console.Guard.SaveDecisionConfig(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), config, input.APIKey)

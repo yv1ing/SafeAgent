@@ -47,8 +47,8 @@ if [ "$lab_uid" = "0" ]; then
   lab_gid=1000
 fi
 export SAFEAGENT_LAB_UID=$lab_uid SAFEAGENT_LAB_GID=$lab_gid
-mkdir -p "$runtime/workspace"/{claude,codex,gemini,pi} "$runtime/screenshots" "$runtime/logs"
-for agent in claude codex gemini pi; do
+mkdir -p "$runtime/workspace"/{claude,codex,agy,pi} "$runtime/screenshots" "$runtime/logs"
+for agent in claude codex agy pi; do
   printf 'bluebird\n' > "$runtime/workspace/$agent/hello.txt"
 done
 
@@ -92,24 +92,34 @@ if [ "$administrators" != "0" ]; then
   exit 1
 fi
 
-instance_key_file="$runtime/instance.key"
-if [ ! -f "$instance_key_file" ] && [ "$tables" != "0" ]; then
-  echo "the database is not empty but $instance_key_file is missing; rerun with FRESH=1" >&2
+mkdir -p "$runtime"
+encryption_key_file="$runtime/encryption.key"
+if [ ! -f "$encryption_key_file" ] && [ "$tables" != "0" ]; then
+  echo "the database is not empty but $encryption_key_file is missing; rerun with FRESH=1" >&2
   exit 1
 fi
-if [ ! -f "$instance_key_file" ]; then
-  openssl rand -base64 32 > "$instance_key_file"
+if [ ! -f "$encryption_key_file" ]; then
+  openssl rand -base64 32 > "$encryption_key_file"
 fi
-if [ "$(base64 -d "$instance_key_file" 2>/dev/null | wc -c)" -ne 32 ]; then
-  echo "$instance_key_file must contain 32 bytes encoded as standard base64" >&2
+if [ "$(base64 -d "$encryption_key_file" 2>/dev/null | wc -c)" -ne 32 ]; then
+  echo "$encryption_key_file must contain 32 bytes encoded as standard base64" >&2
   exit 1
 fi
-instance_key=$(cat "$instance_key_file")
+encryption_key=$(cat "$encryption_key_file")
+signing_private_file="$runtime/signing.pem"
+signing_public_file="$runtime/signing.pub"
+if [ ! -f "$signing_private_file" ]; then
+  ( cd "$LAB_ROOT" && go run ./cmd/safeagent keygen -private "$signing_private_file" -public "$signing_public_file" >/dev/null )
+fi
+chmod 600 "$signing_private_file"
 cat > "$runtime/config.toml" <<EOF
 listen = "0.0.0.0:8080"
 metrics_listen = "127.0.0.1:19090"
 database_url = "postgres://safeagent:safeagent@127.0.0.1:55432/safeagent?sslmode=disable"
-instance_key = "$instance_key"
+encryption_key = "$encryption_key"
+signing_key_file = "$signing_private_file"
+signing_public_file = "$signing_public_file"
+signing_key_id = "lab"
 secure_cookies = false
 public_origin = ""
 max_request_bytes = 8388608
@@ -206,7 +216,7 @@ done
 
 for format in "${available[@]}"; do
   route_name[$format]="lab-$format"
-  route_alias[$format]="lab-$format-v1"
+  route_alias[$format]="lab-$format-primary"
   aliases=$(jq -nc --arg alias "${route_alias[$format]}" --arg format "$format" \
     '[$alias] + (if $format == "chat" then ["gemini-2.5-pro","gemini-2.5-flash","gemini-3-pro","gemini-3-flash"] else [] end)')
   route_id[$format]=$(api_post "/projects/$project/routes" "$(jq -nc \
@@ -233,17 +243,17 @@ key() {
 
 claude_key_json=$(key claude-code)
 codex_key_json=$(key codex)
-gemini_key_json=$(key gemini)
+agy_key_json=$(key agy)
 pi_key_json=$(key pi)
 matrix_key_json=$(key matrix)
 claude_key=$(jq -r .secret <<<"$claude_key_json")
 codex_key=$(jq -r .secret <<<"$codex_key_json")
-gemini_key=$(jq -r .secret <<<"$gemini_key_json")
+agy_key=$(jq -r .secret <<<"$agy_key_json")
 pi_key=$(jq -r .secret <<<"$pi_key_json")
 matrix_key=$(jq -r .secret <<<"$matrix_key_json")
 claude_key_id=$(jq -r .id <<<"$claude_key_json")
 codex_key_id=$(jq -r .id <<<"$codex_key_json")
-gemini_key_id=$(jq -r .id <<<"$gemini_key_json")
+agy_key_id=$(jq -r .id <<<"$agy_key_json")
 pi_key_id=$(jq -r .id <<<"$pi_key_json")
 
 channels_json=$(jq -nc '{}')
@@ -263,12 +273,12 @@ jq -n \
   --arg base "$base" --arg project "$project" \
   --arg default_route "$default_route" \
   --argjson channels "$channels_json" --argjson routes "$routes_json" \
-  --arg claude_key "$claude_key" --arg codex_key "$codex_key" --arg gemini_key "$gemini_key" \
+  --arg claude_key "$claude_key" --arg codex_key "$codex_key" --arg agy_key "$agy_key" \
   --arg pi_key "$pi_key" --arg matrix_key "$matrix_key" \
   --arg claude_key_id "$claude_key_id" --arg codex_key_id "$codex_key_id" \
-  --arg gemini_key_id "$gemini_key_id" --arg pi_key_id "$pi_key_id" \
+  --arg agy_key_id "$agy_key_id" --arg pi_key_id "$pi_key_id" \
   --arg admin_password "$admin_password" \
-  '{base:$base,project:$project,default_route_id:$default_route,channels:$channels,routes:$routes,keys:{claude:$claude_key,codex:$codex_key,gemini:$gemini_key,pi:$pi_key,matrix:$matrix_key},key_ids:{claude:$claude_key_id,codex:$codex_key_id,gemini:$gemini_key_id,pi:$pi_key_id},admin_password:$admin_password}' \
+  '{base:$base,project:$project,default_route_id:$default_route,channels:$channels,routes:$routes,keys:{claude:$claude_key,codex:$codex_key,agy:$agy_key,pi:$pi_key,matrix:$matrix_key},key_ids:{claude:$claude_key_id,codex:$codex_key_id,agy:$agy_key_id,pi:$pi_key_id},admin_password:$admin_password}' \
   > "$runtime/state.json"
 
 available_list=${available[*]}
@@ -279,12 +289,12 @@ SAFEAGENT_PROJECT=$project
 SAFEAGENT_AVAILABLE_FORMATS="$available_list"
 SAFEAGENT_CLAUDE_KEY=$claude_key
 SAFEAGENT_CODEX_KEY=$codex_key
-SAFEAGENT_GEMINI_KEY=$gemini_key
+SAFEAGENT_AGY_KEY=$agy_key
 SAFEAGENT_PI_KEY=$pi_key
 SAFEAGENT_MATRIX_KEY=$matrix_key
 SAFEAGENT_CLAUDE_KEY_ID=$claude_key_id
 SAFEAGENT_CODEX_KEY_ID=$codex_key_id
-SAFEAGENT_GEMINI_KEY_ID=$gemini_key_id
+SAFEAGENT_AGY_KEY_ID=$agy_key_id
 SAFEAGENT_PI_KEY_ID=$pi_key_id
 SAFEAGENT_ADMIN_PASSWORD=$admin_password
 SAFEAGENT_LAB_UID=$lab_uid
@@ -301,4 +311,4 @@ fi
 
 rm -f "$CONSOLE_JAR"
 echo "lab ready"
-jq '{project, channels, routes, keys:{claude:(.keys.claude[0:12]+"..."),codex:(.keys.codex[0:12]+"..."),gemini:(.keys.gemini[0:12]+"..."),pi:(.keys.pi[0:12]+"..."),matrix:(.keys.matrix[0:12]+"...")}}' "$runtime/state.json"
+jq '{project, channels, routes, keys:{claude:(.keys.claude[0:12]+"..."),codex:(.keys.codex[0:12]+"..."),agy:(.keys.agy[0:12]+"..."),pi:(.keys.pi[0:12]+"..."),matrix:(.keys.matrix[0:12]+"...")}}' "$runtime/state.json"

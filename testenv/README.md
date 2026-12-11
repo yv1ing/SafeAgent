@@ -12,7 +12,7 @@ host
 │                      :8080   API and embedded console
 ├── Docker
 │   ├── database     postgres:17-alpine, 127.0.0.1:55432 -> 5432, volume pgdata
-│   ├── agents       claude, codex, gemini, pi (profile agents)
+│   ├── agents       claude, codex, agy, pi (profile agents)
 │   └── browser      Playwright (profile browser)
 └── fault upstreams  127.0.0.1:18080 (faults), :18081 (approval), :18082 (observability),
                        :18083 (redaction), :18084 (decision), :18085 (performance)
@@ -41,7 +41,7 @@ host
 - Linux or WSL2. The scripts use GNU `seq`, `date +%3N`, `setsid`, `pgrep` and optionally `fuser`; they are not portable to a plain macOS host.
 - Docker Engine, usable by the current user.
 - Go and Node.js with npm, both at the versions the repository pins; the lab builds the gateway, the Go utilities and the console.
-- `jq`, `curl`, `openssl`, `make` and `git`. `jq` parses every API response, `openssl` mints the instance key and the default administrator password, and `git` stamps the report with the commit.
+- `jq`, `curl`, `openssl`, `make` and `git`. `jq` parses every API response, `openssl` mints the encryption key and the default administrator password, and `git` stamps the report with the commit.
 - One or more provider formats: an upstream base URL, an API key and an upstream model name. The benchmark and a full acceptance run additionally need the complete direct URL of each configured format.
 - Network access on the first run, to build the agent and browser images and to fetch the pinned static tools used by `make verify`.
 - Roughly 4 GB of free disk for images and the database volume.
@@ -103,10 +103,13 @@ Copy `testenv/env.example` and fill in at least one format. Every variable is re
 | `AGENT_NPM_REGISTRY` | npm registry for the agent image build when the default is unreachable |
 | `SAFEAGENT_ADMIN_NEW_PASSWORD` | new password used by the browser suite when a forced change is pending |
 | `SAFEAGENT_SCREENSHOTS` | screenshot directory inside the browser container |
+| `SAFEAGENT_SHOWCASE_PAGES` | comma-separated console page names captured by `make lab-showcase`; empty uses the README selection |
 
 The protocol matrix exposes four optional case toggles, all defaulting to `1`; setting one to `0` removes that optional case: `SAFEAGENT_TEST_REASONING`, `SAFEAGENT_TEST_MEDIA`, `SAFEAGENT_TEST_STRUCTURED`, `SAFEAGENT_TEST_SERVER_TOOLS`.
 
-The benchmark workload is tuned with `LOAD_REQUESTS` (300), `LOAD_CONCURRENCY` (8), `LOAD_WARMUP` (2), `LOAD_MAX_TOKENS` (512), `LOAD_PAIR_BLOCK` (8), `LOAD_CROSS_REQUESTS` (60) and `LOAD_FALLBACK_CONCURRENCY` (4). `LAB_BENCH_STRICT` is set to `1` by the acceptance runner; a standalone `make lab-benchmark` only reports the performance numbers.
+The benchmark workload is tuned with `LOAD_REQUESTS` (300), `LOAD_CONCURRENCY` (8), `LOAD_WARMUP` (2), `LOAD_MAX_TOKENS` (512), `LOAD_PAIR_BLOCK` (8), `LOAD_CROSS_REQUESTS` (60) and `LOAD_FALLBACK_CONCURRENCY` (4); unset variables take these defaults from `testenv/acceptance.json`. `LAB_BENCH_STRICT` is set to `1` by the acceptance runner; a standalone `make lab-benchmark` only reports the performance numbers.
+
+The local performance suite is tuned with `PERF_REQUESTS` (80), `PERF_PAIR_BLOCK` (4) and `PERF_MAX_TOKENS` (16); `LAB_PERF_STRICT=1` makes a standalone run enforce its p95, p99, first-token and resource budgets.
 
 The agent lab probes the CLI capabilities before a run. `make lab-preflight` writes `build/lab/capabilities.json`; a required flag that disappeared fails before any provider spend. `make lab-fixtures` starts the zero-dependency MCP server and validates every skill, command, hook, image and long-session fixture without a gateway.
 
@@ -119,8 +122,8 @@ The agent lab probes the CLI capabilities before a run. `make lab-preflight` wri
 | `SAFEAGENT_PROJECT` | id of the `Protocol Lab` project |
 | `SAFEAGENT_AVAILABLE_FORMATS` | space-separated formats that were configured |
 | `SAFEAGENT_<FORMAT>_ROUTE` | route name, `lab-<format>` |
-| `SAFEAGENT_<FORMAT>_ALIAS` | route alias, `lab-<format>-v1` |
-| `SAFEAGENT_CLAUDE_KEY` and peers | agent keys for claude, codex, gemini, pi and the matrix client |
+| `SAFEAGENT_<FORMAT>_ALIAS` | route alias, `lab-<format>-primary` |
+| `SAFEAGENT_CLAUDE_KEY` and peers | agent keys for claude, codex, agy, pi and the matrix client |
 | `SAFEAGENT_CLAUDE_KEY_ID` and peers | key ids used to filter calls in the console |
 | `SAFEAGENT_METRICS_URL` | expvar metrics listener origin, `http://127.0.0.1:19090` |
 | `SAFEAGENT_ADMIN_PASSWORD` | console password |
@@ -138,18 +141,19 @@ The shell library also exports `SAFEAGENT_LAB_FORMATS` from its `LAB_FORMATS` ar
 2. Creates `testenv/runtime`, the four agent workspaces with a placeholder `hello.txt` containing `bluebird`, and the Pi model catalog.
 3. On `FRESH=1`, stops the lab containers and removes the database volume.
 4. Starts the database container and waits for `pg_isready`. A database that already has an administrator is refused unless it was just recreated.
-5. Resolves the instance key: a non-empty database whose key file is gone is refused, otherwise a 32-byte key is generated.
+5. Resolves the encryption key: a non-empty database whose key file is gone is refused, otherwise a 32-byte key is generated. It also generates the Ed25519 signing pair when absent.
 6. Writes `testenv/runtime/config.toml`, builds the console and the embedded gateway binary, starts the gateway, reads the printed `Initial administrator` line from the fresh log and rotates that password to `SAFEAGENT_ADMIN_PASSWORD` or a generated one.
 7. Creates the `Protocol Lab` project with a 30 day retention and no rate, concurrency or token limits.
-8. Creates one channel, one channel key, one generation model and one route per format. The route is `lab-<format>` with alias `lab-<format>-v1` and a single target; formats that share a provider share the model row. The chat route becomes the project default, or the first configured format when chat is absent.
-9. Creates the agent keys `claude-code`, `codex`, `gemini`, `pi` and `matrix`, all with role `agent`, trust level 1 and no limits.
+8. Creates one channel, one channel key, one generation model and one route per format. The route is `lab-<format>` with alias `lab-<format>-primary` and a single target; formats that share a provider share the model row. The chat route becomes the project default, or the first configured format when chat is absent.
+9. Creates the agent keys `claude-code`, `codex`, `agy`, `pi` and `matrix`, all with role `agent`, trust level 1 and no limits.
 10. Writes `testenv/runtime/env` and `state.json`, chowns the workspace when running as root, and prints a summary with truncated secrets.
 
 Setup is deliberately not idempotent: rerunning it against a provisioned database fails, which keeps a stale lab from silently mixing old keys and routes. Use `FRESH=1` to start over or keep `testenv/runtime` to reuse the existing one.
 
 | Runtime file                  | Content                                                        |
 | ----------------------------- | -------------------------------------------------------------- |
-| `instance.key`                | instance key; never leaves the host                            |
+| `encryption.key`              | 32-byte encryption key; never leaves the host                  |
+| `signing.pem` / `signing.pub` | Ed25519 signing pair; the private key is owner-only            |
 | `config.toml`                 | lab gateway configuration                                      |
 | `env` / `state.json`          | project, routes, keys and the administrator password           |
 | `gateway.log` / `gateway.pid` | gateway output and process id                                  |
@@ -164,7 +168,7 @@ Setup is deliberately not idempotent: rerunning it against a provisioned databas
 | --- | --- |
 | `make lab-setup` | build and start the lab, provision the project and the metrics listener; `FRESH=1` recreates the database and containers |
 | `make lab-restart` | rebuild the console and the embedded binary, restart the gateway; `SKIP_WEB=1` reuses the current console build |
-| `make verify` | formatting, staticcheck, vet, contract freshness, Go race tests, console tests and agent parser tests; needs no lab |
+| `make verify` | formatting, staticcheck, vet, contract freshness, Go race tests, console tests, agent parser tests and report formula tests; needs no lab |
 | `make lab-observability` | metrics counters, request ids, security headers, the anonymous OpenAPI document and API 404 handling |
 | `make lab-redaction` | default and custom detectors, blocking, alerting, immutable positions, restore and the redaction index |
 | `make lab-decision` | decision-model veto, authorization, unavailability, timeout, budget exhaustion and disabled configuration |
@@ -206,6 +210,7 @@ Each target runs independently against an existing lab unless noted. The accepta
 
 | Target | Driver | Requires | Evidence |
 | --- | --- | --- | --- |
+| `make verify` | `Makefile` | no lab | exit status |
 | `make lab-protocol` | `testenv/protocol/matrix.mjs` | a configured route and a real upstream | `build/lab/matrix.json` |
 | `make lab-auxiliary` | `testenv/protocol/auxiliary.mjs` | a configured route and a console session | `build/lab/auxiliary.json` |
 | `make lab-task` | `testenv/protocol/task.mjs` | a chat route, a real upstream and `build/bin/safeagent` | `build/lab/task.json` |
@@ -222,7 +227,7 @@ Each target runs independently against an existing lab unless noted. The accepta
 | `make lab-browser` | `testenv/browser/console.mjs` | an embedded console build; traffic is optional | `build/lab/browser.json` |
 | `make lab-performance` | `testenv/suites/performance.sh` | the fault upstream on port 18085; no provider | `build/lab/performance.json` and `.md` |
 | `make lab-benchmark` | `testenv/suites/benchmark.sh` | a direct endpoint per format and a real upstream | `build/lab/benchmark.json` and `.md` |
-| `make lab-audit` | `testenv/scripts/audit.sh` | stored tasks and the lab instance key | `build/lab/audit.json` |
+| `make lab-audit` | `testenv/scripts/audit.sh` | stored tasks and the lab configuration | `build/lab/audit.json` |
 | `make lab-integration` | `testenv/scripts/integration.sh` | the database container | Go test output |
 
 Suites that only assert a gate decision (`policy`, `redaction`, `threat` and `security`) retry a request up to three times when the gateway reports a transport-level upstream failure (`upstream_unreachable`, `upstream_stream_failed` or `upstream_response_failed`) and print each retry. Such a failure happens before the upstream model runs, so the retry cannot duplicate a decision, and a persistent failure still reaches the suite as a failure. Stateful approval and decision flows are not retried at the request level.
@@ -237,7 +242,7 @@ Creates `safeagent_integration` in the lab database, then runs `go test -tags in
 
 ### control plane
 
-Creates its own project and provider graph. The checks cover the connect wizard (provider, channel and catalog models in one call, readable back through each endpoint), route aliases on create and rename, channel impact, soft delete and restore of channels and models with acknowledgement, target degradation, configuration health warnings for disabled channels and models, a gateway restart on a degraded graph with a warning in the log, warning cleanup after repair, custom provider deletion and the reset of a built-in provider. It restarts the gateway, so it must not overlap another suite.
+Creates its own project and provider graph. The checks cover the connect wizard (provider, channel and catalog models in one call, readable back through each endpoint), route aliases on create and rename, channel impact, soft delete and restore of channels and models with acknowledgment, target degradation, configuration health warnings for disabled channels and models, a gateway restart on a degraded graph with a warning in the log, warning cleanup after repair, custom provider deletion and the reset of a built-in provider. It restarts the gateway, so it must not overlap another suite.
 
 ### observability
 
@@ -271,28 +276,28 @@ Each result records its protocol family (`caching`, `reasoning`, `long`, `stream
 
 Covers the endpoints an agent uses beside generation. Model listing for the OpenAI, Anthropic and Gemini shapes and a single Gemini model; token counting for Messages, Responses and Gemini; the Responses lifecycle (create, retrieve, input items, continue, delete, gone, reuse); the Responses WebSocket when the Node runtime has a global `WebSocket`; expected refusals (unknown response 404, embedding request against a generation model 422); and embeddings passthrough when a channel declares an embedding model. The standard lab has generation models only, so the embedding passthrough is skipped.
 
-It then checks the console accounting: auxiliary calls are hidden from the default list and selectable by lane, carry the derived operation, purpose and outcome, are completed rather than failed when refused, own a standalone task without a session, are hidden from the default task list until `kind=auxiliary` is requested, and are excluded from project stats and monitor denominators. A temporary auxiliary-only project must show empty main-lane denominators while the auxiliary call stays visible through the explicit filter.
+It then checks the console accounting: auxiliary calls are hidden from the default list and selectable by lane, carry the derived operation, purpose and outcome, are completed rather than failed when refused, own a standalone task, are hidden from the default task list until `kind=auxiliary` is requested, and are excluded from project stats and monitor denominators. A temporary auxiliary-only project must show empty main-lane denominators while the auxiliary call stays visible through the explicit filter.
 
 ### agent CLIs
 
-Runs Claude Code, Codex, Gemini CLI and Pi through every configured route, so each client's native inbound format meets every upstream format the lab enables. On each agent's native or first available route the runner then exercises the connection with a 16-turn long session, a stdio MCP tool, a project skill, a custom command where the CLI has one, a hook, structured output, image input, a parallel read batch, two-turn reasoning continuity, a fix-run-fix loop, a two-turn resume, a two-turn tool session and subagent delegation where the CLI exposes it. The runner builds the image when missing, installs a copy of the lab configuration with `lab_auto_approve_tools = true`, restarts the gateway with it, and restores the normal configuration afterwards.
+Runs Claude Code, Codex, agy and Pi through every configured route, so each client's native inbound format meets every upstream format the lab enables. On each agent's native or first available route the runner then exercises the connection with a 16-turn long session, a stdio MCP tool, a project skill, a custom command where the CLI has one, a hook, structured output, image input, a parallel read batch, two-turn reasoning continuity, a fix-run-fix loop, a two-turn resume, a two-turn tool session and subagent delegation where the CLI exposes it. The runner builds the image when missing, installs a copy of the lab configuration with `lab_auto_approve_tools = true`, restarts the gateway with it, and restores the normal configuration afterwards.
 
-The catalog in `testenv/agents/catalog` declares each CLI's format, key, required tools and capability matrix. `testenv/agents/runner` renders one shell script per scenario, executes every turn in one container so the CLI session store survives, maps gateway calls back to turns with wall-clock markers, and verifies the declared artifacts. `testenv/agents/parser` normalises the four event streams, including MCP tool names, parallel batches, session ids, hook events and compaction. A capability the official headless surface does not expose is unavailable; an optional capability that cannot complete is skipped with a reason.
+The catalog in `testenv/agents/catalog` declares each CLI's format, key, required tools and capability matrix. `testenv/agents/runner` renders one shell script per scenario, executes every turn in one container so the CLI session store survives, maps gateway calls back to turns with wall-clock markers, and verifies the declared artifacts. `testenv/agents/parser` normalizes the four event streams, including MCP tool names, parallel batches, session ids, hook events and compaction. A capability the official headless surface does not expose is unavailable; an optional capability that cannot complete is skipped with a reason.
 
 | CLI | Native format | Required built-in tools | Deep capabilities |
 | --- | --- | --- | --- |
 | Claude Code | Messages | Read, Write, Edit, Bash, Glob, Grep, NotebookEdit, TaskCreate, multi-read, large-tool-result, tool-error-recovery | MCP, skill, command, hook, structured output, image, parallel tools, subagent, compaction, fork, reasoning |
 | Codex | Responses | shell_command, apply_patch, multi-read, large-tool-result, tool-error-recovery | MCP configuration only (server tools are not exposed in this exec build), structured output, image, parallel tools, compaction, fork, reasoning |
-| Gemini CLI | Gemini | read_file, write_file, replace, glob, search_file_content, run_shell_command, list_directory, multi-read, large-tool-result, tool-error-recovery | MCP, skill, command, image, structured output, parallel tools, subagent, compaction |
+| agy | Gemini | read_file, write_file, edit_file, run_command, multi-read, large-tool-result, tool-error-recovery | MCP, skill, structured output, parallel tools, subagent, reasoning; image, hook, search_web and compaction optional |
 | Pi | Chat Completions | read, write, edit, bash, grep, find, ls, multi-read, large-tool-result, tool-error-recovery | MCP, skill, structured output, image, parallel tools, compaction, fork, reasoning |
 
-The route checks verify the final artifact and read the calls for that agent key. Every call must be a completed generation in the client's own format, must resolve the model the CLI requested, must carry usage and must not have retried the upstream. The session scenarios require the second turn to replay the first turn's history. The long session receives sixteen unique 60 KB documents in its prompts, appends their markers to a ledger, forks after turn eight and finishes by replaying every marker; it requires at least sixteen gateway calls, a 100k-token peak turn input and 100k cumulative input tokens. Compaction is proven by a CLI event or by a turn input drop above ten percent; Gemini's compression threshold depends on the model window, so its compaction is optional and the report requires coverage on at least three of the four CLIs. A fork must carry the first eight markers and must not reuse the source session id.
+The route checks verify the final artifact and read the calls for that agent key. Every call must be a completed generation in the client's own format, must resolve the model the CLI requested, must carry usage and must not have retried the upstream. The session scenarios require the second turn to replay the first turn's history. The long session receives sixteen unique 60 KB documents in its prompts, appends their markers to a ledger, forks after turn eight and finishes by replaying every marker; it requires at least sixteen gateway calls, a 100k-token peak turn input and 100k cumulative input tokens. Compaction is proven by a CLI event or by a turn input drop above ten percent; agy's threshold depends on the model window, so its compaction is optional and the report requires coverage on at least three of the four CLIs. A fork must carry the first eight markers and must not reuse the source session id.
 
-The behavior checks add what a single tool call does not prove: `multi-read` asks for several files, `large-tool-result` reads a 26 KB file, and `tool-error-recovery` expects the first read to fail and the agent to recover. The MCP scenario calls a local `echo` tool and asserts its `MCP_ECHO:` prefix in the artifact and the tool stream, which proves the tool definition and result survived the gateway. The hook scenario requires both the hook side-effect file and a hook event. Structured output is validated against a schema on Claude and Codex, and parsed from the final text on Gemini and Pi. Image input is required on Codex and optional elsewhere because it depends on the provider's vision support; an image inside a tool result remains a required 422 negative case in the protocol matrix.
+The behavior checks add what a single tool call does not prove: `multi-read` asks for several files, `large-tool-result` reads a 26 KB file, and `tool-error-recovery` expects the first read to fail and the agent to recover. The MCP scenario calls a local `echo` tool and asserts its `MCP_ECHO:` prefix in the artifact and the tool stream, which proves the tool definition and result survived the gateway. The hook scenario requires both the hook side-effect file and a hook event. Structured output is validated against a schema on Claude, Codex and agy, and parsed from the final text on Pi. Image input is optional on every CLI because it depends on the provider's vision support; an image inside a tool result remains a required 422 negative case in the protocol matrix.
 
-Optional cases are best effort: a case that cannot complete is reported as a skip with its reason, including an unsupported, unavailable, forbidden or network-blocked capability, a timeout, or a failed run. A required case fails the suite when it fails. Interactive tools such as question prompts and plan mode are excluded with a reason in `testenv/agents/catalog/tools.mjs`. Codex exposes no headless skills or commands and keeps its subagent tools feature-gated, Gemini exposes no fork or verified thinking switch, and Pi ships subagents only as an extension; those gaps are recorded in the capability matrix instead of being hidden. The default time limit is five minutes per case and thirty minutes for the long session.
+Optional cases are best effort: a case that cannot complete is reported as a skip with its reason, including an unsupported, unavailable, forbidden or network-blocked capability, a timeout, or a failed run. A required case fails the suite when it fails. Interactive tools such as question prompts and plan mode are excluded with a reason in `testenv/agents/catalog/tools.mjs`. Codex exposes no headless skills or commands and keeps its subagent tools feature-gated, agy exposes no custom command or fork, and Pi ships subagents only as an extension; those gaps are recorded in the capability matrix instead of being hidden. The default time limit is five minutes per case and thirty minutes for the long session.
 
-The lab upstream must be able to carry what a case sends. A channel that does not declare tool-result media rejects an image inside a tool result, so Codex `view_image` is reported as a skip with the gateway's 422 rather than silently dropped. Gemini CLI's `google_web_search` is excluded because the CLI runs that search through its own hard-coded Gemini model with Google Search grounding, which a third-party route cannot serve; Codex `web_search` needs the hosted OpenAI search backend. Set `SAFEAGENT_AGENT_FILTER`, `SAFEAGENT_AGENT_FORMAT_FILTER`, `SAFEAGENT_AGENT_CASE_FILTER` and `SAFEAGENT_AGENT_SCENARIO_FILTER` to a comma-separated list to run a subset while triaging; leave them unset for acceptance.
+The lab upstream must be able to carry what a case sends. A channel that does not declare tool-result media rejects an image inside a tool result, so Codex `view_image` is reported as a skip with the gateway's 422 rather than silently dropped. agy `search_web` depends on the provider's search backend and is optional; Codex `web_search` needs the hosted OpenAI search backend. `SAFEAGENT_AGENT_FILTER` and `SAFEAGENT_AGENT_FORMAT_FILTER` take comma-separated lists; `SAFEAGENT_AGENT_CASE_FILTER` and `SAFEAGENT_AGENT_SCENARIO_FILTER` take one case-insensitive substring. Leave all four unset for acceptance.
 
 ### policy
 
@@ -312,7 +317,7 @@ Builds its own project and a stand-in decision model on port 18084. For a side-e
 
 ### threat
 
-Refuses to run while the active policy is non-empty. For every client and route it sends a prompt with an injection instruction, an email address and an exfiltration link, then asserts the call is a completed main call with `prompt_injection` and `exfiltration_link` findings, a redaction hit, a task with `task.started` and `model.call.executed` events, coverage at or above its threshold and an integrity status of `verified` or `in_progress`. It also checks that a main call and a declared subagent call share a session and task, that their lanes and purposes differ, and that the task redaction index reports one distinct value id for each of the two addresses it sends.
+Refuses to run while the active policy is non-empty. For every client and route it sends a prompt with an injection instruction, an email address and an exfiltration link, then asserts the call is a completed main call with `prompt_injection` and `exfiltration_link` findings, a redaction hit, a task with `task.started` and `model.call.executed` events, coverage at or above its threshold and an integrity status of `verified` or `in_progress`. It also checks that a main call and a declared subagent call share a native session and a task, that their lanes and purposes differ, and that the task redaction index reports one distinct value id for each of the two addresses it sends.
 
 ### security
 
@@ -340,7 +345,7 @@ Runs the deterministic local workload from `testenv/load` against the fault upst
 
 Builds the load generator from `testenv/load` and keeps the direct and gateway runs interleaved: every block sends the same workload to the provider directly and through the gateway, alternating the order, and the report keeps the raw samples so the comparator can build a confidence interval instead of trusting one sample. Each format runs four native workloads: text JSON, text streaming, a 4k-token long-context JSON prompt and a tool-call JSON request that must return a `get_weather` call for Paris. The defaults are 300 measured requests per side at concurrency 8, two warm-ups, interleaved blocks of 8, a 512-token output cap and 60 cross-format requests per cell. Cross-format cells send every client protocol to every channel format in both streaming modes and require a non-empty answer with no failure.
 
-A background sampler records gateway RSS, CPU, in-flight calls and goroutines for the same run. When a native scenario sees a sustained 429 rate or an error rate above the budget at concurrency 8, the suite waits out the key cooldown, reruns that scenario at concurrency 4, records `fallback_reason=sustained_429` and recomputes the audit from the rerun; it never hides the change. A run whose only failures are latency or baseline-drift budgets is rerun once and recorded as `flake=latency_retry`; a clean cross-format cell with an empty answer is also retried once. Every measured request plus the warm-up must appear once, completed, with usage known and exactly one attempt. The acceptance runner sets `LAB_BENCH_STRICT=1`, which turns the p95, p99, first-token, throughput, token-comparability, baseline-drift, 429 and error budgets into failures; a standalone run reports them informationally but still fails on request accounting or cross-format errors. Each run writes `testenv/runtime/benchmark/<stamp>` and republishes `build/lab/benchmark.json` and `benchmark.md`, including the derived direct, cross and gateway call totals.
+A background sampler records gateway RSS, CPU, in-flight calls and goroutines for the same run. When a native scenario sees a sustained 429 rate or an error rate above the budget at concurrency 8, the suite waits out the key cooldown, reruns that scenario at concurrency 4, records `fallback_reason=sustained_429` and recomputes the audit from the rerun; it never hides the change. A run whose only failures are latency, throughput or baseline-drift budgets is rerun once and recorded as `flake=latency_retry`; a clean cross-format cell with an empty answer is also retried once. Every measured request plus the warm-up must appear once, completed, with usage known and exactly one attempt. The acceptance runner sets `LAB_BENCH_STRICT=1`, which turns the p95, p99, first-token, throughput, token-comparability, baseline-drift, 429 and error budgets into failures; a standalone run reports them informationally but still fails on request accounting or cross-format errors. Each run writes `testenv/runtime/benchmark/<stamp>` and republishes `build/lab/benchmark.json` and `benchmark.md`, including the derived direct, cross and gateway call totals.
 
 ### audit
 
@@ -447,7 +452,7 @@ A new suite needs a Makefile target, its line in `make help`, the `.PHONY` list 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
 | setup: "the database already has an administrator" | `testenv/runtime` was removed but the database volume survived | `FRESH=1 make lab-setup` |
-| setup: "the database is not empty but ... instance.key is missing" | same, with the runtime directory gone | `FRESH=1 make lab-setup`, or restore the original key file |
+| setup: "the database is not empty but ... encryption.key is missing" | same, with the runtime directory gone | `FRESH=1 make lab-setup`, or restore the original key file |
 | setup: "the gateway did not print an initial administrator" | first boot failed: port in use, database not ready or schema mismatch | read `testenv/runtime/gateway.log` and recreate with `FRESH=1` |
 | setup: `"SAFEAGENT_UPSTREAM_<FORMAT>_URL is set but its key or model is missing"` | partial format configuration | fill in that format's `_KEY` and `_MODEL`, or clear its `_URL`, then rerun |
 | any suite: "the lab is not set up" | no `testenv/runtime/env` | `make lab-setup` |
@@ -455,7 +460,7 @@ A new suite needs a Makefile target, its line in `make help`, the `.PHONY` list 
 | schema fingerprint error at gateway start | the code schema changed without recreating the database | `FRESH=1 make lab-setup` |
 | protocol case is skipped | the format lacks the optional capability, or no route exists | expected for optional cases; a required skip means a missing route |
 | threat exits: "the active policy is not empty" | an earlier policy run left rules behind | `make lab-policy` restores the empty baseline |
-| verify-task failure | a chain is broken, or the instance key changed | export the bundle and verify it offline; restore the original key |
+| verify-task failure | a chain is broken, or the signing or encryption key changed | export the bundle and verify it offline; restore the original key |
 | agent image build failure | registry unreachable or a pinned version disappeared | set `AGENT_NPM_REGISTRY`; check the versions in `testenv/agents/Dockerfile` |
 | browser failure | stale console build, page error or failed API call | read `build/lab/browser.json` and the runtime screenshots; rerun `make lab-restart` |
 | benchmark performance failure | provider variance, wrong direct endpoint, or an overloaded host | read `testenv/runtime/benchmark/<stamp>/compare-*.log`; the log names the failed budget and the paired delta |
@@ -472,7 +477,8 @@ The lab is deliberately permissive and holds real credentials. Keep both out of 
 | Material | Where | Note |
 | --- | --- | --- |
 | provider credentials | `testenv/.env` | spend money; gitignored |
-| instance key | `testenv/runtime/instance.key` and the lab config | root of trust for every chain; recreate only via `FRESH=1` |
+| encryption key | `testenv/runtime/encryption.key` and the lab config | decrypts stored content and credentials; recreate only via `FRESH=1` |
+| signing key | `testenv/runtime/signing.pem` and the lab config | attests checkpoints and evidence bundles; recreate only via `FRESH=1` |
 | administrator password | `testenv/runtime/env` and `state.json` | generated unless supplied |
 | agent and matrix keys | `testenv/runtime/env` and `state.json` | enough to call the lab project |
 | database credentials | `testenv/docker-compose.yml` | fixed lab-only password, published on loopback only |
@@ -486,7 +492,7 @@ Lab-only settings that must not become product defaults: the fixed database pass
 - The lab needs a live provider for protocol, auxiliary traffic, agent, policy, threat, security, task, browser traffic and benchmark coverage. The integration, control-plane, observability, redaction, approval, decision, faults and performance suites run without one, and the browser suite degrades to empty-state checks.
 - The fault upstream also serves provider-shaped success endpoints. Pointing `testenv/.env` at it makes the seeded routes usable for offline development, but such a lab is a smoke test: the protocol, agent, browser traffic and benchmark results are only meaningful against the real providers the acceptance run expects.
 - Model behavior varies. The matrix retries a bounded number of times, optional cases are skipped when they cannot complete, and the agent suite allows a small number of optional skips. A green run is therefore strong evidence, not a deterministic proof.
-- The configured upstream decides which agent capabilities are representable. A channel without tool-result media rejects an image inside a tool result, so the Codex `view_image` case is skipped with the gateway's explicit 422 rather than losing the image silently; Codex `web_search` needs the hosted OpenAI backend, and Gemini CLI's `google_web_search` runs through its own hard-coded Gemini model with Google Search grounding. These are capability boundaries of the configured route, not gateway failures.
+- The configured upstream decides which agent capabilities are representable. A channel without tool-result media rejects an image inside a tool result, so the Codex `view_image` case is skipped with the gateway's explicit 422 rather than losing the image silently; Codex `web_search` needs the hosted OpenAI backend, and agy `search_web` depends on the provider's search backend. These are capability boundaries of the configured route, not gateway failures.
 - There is no migration path. A schema change costs the database and the stored tasks, and setup refuses to reuse a database with an existing administrator.
 - One lab per host. The ports, the `safeagent-testenv` compose project, the volume and the container names are fixed, so two runs collide.
 - The gateway runs on the host, so the containers rely on `host.docker.internal` and `host-gateway`; a non-Linux Docker host needs the same mapping.
