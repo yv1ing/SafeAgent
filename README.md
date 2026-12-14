@@ -130,12 +130,12 @@ All executed cases passed. The 122 skips are capabilities the client or channel 
 
 The four CLIs exercised every configured route through their native protocols, then ran the deep scenarios each client supports: MCP tools, skills, commands, hooks, structured output, images, parallel tools, reasoning continuity, subagents and a 16-turn long session. All required checks passed. Every long session reached 16 turns and met the peak and cumulative input requirements, and compaction coverage passed on the required clients. Five optional tools and four optional scenarios were skipped.
 
-| Client | Version | Native format | Routes | Required tools | Scenarios |
-| --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.346 | Anthropic Messages | 5/5 | 11 | 14/14 |
-| Codex | 0.177.4 | Responses | 5/5 | 5 | 9/11 |
-| agy CLI | 1.5.30 | Gemini | 5/5 | 7 | 11/12 |
-| Pi | 1.10.0 | Chat Completions | 5/5 | 10 | 10/11 |
+| Client      | Version | Native format      | Routes | Required tools | Scenarios |
+| ----------- | ------- | ------------------ | ------ | -------------- | --------- |
+| Claude Code | 2.1.346 | Anthropic Messages | 5/5    | 11             | 14/14     |
+| Codex       | 0.177.4 | Responses          | 5/5    | 5              | 9/11      |
+| agy CLI     | 1.5.30  | Gemini             | 5/5    | 7              | 11/12     |
+| Pi          | 1.10.0  | Chat Completions   | 5/5    | 10             | 10/11     |
 
 The four long sessions produced 165 generations, 160 of which linked to a predecessor. All 96 tool proposals matched client-reported results. A separate cross-session test used six requests to check links, authorization isolation and evidence across three tasks.
 
