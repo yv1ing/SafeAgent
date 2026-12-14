@@ -170,10 +170,5 @@ export function fixtureFiles(agent, names, container) {
       2,
     );
   }
-  if (agent === 'agy') {
-    const settings = files['.agy/settings.json'] ? JSON.parse(files['.agy/settings.json']) : {};
-    settings.modelConfig = { ...(settings.modelConfig ?? {}), compressionThreshold: 0.15 };
-    files['.agy/settings.json'] = JSON.stringify(settings, null, 2);
-  }
   return files;
 }

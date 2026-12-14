@@ -130,10 +130,12 @@ func insertAssignment(ctx context.Context, tx bun.Tx, projectID, agentKeyID stri
 	}
 	parentSource := ""
 	if resolution.ParentCallID != "" {
-		if resolution.Origin == lineage.OriginExact || resolution.Origin == lineage.OriginNative {
-			parentSource = "provider"
-		} else {
-			parentSource = "lineage"
+		parentSource = "lineage"
+		for _, reason := range resolution.Reasons {
+			if reason.Code == "exact_previous_response" {
+				parentSource = "provider"
+				break
+			}
 		}
 	}
 	row := &entity.LineageAssignment{
@@ -265,9 +267,10 @@ func ensureInstance(ctx context.Context, tx bun.Tx, task *entity.Task, turn *ent
 		previous = instance
 	}
 	kind := string(lineage.InstanceKindMain)
-	parentInstanceID, delegationCallID := resolution.ParentInstanceID, resolution.ParentCallID
+	parentInstanceID, delegationCallID := resolution.ParentInstanceID, ""
 	if resolution.Delegation {
 		kind = string(lineage.InstanceKindSubagent)
+		delegationCallID = resolution.ParentCallID
 		if resolution.DelegationToolCallID != "" {
 			delegationCallID = resolution.DelegationToolCallID
 		}

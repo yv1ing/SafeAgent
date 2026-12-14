@@ -30,3 +30,14 @@ export function spanPercent(start: number, end: number, from: number, to: number
   const clippedEnd = Math.min(end, to);
   return Math.max(0, Math.min(100, ((clippedEnd - clippedStart) / (to - from)) * 100));
 }
+
+export function matchedResults<T extends { matched_tool_call_id: string; status: string }>(
+  results: T[],
+) {
+  const matched = new Map<string, T>();
+  for (const result of results) {
+    if (result.status === 'matched' && result.matched_tool_call_id)
+      matched.set(result.matched_tool_call_id, result);
+  }
+  return matched;
+}

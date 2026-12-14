@@ -6,14 +6,7 @@ set -euo pipefail
 cd "$LAB_ROOT"
 
 database="postgres://safeagent:safeagent@127.0.0.1:55432/safeagent_integration?sslmode=disable"
-lab_compose up -d database >/dev/null
-for _ in $(seq 1 60); do
-  if lab_compose exec -T database pg_isready -U safeagent -d safeagent >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-lab_compose exec -T database pg_isready -U safeagent -d safeagent >/dev/null
+lab_compose up -d --wait --wait-timeout 60 database
 
 exists=$(lab_compose exec -T database \
   psql -U safeagent -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'safeagent_integration'")

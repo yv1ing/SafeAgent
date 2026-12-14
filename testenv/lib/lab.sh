@@ -61,39 +61,34 @@ lab_compose() {
 }
 
 stop_lab_process() {
-  local pid_file=$1 pid
-  if [ ! -f "$pid_file" ]; then
-    return 0
+  local pid_file=$1 pid executable
+  [ -f "$pid_file" ] || return 0
+  pid=$(cat "$pid_file")
+  if ! [[ "$pid" =~ ^[1-9][0-9]+$ ]]; then
+    echo "invalid lab pid file: $pid_file" >&2
+    return 1
   fi
-  pid=$(cat "$pid_file" 2>/dev/null || true)
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null || true
-    for _ in $(seq 1 40); do
-      kill -0 "$pid" 2>/dev/null || break
+  if [ -e "/proc/$pid/exe" ]; then
+    executable=$(readlink "/proc/$pid/exe")
+    executable=${executable%" (deleted)"}
+    if [ "$pid_file" = "$LAB_RUNTIME/gateway.pid" ]; then
+      if [ "$executable" != "$LAB_ROOT/build/bin/safeagent" ] || ! grep -zFq "$LAB_RUNTIME/" "/proc/$pid/cmdline"; then
+        echo "pid $pid does not belong to this lab gateway" >&2
+        return 1
+      fi
+    elif [[ "$executable" != "${pid_file%/*}/fault-server" && "$executable" != "${pid_file%/*}/"*/fault-server ]]; then
+      echo "pid $pid does not belong to this lab fault server" >&2
+      return 1
+    fi
+    kill -TERM "$pid"
+    for _ in $(seq 1 124); do
+      [ -e "/proc/$pid/exe" ] || break
       sleep 0.25
     done
-    if kill -0 "$pid" 2>/dev/null; then
-      kill -9 "$pid" 2>/dev/null || true
+    if [ -e "/proc/$pid/exe" ]; then
+      echo "lab process $pid did not stop" >&2
+      return 1
     fi
   fi
   rm -f "$pid_file"
-}
-
-lab_gateway_pids() {
-  pgrep -f "build/bin/safeagent.*$LAB_RUNTIME" 2>/dev/null || true
-}
-
-stop_lab_gateway() {
-  local pid
-  stop_lab_process "$LAB_RUNTIME/gateway.pid"
-  for pid in $(lab_gateway_pids); do
-    kill "$pid" 2>/dev/null || true
-  done
-}
-
-free_lab_port() {
-  local port=$1
-  if command -v fuser >/dev/null 2>&1; then
-    fuser -k "$port/tcp" 2>/dev/null || true
-  fi
 }

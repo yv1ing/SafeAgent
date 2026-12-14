@@ -12,7 +12,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/state"
 )
 
-const InvariantVersion = "2026.11.4"
+const InvariantVersion = "2026.12.1"
 
 const (
 	ControlBlock           = "block"
@@ -80,7 +80,8 @@ func actionInvariants(current *state.State, event *ledger.Event, approvals []aut
 	}
 	sink := observation.Sink(payload.Sink)
 	findings := []Finding{}
-	hasUntrusted, hasPrivate := false, false
+	prior := len(payload.PriorResults) > 0 || payload.ResultOverflow
+	hasUntrusted, hasPrivate := prior, false
 	segments := make([]string, 0, len(payload.InputContent))
 	for _, id := range payload.InputContent {
 		label := current.Labels[id]
@@ -92,23 +93,29 @@ func actionInvariants(current *state.State, event *ledger.Event, approvals []aut
 			hasPrivate = true
 		}
 	}
+	// Untrusted context can influence a choice without being copied into the payload.
+	for _, ref := range event.Inputs {
+		if ref.Role == ledger.RoleToolContext && current.Labels[ref.Content].Integrity == ledger.IntegrityUntrusted {
+			hasUntrusted = true
+			segments = append(segments, ref.Content)
+		}
+	}
 	if sink.HasSideEffect() && hasUntrusted {
 		if approval := approvalFor(approvals, payload.InvocationHash, event.At); approval == "" {
 			finding := invariantFinding(threatFor("I1"), event, segments, ControlRequireApproval,
-				"untrusted content reached a side-effecting action without an approval")
+				"untrusted input was present for a side-effecting action without approval")
 			finding.Sink = sink
 			finding.Axes = AxisFor(finding.Code, finding.Origin, sink)
 			findings = append(findings, finding)
 		}
 	}
 	if sink.Public() && hasPrivate {
-		finding := invariantFinding(threatFor("I2"), event, segments, ControlBlock,
+		finding := invariantFinding(threatFor("I2"), event, payload.InputContent, ControlBlock,
 			"private or identity content reached a public sink")
 		finding.Sink = sink
 		findings = append(findings, finding)
 	}
-	if payload.ActionType == ledger.ActionTool && len(event.Inputs) == 0 &&
-		len(payload.InputContent) == 0 && payload.RequestContent == "" {
+	if payload.ActionType == ledger.ActionTool && !prior && len(segments) == 0 && payload.RequestContent == "" && payload.ArgumentsContent == "" {
 		findings = append(findings, invariantFinding(threatFor("I10"), event, nil, ControlRecord,
 			"tool action has no segment lineage"))
 	}

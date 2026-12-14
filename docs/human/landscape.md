@@ -94,8 +94,6 @@ With the task as the unit, the system records not only requests and responses bu
 
 With the gateway as the control point, an agent only changes its base URL, no SDK integration is required, and policy, approval, and key management happen in one place. The cost is that tool execution bypassing the gateway cannot be intercepted and depends on the evidence that reaches the gateway. With the event chain as the record, decisions, evidence, and tasks share one dataset, and signatures and checkpoints let later verification run without the gateway database. The cost is a longer write path and more complex querying and archiving for long tasks.
 
-Technically, the design rests on five mechanisms: a unified intermediate model handles conversion among the four protocols and the streaming commit boundary; reversible redaction replaces values in the request direction, restores them in the response direction, and shows policy only the target visible to the client; ingress, action, and release checks constrain messages, tool calls, and responses; policy and approval turn allow, block, and manual review into replayable events; and the event chain, checkpoints, and evidence bundle turn a decision into an offline-verifiable record. Together they support one principle: deterministic checks produce reproducible conclusions, and an optional model may only add restrictions, never remove an existing block.
-
 | Design dimension | Current choice | Rationale | Main cost | Improvement |
 | --- | --- | --- | --- | --- |
 | Unit | one task | combined actions and state transfers need context | more events, storage, and integration | lineage coverage constraints |
@@ -105,6 +103,4 @@ Technically, the design rests on five mechanisms: a unified intermediate model h
 | Policy source | operator-written declarative rules | clear origin, fixed decision path | expert-dependent, expansion hard to verify | templates, diff analysis, solver checks and approval |
 | Supply scope | the protocols and endpoints security requires | clear trust boundary, controllable implementation | narrower provider and multimodal coverage | expand the capability catalog without weakening the decision path |
 
-The order of improvement is to make observation complete, then make policy controllable, then improve semantics and scale. The [architecture roadmap](architecture.md#evolution-roadmap) lists those directions with their current limits and expected effects.
-
-These improvements keep the three basic choices and deepen what each covers: fuller tasks, gateway control closer to real execution, and evidence that reaches more state transfers. SafeAgent does not promise formal safety. It promises that behavior within its boundary is recorded, verifiable, and blockable by policy, and the design choices and improvements are bounded by that promise.
+The [architecture roadmap](architecture.md#evolution-roadmap) lists the scope and expected effects of these changes.

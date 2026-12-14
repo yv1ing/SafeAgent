@@ -29,7 +29,7 @@ help:
 		'  check        Check formatting, staticcheck, vet, types, and that the contract and reference tables are up to date' \
 		'  contract     Verify the committed OpenAPI document, generated client and reference tables match the code' \
 		'  staticcheck  Run staticcheck' \
-		'  test         Run Go race tests, frontend unit tests, agent parser tests and report formula tests' \
+		'  test         Run Go race tests, frontend unit tests, protocol parser, agent runner and report tests' \
 		'  integration  Run repository and pipeline tests against SAFEAGENT_TEST_DATABASE' \
 		'  lab-setup    Build and start the acceptance lab: make lab-setup [FRESH=1]' \
 		'  lab-preflight Probe the agent image and record the CLI capability matrix' \
@@ -41,7 +41,7 @@ help:
 		'  lab-agents   Run the four CLIs through routes, MCP, skills, long sessions and deep interactions' \
 		'  lab-protocol Run the live client-by-channel protocol matrix' \
 		'  lab-auxiliary Run model, counting, Responses lifecycle and WebSocket checks' \
-		'  lab-task Drive a tool loop and check task identity, edges, coverage and chain' \
+		'  lab-task Check cross-session links, task isolation, evidence and projection rebuild' \
 		'  lab-policy   Check request, tool-call and tool-result enforcement across client protocols' \
 		'  lab-redaction Check default and custom detector rules, blocking, alerting and restore behavior' \
 		'  lab-approval Check approval request, grant, single-use consumption and deny flows' \
@@ -113,7 +113,7 @@ contract:
 test:
 	go test -race ./...
 	npm --prefix web run test
-	node --test testenv/agents/parser/parse.test.mjs testenv/agents/runner/command.test.mjs testenv/report/formulas.test.mjs
+	node --test $(filter %.test.mjs,$(LAB_JS))
 
 integration:
 	@test -n "$$SAFEAGENT_TEST_DATABASE" || { echo 'SAFEAGENT_TEST_DATABASE is not set; use make lab-integration for a disposable database'; exit 1; }

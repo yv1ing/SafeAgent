@@ -1,6 +1,7 @@
 package console
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -213,71 +214,62 @@ func (service *TaskService) Get(ctx context.Context, actor access.Actor, project
 	}, nil
 }
 
-func (service *TaskService) Why(ctx context.Context, actor access.Actor, projectID, taskID, eventID string) ([]ledger.Edge, error) {
-	detail, err := service.Get(ctx, actor, projectID, taskID)
+func (service *TaskService) Trajectory(ctx context.Context, actor access.Actor, projectID, taskID string) ([]entity.TrajectoryLink, bool, error) {
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return nil, false, err
+	}
+	links, truncated, err := service.store.Trajectory(ctx, projectID, taskID)
 	if err != nil {
-		return nil, err
+		return nil, false, access.Translate(err)
 	}
-	found := false
-	anchor := eventID
-	for _, event := range detail.Events {
-		if event.ID == eventID {
-			found = true
-			if event.ActionID != "" {
-				anchor = event.ActionID
-			}
-			break
-		}
-	}
-	if !found {
-		return nil, access.Translate(repository.ErrNotFound)
-	}
-	result := []ledger.Edge{}
-	seen := map[string]bool{}
-	var walk func(string)
-	walk = func(target string) {
-		if seen[target] {
-			return
-		}
-		seen[target] = true
-		for _, edge := range detail.Edges {
-			if edge.To == target {
-				result = append(result, edge)
-				walk(edge.From)
-				continue
-			}
-			if edge.From == target && (edge.Relation == ledger.RelationAuthorizedBy) {
-				result = append(result, edge)
-				walk(edge.To)
-			}
-		}
-	}
-	walk(anchor)
-	return result, nil
+	return links, truncated, nil
+}
+
+func (service *TaskService) Why(ctx context.Context, actor access.Actor, projectID, taskID, eventID string) ([]ledger.Edge, error) {
+	return service.slice(ctx, actor, projectID, taskID, eventID, true)
 }
 
 func (service *TaskService) Blast(ctx context.Context, actor access.Actor, projectID, taskID, contentID string) ([]ledger.Edge, error) {
-	detail, err := service.Get(ctx, actor, projectID, taskID)
+	return service.slice(ctx, actor, projectID, taskID, contentID, false)
+}
+
+func (service *TaskService) slice(ctx context.Context, actor access.Actor, projectID, taskID, id string, backward bool) ([]ledger.Edge, error) {
+	if err := actor.RequireProject(ctx, service.store, projectID); err != nil {
+		return nil, err
+	}
+	annotations, err := service.store.ProjectAnnotations(ctx, projectID, 5000)
 	if err != nil {
 		return nil, err
 	}
-	result := []ledger.Edge{}
-	seen := map[string]bool{}
-	var walk func(string)
-	walk = func(source string) {
-		if seen[source] {
-			return
+	if touchesCorrection(taskID, annotations) {
+		detail, err := service.correctedDetail(ctx, projectID, taskID, annotations, false)
+		if err != nil {
+			return nil, err
 		}
-		seen[source] = true
-		for _, edge := range detail.Edges {
-			if edge.From == source {
-				result = append(result, edge)
-				walk(edge.To)
+		if backward {
+			for _, event := range detail.Events {
+				if event.ID == id {
+					return ledger.Slice(detail.Edges, cmp.Or(event.ActionID, id), true), nil
+				}
+			}
+		} else {
+			for _, ref := range detail.Content {
+				if ref.ID == id {
+					return ledger.Slice(detail.Edges, id, false), nil
+				}
 			}
 		}
+		return nil, access.NotFound()
 	}
-	walk(contentID)
-	return result, nil
+	anchor, err := service.store.LineageAnchor(ctx, projectID, taskID, id, backward)
+	if err != nil {
+		return nil, access.Translate(err)
+	}
+	edges, err := service.store.LineageEdgesOfTask(ctx, projectID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	return ledger.Slice(edges, anchor, backward), nil
 }
 
 func (service *TaskService) Content(ctx context.Context, actor access.Actor, projectID, contentID string) (*entity.ContentRef, []byte, error) {

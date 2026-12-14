@@ -204,6 +204,14 @@ func (store *Store) appendInTx(ctx context.Context, tx bun.Tx, batch ledger.Batc
 		if err != nil {
 			return AppendResult{}, err
 		}
+		// The lookup precedes this transaction. Recheck under the
+		// instance lock before accepting a competing reply to the same action.
+		if event.Kind == ledger.KindToolResultObserved && event.ActionID != "" {
+			action, found := current.Actions[event.ActionID]
+			if !found || action.Type != ledger.ActionTool || (action.Status != "proposed" && action.Status != "authorized") {
+				return AppendResult{}, ErrToolAlreadyClosed
+			}
+		}
 		if _, err := tx.NewInsert().Model(toEntityEvent(event)).Exec(ctx); err != nil {
 			return AppendResult{}, err
 		}
@@ -654,6 +662,7 @@ func projectToolEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) error
 			AgentInstanceID: event.InstanceID, ModelCallID: event.CallID, ToolCallID: payload.ToolCallID,
 			ResultContent: payload.ResultContent, IsError: payload.IsError,
 			MatchedToolCallID: payload.ActionID, Status: status, CreatedAt: event.At,
+			ValueKeys: append([]string{}, payload.ValueKeys...),
 		}
 		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return err
@@ -714,34 +723,38 @@ func projectAttemptEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) er
 	if event.Kind != ledger.KindModelAttempt {
 		return nil
 	}
-	var proposed ledger.ActionProposed
-	if err := json.Unmarshal(event.Payload, &proposed); err == nil && proposed.ActionType == ledger.ActionProviderAttempt && proposed.Attempt > 0 {
-		row := &entity.ModelAttempt{
-			CallID: proposed.CallID, Attempt: proposed.Attempt, ChannelID: proposed.ChannelID,
-			ChannelName: proposed.ChannelName, ModelID: proposed.ModelID, UpstreamModel: proposed.UpstreamModel,
-			Format: proposed.Format, Result: "running", CreatedAt: event.At,
-		}
-		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
-			return err
-		}
-		if _, err := tx.NewRaw(`UPDATE model_calls SET
-				attempts = (SELECT count(*) FROM model_attempts WHERE call_id = ?),
-				channel_id = ?, model_id = ?, upstream_model = ?, upstream_format = ?
-			WHERE id = ?`, proposed.CallID, proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel, proposed.Format, proposed.CallID).Exec(ctx); err != nil {
-			return err
-		}
-		return nil
-	}
 	var executed ledger.ActionExecuted
-	if err := json.Unmarshal(event.Payload, &executed); err != nil || executed.ActionType != ledger.ActionProviderAttempt {
+	if err := json.Unmarshal(event.Payload, &executed); err == nil && executed.ActionType == ledger.ActionProviderAttempt && executed.Outcome != "" {
+		query := tx.NewUpdate().Model((*entity.ModelAttempt)(nil)).Where("call_id = ?", executed.CallID)
+		if executed.Attempt > 0 {
+			query = query.Where("attempt = ?", executed.Attempt)
+		} else {
+			// Events written before the attempt number was part of the payload fall back to the
+			// newest row; new events name their row explicitly so ordering cannot select the wrong one.
+			query = query.Where("attempt = (SELECT max(attempt) FROM model_attempts WHERE call_id = ?)", executed.CallID)
+		}
+		if _, err := query.Set("result = ?", projection.AttemptResult(executed)).Set("error_code = ?", executed.ErrorCode).
+			Set("duration_milliseconds = ?", executed.DurationMS).Exec(ctx); err != nil {
+			return err
+		}
 		return nil
 	}
-	result, code := "succeeded", executed.ErrorCode
-	if code != "" {
-		result = "failed"
+	var proposed ledger.ActionProposed
+	if err := json.Unmarshal(event.Payload, &proposed); err != nil || proposed.ActionType != ledger.ActionProviderAttempt || proposed.Attempt <= 0 {
+		return nil
 	}
-	if _, err := tx.NewUpdate().Model((*entity.ModelAttempt)(nil)).Where("call_id = ? AND attempt = (SELECT max(attempt) FROM model_attempts WHERE call_id = ?)", executed.CallID, executed.CallID).
-		Set("result = ?", result).Set("error_code = ?", code).Set("duration_milliseconds = ?", executed.DurationMS).Exec(ctx); err != nil {
+	row := &entity.ModelAttempt{
+		CallID: proposed.CallID, Attempt: proposed.Attempt, ChannelID: proposed.ChannelID,
+		ChannelName: proposed.ChannelName, ModelID: proposed.ModelID, UpstreamModel: proposed.UpstreamModel,
+		Format: proposed.Format, Result: "running", CreatedAt: event.At,
+	}
+	if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := tx.NewRaw(`UPDATE model_calls SET
+			attempts = (SELECT count(*) FROM model_attempts WHERE call_id = ?),
+			channel_id = ?, model_id = ?, upstream_model = ?, upstream_format = ?
+		WHERE id = ?`, proposed.CallID, proposed.ChannelID, proposed.ModelID, proposed.UpstreamModel, proposed.Format, proposed.CallID).Exec(ctx); err != nil {
 		return err
 	}
 	return nil

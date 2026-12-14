@@ -114,7 +114,7 @@ export function verifyScenario({
     problems.push(`final text does not match ${verify.textPattern}`);
   }
   if (verify.finalMarkers) {
-    const text = turns.map((turn) => turn?.text ?? '').join('\n');
+    const text = parsed?.text ?? '';
     for (const marker of verify.finalMarkers) {
       if (!markerExpression(marker).test(text)) problems.push(`final answer lacks ${marker}`);
     }

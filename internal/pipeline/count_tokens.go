@@ -67,21 +67,23 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 	if failure != nil {
 		return 0, false, pipeline.endAuxiliary(ctx, auxiliary, failure)
 	}
+	attempt := 0
 	for _, candidate := range pipeline.selector.Plan(plan.targets, plan.available.keys, "", string(input.Kind)) {
 		endpoint, found := plan.endpoints[endpointKey(candidate.Target.ChannelID, candidate.Target.ModelID, model.Format(candidate.Target.Format))]
 		if !found || endpoint.endpoint.CountTokensPath == "" || !endpoint.endpoint.Capability.NativeCount || len(candidate.Keys) == 0 {
 			continue
 		}
-		attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, 1)
+		attempt++
+		attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt)
 		if counted, ok := pipeline.forwardCount(ctx, request, endpoint, candidate); ok {
-			auxiliary.recorder.AttemptExecuted(attemptAction, "")
+			auxiliary.recorder.AttemptExecuted(attemptAction, attempt, classify.OutcomeOK, "")
 			auxiliary.recordResponse([]byte(strconv.FormatInt(counted, 10)))
 			if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
 				return 0, false, failure
 			}
 			return counted, false, nil
 		}
-		auxiliary.recorder.AttemptExecuted(attemptAction, "count_failed")
+		auxiliary.recorder.AttemptExecuted(attemptAction, attempt, classify.OutcomeUpstreamError, "count_failed")
 	}
 	if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
 		return 0, false, failure

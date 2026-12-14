@@ -21,6 +21,7 @@ import {
   readText,
   runCompose,
   runtime,
+  sessionEvidence,
   sleep,
   snapshot,
   summarizeCalls,
@@ -28,17 +29,8 @@ import {
 } from './exec.mjs';
 import { verifyScenario } from './verify.mjs';
 
-function inputTokensOf(call) {
-  const cached = call.client_format === 'anthropic_messages' ? call.cache_read_tokens : 0;
-  return Number(call.input_tokens ?? 0) + Number(cached ?? 0);
-}
-
-function generationCalls(calls) {
-  return calls.filter((call) => call.operation === 'generation');
-}
-
-function turnMetrics(calls, directory, turnCount) {
-  const generations = generationCalls(calls);
+export function turnMetrics(calls, directory, turnCount) {
+  const generations = calls.filter((call) => call.operation === 'generation');
   const peaks = [];
   for (let turn = 1; turn <= turnCount; turn++) {
     const prefix = turnPrefix(turn);
@@ -51,7 +43,7 @@ function turnMetrics(calls, directory, turnCount) {
         return created >= start && created <= end;
       });
     }
-    peaks.push(selected.length === 0 ? 0 : Math.max(...selected.map(inputTokensOf)));
+    peaks.push(Math.max(0, ...selected.map((call) => call.input_tokens ?? 0)));
   }
   const drops = [];
   for (let index = 1; index < peaks.length; index++) {
@@ -69,7 +61,7 @@ function turnMetrics(calls, directory, turnCount) {
     peaks,
     peak: peaks.length === 0 ? 0 : Math.max(...peaks),
     final: peaks.length === 0 ? 0 : peaks[peaks.length - 1],
-    cumulative: calls.reduce((sum, call) => sum + inputTokensOf(call), 0),
+    cumulative: generations.reduce((sum, call) => sum + (call.input_tokens ?? 0), 0),
     drops,
     compact_files: compactFiles,
   };
@@ -202,6 +194,13 @@ export async function executeScenario({ agent, scenario, model, key, keyID, maxA
         model,
       }),
     ];
+    if (scenario.name === 'long-session' || scenario.name === 'session-tools') {
+      const trail = await sessionEvidence(calls);
+      audit.trail = trail;
+      if (trail.assigned !== trail.generations) problems.push('missing lineage assignments');
+      if (!trail.linked) problems.push('no observed predecessor in the session');
+      if (!trail.matched) problems.push('no client tool result linked to its proposal');
+    }
     result = {
       agent,
       scenario: scenario.name,

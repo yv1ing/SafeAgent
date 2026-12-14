@@ -4,6 +4,8 @@ package testkit
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -49,6 +51,7 @@ type Memory struct {
 	Calls        []*entity.Call
 	Fingerprints []entity.CallFingerprint
 	ToolRows     map[string]*entity.ToolCall
+	AttemptRows  map[string]map[int]*entity.ModelAttempt
 	Events       []ledger.Event
 	TaskEvents   []ledger.Event
 	Authority    map[string]*authority.State
@@ -88,8 +91,9 @@ func NewMemory(upstreamURL, upstreamFormat string) *Memory {
 		Tasks:    map[string]*entity.Task{}, Turns: map[string]*entity.Turn{},
 		Definitions: map[string]*entity.AgentDefinition{}, Instances: map[string]*entity.AgentInstance{},
 		States: map[string]*state.State{}, ToolRows: map[string]*entity.ToolCall{},
-		Authority: map[string]*authority.State{},
-		Refs:      map[string]map[string]ledger.ContentRef{}, Objects: map[string]map[string][]byte{},
+		AttemptRows: map[string]map[int]*entity.ModelAttempt{},
+		Authority:   map[string]*authority.State{},
+		Refs:        map[string]map[string]ledger.ContentRef{}, Objects: map[string]map[string][]byte{},
 	}
 }
 
@@ -334,7 +338,12 @@ func (store *Memory) EnsureAssignment(_ context.Context, projectID, agentKeyID s
 	instance := store.Instances[resolution.InstanceID]
 	if instance == nil {
 		kind := string(lineage.InstanceKindMain)
+		delegationCallID := ""
 		if resolution.Delegation {
+			delegationCallID = resolution.DelegationToolCallID
+			if delegationCallID == "" {
+				delegationCallID = resolution.ParentCallID
+			}
 			kind = string(lineage.InstanceKindSubagent)
 		} else if task.Kind == "auxiliary" {
 			kind = string(lineage.InstanceKindAuxiliary)
@@ -342,7 +351,7 @@ func (store *Memory) EnsureAssignment(_ context.Context, projectID, agentKeyID s
 		instance = &entity.AgentInstance{
 			ID: lineage.NewID("agi"), ProjectID: projectID, TaskID: task.ID, TurnID: turn.ID,
 			DefinitionID: storedDefinition.ID, ParentInstanceID: resolution.ParentInstanceID,
-			DelegationCallID: resolution.ParentCallID, Kind: kind, Origin: string(resolution.Origin),
+			DelegationCallID: delegationCallID, Kind: kind, Origin: string(resolution.Origin),
 			State: "open", Coverage: 1, Verdict: "unknown", FirstEventAt: now, LastEventAt: now, CreatedAt: now,
 		}
 		store.Instances[instance.ID] = instance
@@ -400,6 +409,14 @@ func (store *Memory) Append(_ context.Context, batch ledger.Batch) (repository.A
 		}
 	}
 	for _, draft := range batch.Events {
+		// A result may close only an open proposal. The production append rechecks this under the
+		// instance lock; the fixture applies the same rule so a unit test sees the same race outcome.
+		if draft.Kind == ledger.KindToolResultObserved && draft.ActionID != "" {
+			row := store.ToolRows[draft.ActionID]
+			if row == nil || (row.Lifecycle != "proposed" && row.Lifecycle != "authorized") {
+				return repository.AppendResult{}, repository.ErrToolAlreadyClosed
+			}
+		}
 		seq++
 		id := draft.ID
 		if id == "" {
@@ -572,6 +589,9 @@ func (store *Memory) project(event ledger.Event) error {
 		return err
 	}
 	store.States[event.InstanceID] = after
+	if event.Kind == ledger.KindModelAttempt {
+		store.projectAttempt(event)
+	}
 	if event.Kind == ledger.KindToolCallProposed {
 		payload, err := ledger.DecodePayload[ledger.ActionProposed](&event)
 		if err == nil {
@@ -579,7 +599,7 @@ func (store *Memory) project(event ledger.Event) error {
 			if execution == "" {
 				execution = "client"
 			}
-			store.ToolRows[payload.ToolCallID] = &entity.ToolCall{
+			store.ToolRows[payload.ActionID] = &entity.ToolCall{
 				ID: payload.ActionID, ProjectID: event.ProjectID, TaskID: event.TaskID, TurnID: event.TurnID,
 				AgentInstanceID: event.InstanceID, ModelCallID: payload.CallID, ToolCallID: payload.ToolCallID,
 				Name: payload.ToolName, Kind: payload.ToolKind, Execution: execution,
@@ -590,13 +610,8 @@ func (store *Memory) project(event ledger.Event) error {
 			}
 		}
 	}
-	if event.ActionID != "" {
-		for _, row := range store.ToolRows {
-			if row.ID == event.ActionID {
-				updateToolRow(row, &event)
-				break
-			}
-		}
+	if row := store.ToolRows[event.ActionID]; row != nil {
+		updateToolRow(row, &event)
 	}
 	id := projection.CallID(event)
 	if id == "" {
@@ -618,6 +633,43 @@ func (store *Memory) project(event ledger.Event) error {
 		}
 	}
 	return nil
+}
+
+// projectAttempt mirrors the production provider-attempt projection. The attempt number names the
+// row, so an earlier failover attempt and the terminal attempt cannot update each other.
+func (store *Memory) projectAttempt(event ledger.Event) {
+	var executed ledger.ActionExecuted
+	if err := json.Unmarshal(event.Payload, &executed); err == nil && executed.ActionType == ledger.ActionProviderAttempt && executed.Outcome != "" {
+		rows := store.AttemptRows[executed.CallID]
+		attempt := executed.Attempt
+		if attempt == 0 {
+			for number := range rows {
+				attempt = max(attempt, number)
+			}
+		}
+		if row := rows[attempt]; row != nil {
+			row.Result = projection.AttemptResult(executed)
+			row.ErrorCode = executed.ErrorCode
+			row.DurationMilliseconds = executed.DurationMS
+		}
+		return
+	}
+	var proposed ledger.ActionProposed
+	if err := json.Unmarshal(event.Payload, &proposed); err != nil || proposed.ActionType != ledger.ActionProviderAttempt || proposed.Attempt <= 0 {
+		return
+	}
+	rows := store.AttemptRows[proposed.CallID]
+	if rows == nil {
+		rows = map[int]*entity.ModelAttempt{}
+		store.AttemptRows[proposed.CallID] = rows
+	}
+	if rows[proposed.Attempt] == nil {
+		rows[proposed.Attempt] = &entity.ModelAttempt{
+			CallID: proposed.CallID, Attempt: proposed.Attempt, ChannelID: proposed.ChannelID,
+			ChannelName: proposed.ChannelName, ModelID: proposed.ModelID, UpstreamModel: proposed.UpstreamModel,
+			Format: proposed.Format, Result: "running", CreatedAt: event.At,
+		}
+	}
 }
 
 // updateToolRow mirrors the production tool lifecycle projection, so a test store shows the same
@@ -768,59 +820,65 @@ func (store *Memory) Call(_ context.Context, _, callID string) (*entity.Call, er
 	return nil, repository.ErrNotFound
 }
 
-func (store *Memory) CallByResponseID(_ context.Context, _, responseID string) (*entity.Call, error) {
+func (store *Memory) CallByResponseID(_ context.Context, keyID, responseID string) (*entity.Call, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	for _, call := range store.Calls {
-		if call.ResponseID == responseID && responseID != "" && call.ResponseDeletedAt == nil {
+		if call.AgentKeyID == keyID && call.ResponseID == responseID && responseID != "" && call.ResponseDeletedAt == nil {
 			return call, nil
 		}
 	}
 	return nil, repository.ErrNotFound
 }
 
-func (store *Memory) CallByToolCall(_ context.Context, _, _, toolCallID string) (*entity.Call, error) {
+func (store *Memory) OpenToolCallByToolCall(_ context.Context, projectID, taskID, toolCallID string) (*entity.ToolCall, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	row := store.ToolRows[toolCallID]
-	if row == nil {
+	var owner *entity.ToolCall
+	for _, row := range store.ToolRows {
+		if row.ProjectID != projectID || row.TaskID != taskID || toolCallID == "" || row.ToolCallID != toolCallID || (row.Lifecycle != "proposed" && row.Lifecycle != "authorized") {
+			continue
+		}
+		if owner != nil {
+			return nil, repository.ErrAmbiguousToolCall
+		}
+		owner = row
+	}
+	if owner == nil {
 		return nil, repository.ErrNotFound
 	}
-	if call := store.callByID(row.ModelCallID); call != nil {
-		return call, nil
-	}
-	return nil, repository.ErrNotFound
+	return owner, nil
 }
 
-func (store *Memory) ToolCallByToolCall(_ context.Context, _, taskID, toolCallID string) (*entity.ToolCall, error) {
+func (store *Memory) HistoryCandidates(_ context.Context, projectID, agentKeyID, prefix string, toolIDs []string, before time.Time, limit int) ([]entity.Call, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	row := store.ToolRows[toolCallID]
-	if row == nil || (taskID != "" && row.TaskID != taskID) {
-		return nil, repository.ErrNotFound
-	}
-	return row, nil
-}
-
-func (store *Memory) OpenToolCallByToolCall(_ context.Context, _, taskID, toolCallID string) (*entity.ToolCall, error) {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	row := store.ToolRows[toolCallID]
-	if row == nil || (taskID != "" && row.TaskID != taskID) || (row.Lifecycle != "proposed" && row.Lifecycle != "authorized") {
-		return nil, repository.ErrNotFound
-	}
-	return row, nil
-}
-
-func (store *Memory) CallByConversationHash(_ context.Context, _, hash string) (*entity.Call, error) {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	for index := len(store.Calls) - 1; index >= 0; index-- {
-		if store.Calls[index].ConversationHash == hash && hash != "" {
-			return store.Calls[index], nil
+	owners := map[string]bool{}
+	for _, row := range store.ToolRows {
+		if slices.Contains(toolIDs, row.ToolCallID) {
+			owners[row.ModelCallID] = true
 		}
 	}
-	return nil, repository.ErrNotFound
+	var exact, tools []entity.Call
+	for i := len(store.Calls) - 1; i >= 0; i-- {
+		row := *store.Calls[i]
+		if row.ProjectID != projectID || row.AgentKeyID != agentKeyID || !row.CreatedAt.Before(before) {
+			continue
+		}
+		if task := store.Tasks[row.TaskID]; task != nil {
+			row.TaskState = task.State
+		}
+		if prefix != "" && row.ConversationHash == prefix && len(exact) < limit {
+			exact = append(exact, row)
+		}
+		if owners[row.ID] && len(tools) < limit {
+			tools = append(tools, row)
+		}
+	}
+	if len(exact) > 0 {
+		return exact, nil
+	}
+	return tools, nil
 }
 
 func (store *Memory) CallChain(_ context.Context, callID string) ([]entity.Call, error) {
@@ -848,6 +906,7 @@ func (store *Memory) CandidateCalls(_ context.Context, projectID, agentKeyID str
 		}
 	}
 	rows := []entity.Call{}
+	var recent []entity.Call
 	for index := len(store.Calls) - 1; index >= 0 && len(rows) < limit; index-- {
 		call := store.Calls[index]
 		if call.ProjectID != projectID || call.AgentKeyID != agentKeyID {
@@ -856,11 +915,17 @@ func (store *Memory) CandidateCalls(_ context.Context, projectID, agentKeyID str
 		if !before.IsZero() && !call.CreatedAt.Before(before) {
 			continue
 		}
-		if matched[call.ID] || len(rows) < limit/4 {
-			rows = append(rows, *call)
+		candidate := *call
+		if task := store.Tasks[call.TaskID]; task != nil {
+			candidate.TaskState = task.State
+		}
+		if matched[call.ID] {
+			rows = append(rows, candidate)
+		} else if len(recent) < limit {
+			recent = append(recent, candidate)
 		}
 	}
-	return rows, nil
+	return append(rows, recent[:min(limit-len(rows), len(recent))]...), nil
 }
 
 func (store *Memory) RecentCalls(_ context.Context, projectID, agentKeyID string, before time.Time, limit int) ([]entity.Call, error) {
@@ -962,4 +1027,30 @@ func (store *Memory) InstanceState(_ context.Context, _, instanceID string) (*st
 		return nil, repository.ErrNotFound
 	}
 	return current, nil
+}
+
+func (store *Memory) PriorToolResults(_ context.Context, projectID, agentKeyID, callID string, keys []string, before time.Time, limit int) ([]ledger.ResultMatch, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	var matches []ledger.ResultMatch
+	for index := len(store.Events) - 1; index >= 0 && len(matches) < limit; index-- {
+		event := store.Events[index]
+		if event.Kind != ledger.KindToolResultObserved || event.ProjectID != projectID || event.Principal != agentKeyID || (event.CallID != callID && !event.At.Before(before)) {
+			continue
+		}
+		payload, err := ledger.DecodePayload[ledger.ToolResultObserved](&event)
+		if err != nil {
+			return nil, err
+		}
+		if !payload.Matched || payload.ResultContent == "" {
+			continue
+		}
+		for _, key := range keys {
+			if slices.Contains(payload.ValueKeys, key) {
+				matches = append(matches, ledger.ResultMatch{TaskID: event.TaskID, ActionID: event.ActionID, EventID: event.ID, ContentID: payload.ResultContent})
+				break
+			}
+		}
+	}
+	return matches, nil
 }

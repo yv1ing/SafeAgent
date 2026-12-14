@@ -248,7 +248,7 @@ func TestProviderServerToolIsGatedLikeAnyOtherAction(t *testing.T) {
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("an undeclared provider tool was released: status=%d body=%s", response.Code, response.Body)
 	}
-	tool := rig.store.ToolRows["srvt_1"]
+	tool := rig.store.ToolRows["act_tool_"+rig.store.Calls[0].ID+"_srvt_1"]
 	if tool == nil || tool.Execution != "provider" || tool.Lifecycle != "blocked" {
 		t.Fatalf("the refused provider tool call was not recorded as blocked: %+v", rig.store.ToolRows)
 	}
@@ -284,7 +284,7 @@ func TestDeclaredProviderServerToolIsReleased(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
-	tool := rig.store.ToolRows["srvt_1"]
+	tool := rig.store.ToolRows["act_tool_"+rig.store.Calls[0].ID+"_srvt_1"]
 	if tool == nil || tool.Execution != "provider" || tool.Lifecycle == "blocked" {
 		t.Fatalf("provider tool=%+v", tool)
 	}

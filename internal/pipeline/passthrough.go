@@ -61,6 +61,7 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 	// The auxiliary path uses the same candidate order, breaker and key pool as a completion: a dead
 	// channel or an exhausted key must fail over instead of ending the request.
 	var last *model.Error
+	attempt := 0
 	for _, candidate := range pipeline.selector.Plan(plan.targets, plan.available.keys, "", string(input.Kind)) {
 		if ctx.Err() != nil {
 			return nil, pipeline.endAuxiliary(ctx, auxiliary, cancelled())
@@ -80,11 +81,13 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 		forwarded, err := rewriteAuxiliaryModel(body, candidate.Target.UpstreamModel)
 		if err != nil {
 			pipeline.selector.RecordNeutral(admission)
-			auxiliary.recorder.AttemptExecuted(recordAuxiliaryTarget(auxiliary.recorder, candidate, 1), "prepare_failed")
+			attempt++
+			auxiliary.recorder.AttemptExecuted(recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt), attempt, classify.OutcomeInternalError, "prepare_failed")
 			return nil, pipeline.endAuxiliary(ctx, auxiliary, internal("invalid_request_body", "The auxiliary request could not be prepared."))
 		}
-		for index, key := range candidate.Keys {
-			attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, index+1)
+		for _, key := range candidate.Keys {
+			attempt++
+			attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt)
 			payload, failure := pipeline.forwardAuxiliary(ctx, forwarded, endpoint, auxiliaryEndpoint, baseURL, candidate, key)
 			if failure != nil && failure.Code == "upstream_unreachable" && ctx.Err() == nil {
 				// A pooled connection the peer already closed surfaces here as unreachable. One retry
@@ -92,7 +95,7 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 				payload, failure = pipeline.forwardAuxiliary(ctx, forwarded, endpoint, auxiliaryEndpoint, baseURL, candidate, key)
 			}
 			if failure == nil {
-				auxiliary.recorder.AttemptExecuted(attemptAction, "")
+				auxiliary.recorder.AttemptExecuted(attemptAction, attempt, classify.OutcomeOK, "")
 				pipeline.selector.RecordSuccess("", admission)
 				auxiliary.recordResponse(payload)
 				if refusal := pipeline.endAuxiliary(ctx, auxiliary, nil); refusal != nil {
@@ -100,7 +103,7 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 				}
 				return payload, nil
 			}
-			auxiliary.recorder.AttemptExecuted(attemptAction, failure.Code)
+			auxiliary.recorder.AttemptExecuted(attemptAction, attempt, settlementFor(failure, classify.LaneAuxiliary).outcome, failure.Code)
 			last = failure
 			if failure.Class == model.ClassTransient {
 				pipeline.selector.RecordFailure(admission)

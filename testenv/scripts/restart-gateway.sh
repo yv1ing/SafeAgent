@@ -16,11 +16,7 @@ if [ "${SKIP_WEB:-0}" != "1" ]; then
 fi
 ( cd "$LAB_ROOT" && CGO_ENABLED=0 go build -trimpath -tags embedded -o build/bin/safeagent ./cmd/safeagent )
 
-port=$(sed -n 's/^listen = ".*:\([0-9][0-9]*\)"/\1/p' "$config" 2>/dev/null | head -1)
-if [ -f "$LAB_RUNTIME/gateway.pid" ] || [ -n "$(lab_gateway_pids)" ]; then
-  stop_lab_gateway
-  free_lab_port "${port:-8080}"
-fi
+stop_lab_process "$LAB_RUNTIME/gateway.pid"
 
 cd "$LAB_ROOT"
 start_gateway() {
@@ -46,7 +42,7 @@ for _ in 1 2 3; do
   if start_gateway; then
     exit 0
   fi
-  stop_lab_gateway
+  stop_lab_process "$LAB_RUNTIME/gateway.pid"
   sleep 2
 done
 echo "the gateway did not become healthy" >&2

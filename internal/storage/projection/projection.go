@@ -58,7 +58,10 @@ func ApplyCall(call *entity.Call, event ledger.Event, current *state.State) (*en
 				Losses: []entity.Loss{}, Repairs: []entity.Repair{},
 			}
 			if call.ParentCallID != "" {
-				call.ParentSource = "provider"
+				call.ParentSource = "lineage"
+				if proposed.PreviousResponseID != "" {
+					call.ParentSource = "provider"
+				}
 			}
 			if call.Operation == "" {
 				call.Operation = "generation"
@@ -211,7 +214,20 @@ func ApplyCall(call *entity.Call, event ledger.Event, current *state.State) (*en
 	}
 }
 
-// Edges derives the causal edges one event contributes.
+// AttemptResult names the terminal state of one provider attempt. A client cancellation is not an
+// upstream failure, so it keeps its own value; any other error code is a failed attempt.
+func AttemptResult(executed ledger.ActionExecuted) string {
+	switch {
+	case executed.Outcome == classify.OutcomeCancelled:
+		return "cancelled"
+	case executed.ErrorCode != "":
+		return "failed"
+	default:
+		return "succeeded"
+	}
+}
+
+// Edges preserves the distinction between lineage, observed content and possible influence.
 func Edges(event ledger.Event) []ledger.Edge {
 	edges := make([]ledger.Edge, 0, len(event.Inputs)+len(event.Outputs)+1)
 	anchor := event.ActionID
@@ -219,16 +235,50 @@ func Edges(event ledger.Event) []ledger.Edge {
 		anchor = event.ID
 	}
 	for _, ref := range event.Inputs {
+		relation, origin := ledger.RelationUsedData, "content"
+		switch ref.Role {
+		case ledger.RoleTextMatch:
+			relation, origin = ledger.RelationTextMatch, "literal"
+		case ledger.RoleToolContext:
+			relation, origin = ledger.RelationToolContext, "context"
+		}
 		edges = append(edges, ledger.Edge{
-			ProjectID: event.ProjectID, TaskID: event.TaskID, From: ref.Content, To: anchor, Relation: ledger.RelationUsedData,
-			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection", CreatedAt: event.At,
+			ProjectID: event.ProjectID, TaskID: event.TaskID, From: ref.Content, To: anchor, Relation: relation,
+			EventID: event.ID, Confidence: 1, Origin: origin, RuleVersion: "projection", CreatedAt: event.At,
 		})
 	}
 	for _, ref := range event.Outputs {
+		relation := ledger.RelationDerivedFrom
+		if event.Kind == ledger.KindToolResultObserved {
+			relation = ledger.RelationReportedResult
+		}
 		edges = append(edges, ledger.Edge{
-			ProjectID: event.ProjectID, TaskID: event.TaskID, From: anchor, To: ref.Content, Relation: ledger.RelationDerivedFrom,
+			ProjectID: event.ProjectID, TaskID: event.TaskID, From: anchor, To: ref.Content, Relation: relation,
 			EventID: event.ID, Confidence: 1, Origin: "content", RuleVersion: "projection", CreatedAt: event.At,
 		})
+	}
+	if event.Kind == ledger.KindLineageResolved {
+		link, err := ledger.DecodePayload[ledger.LineageResolved](&event)
+		if err == nil && link.ParentCallID != "" && link.ParentTaskID != "" && link.CallID != "" {
+			relation := ledger.RelationContinuation
+			if link.Delegation {
+				relation = ledger.RelationDelegation
+			}
+			edges = append(edges, ledger.Edge{
+				ProjectID: event.ProjectID, TaskID: event.TaskID, SourceTaskID: link.ParentTaskID,
+				From: "act_model_" + link.ParentCallID, To: "act_model_" + link.CallID, Relation: relation,
+				Origin: link.Origin, EventID: event.ID, Confidence: link.Score, RuleVersion: link.RuleVersion, CreatedAt: event.At,
+			})
+		}
+	}
+	if event.Kind == ledger.KindToolCallProposed {
+		payload, err := ledger.DecodePayload[ledger.ActionProposed](&event)
+		if err == nil {
+			for _, source := range payload.PriorResults {
+				edges = append(edges, ledger.Edge{ProjectID: event.ProjectID, TaskID: event.TaskID, SourceTaskID: source.TaskID, SourceEventID: source.EventID, From: source.ContentID, To: anchor,
+					Relation: ledger.RelationPriorResult, Origin: "value_fingerprint", EventID: event.ID, Confidence: 1, RuleVersion: "projection", CreatedAt: event.At})
+			}
+		}
 	}
 	if event.Kind == ledger.KindToolCallAuthorized && event.ActionID != "" {
 		edges = append(edges, ledger.Edge{

@@ -98,6 +98,9 @@ func (state *call) settle(failure *model.Error, usage *model.Usage, modelEntry *
 		code = failure.Code
 	}
 	record.ErrorCode = code
+	// The attempt's terminal event belongs to the same append batch as the call settlement; a
+	// separate batch could be lost after the recorder seals, leaving an attempt running forever.
+	state.closeAttempt(settled.outcome, code)
 	ctx, cancel := persistenceContext()
 	defer cancel()
 	losses := mergeLosses(state.failureLedger.Losses, nil)

@@ -9,6 +9,23 @@ import (
 	"time"
 )
 
+func TestMessagesInputCountsCacheReadsAndWritesOnce(t *testing.T) {
+	const usage = `{"input_tokens":5,"cache_read_input_tokens":30,"cache_creation_input_tokens":7,"output_tokens":2}`
+	jsonResult := validateJSON("messages", strings.NewReader(`{"content":[{"type":"text","text":"OK"}],"usage":`+usage+`}`))
+	body := strings.Join([]string{
+		`data: {"type":"message_start","message":{"usage":` + usage + `}}`,
+		`data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"OK"}}`,
+		`data: {"type":"message_delta","usage":` + usage + `}`,
+		`data: {"type":"message_stop"}`,
+	}, "\n")
+	streamResult := validateStream("messages", strings.NewReader(body))
+	for _, result := range []outcome{jsonResult, streamResult} {
+		if !result.ok || result.promptTokens != 42 || result.completionTokens != 2 {
+			t.Fatalf("incorrect usage: %+v", result)
+		}
+	}
+}
+
 func TestValidateStreamAcceptsTextAndTerminalEvent(t *testing.T) {
 	body := strings.Join([]string{
 		`data: {"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}`,
@@ -150,6 +167,25 @@ func TestEvaluateRejectsLatencyAndThroughputRegression(t *testing.T) {
 	}
 	if !failed["p95 latency"] || !failed["throughput"] {
 		t.Fatalf("expected p95 and throughput failures, got %v", failed)
+	}
+}
+
+func TestStrictBenchmarkChecksPointAndConfidenceBudgets(t *testing.T) {
+	limit := thresholds{requireCI: true, requirePoint: true, ciSlack: 100}
+	baseline := []float64{500, 500, 500, 500}
+	for _, test := range []struct {
+		delta   float64
+		samples []float64
+		pass    bool
+	}{
+		{400, []float64{900, 900, 900, 900}, true},
+		{441, []float64{941, 941, 941, 941}, false},
+		{350, []float64{850}, false},
+	} {
+		item := limit.latencyCheck("first token", 95, test.delta, 400, baseline, test.samples)
+		if item.pass != test.pass {
+			t.Errorf("pass = %t for %s, want %t", item.pass, item.detail, test.pass)
+		}
 	}
 }
 

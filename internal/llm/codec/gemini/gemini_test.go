@@ -34,6 +34,49 @@ func TestDuplicateItemStopEmitsOneFunctionCall(t *testing.T) {
 	}
 }
 
+func TestClientToolIDsSurvivePublicAliases(t *testing.T) {
+	peer := client
+	peer.Model = "public-route"
+	meta := model.ResponseMeta{ID: "reply", Model: peer.Model}
+	events := testkit.ToolCallEvents(meta, `{"p":1}`)
+	response := testkit.Aggregate(events)
+	body, _, err := gemini.New().EncodeResponse(response, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.AssertJSON(t, body, "candidates.0.content.parts.0.functionCall.id", "call_1")
+	frames, _ := testkit.EncodeEvents(t, gemini.New().NewStreamEncoder(meta, peer), events)
+	var parts []any
+	for _, frame := range frames {
+		for _, part := range model.Array(testkit.JSONValue(t, frame.Data, "candidates.0.content.parts")) {
+			if model.Object(part)["functionCall"] != nil {
+				parts = append(parts, part)
+			}
+		}
+	}
+	if len(parts) != 1 {
+		t.Fatalf("expected one function call, got %v", parts)
+	}
+	replay := []byte(`{"contents":[
+		{"role":"model","parts":` + string(model.Marshal(parts)) + `},
+		{"role":"user","parts":[{"functionResponse":{"name":"read","id":"call_1","response":{"result":"ok"}}}]}
+	]}`)
+	peer.Salt = "next-request"
+	request, _, err := gemini.New().DecodeRequest(replay, nil, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.Items[0].ToolCall.ID != "call_1" || request.Items[1].CallID != "call_1" {
+		t.Fatal("the next request no longer names the original proposal")
+	}
+	legacy := upstream
+	legacy.Model = "gemini-1.5-pro"
+	wire, _, losses, err := gemini.New().EncodeRequest(request, legacy)
+	if err != nil || strings.Contains(string(wire), "call_1") || len(losses) == 0 {
+		t.Fatalf("legacy upstream: %s, losses=%v err=%v", wire, losses, err)
+	}
+}
+
 func TestFunctionCallWithoutIDGetsASaltedStableID(t *testing.T) {
 	body := []byte(`{"contents":[{"role":"model","parts":[{"functionCall":{"name":"read","args":{"p":1}}}]},{"role":"user","parts":[{"functionResponse":{"name":"read","response":{"result":"ok"}}}]}]}`)
 	idOf := func(salt string) (call, result string) {

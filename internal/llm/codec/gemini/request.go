@@ -395,12 +395,10 @@ func (Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byte, htt
 	return model.Marshal(root), nil, losses, nil
 }
 
-// geminiIDs reports a model generation whose functionCall schema carries ids. Older Gemini models
-// pair results by name and order and reject an unknown id field, so a dialogue with several calls to
-// one tool cannot round-trip. The encoder reports the loss instead of dropping the id silently, which
-// would pair a result with the wrong call without leaving a trace.
-func geminiIDs(modelName string) bool {
-	return strings.Contains(modelName, "gemini-3") || strings.Contains(modelName, "gemini-2.5")
+// A client sees a public route name. Only an upstream model can impose the
+// legacy schema that pairs calls by name and order and rejects an id field.
+func geminiIDs(peer codec.Peer) bool {
+	return peer.Side == codec.Client || strings.Contains(peer.Model, "gemini-3") || strings.Contains(peer.Model, "gemini-2.5")
 }
 
 func geminiRole(role model.Role) string {
@@ -453,7 +451,7 @@ func encodeFunctionCall(item *model.Item, peer codec.Peer, path string) (map[str
 	}
 	entry := map[string]any{"functionCall": map[string]any{"name": call.Name, "args": args}}
 	if call.ID != "" {
-		if geminiIDs(peer.Model) {
+		if geminiIDs(peer) {
 			entry["functionCall"].(map[string]any)["id"] = call.ID
 		} else {
 			losses = append(losses, model.Loss{
@@ -526,7 +524,7 @@ func encodeFunctionResponse(item *model.Item, callNames map[string]string, path 
 	fr := map[string]any{"name": name, "response": response}
 	var losses []model.Loss
 	if item.CallID != "" {
-		if geminiIDs(peer.Model) {
+		if geminiIDs(peer) {
 			fr["id"] = item.CallID
 		} else {
 			losses = append(losses, model.Loss{

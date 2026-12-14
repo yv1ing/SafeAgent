@@ -65,6 +65,7 @@ type LineageCandidate struct {
 }
 
 type LineageResolved struct {
+	ParentTaskID     string          `json:"parent_task_id,omitempty"`
 	CallID           string          `json:"call_id"`
 	TaskID           string          `json:"task_id"`
 	TurnID           string          `json:"turn_id"`
@@ -134,7 +135,19 @@ const (
 	ActionTool            ActionType = "tool"
 )
 
+// ResultMatch identifies a prior reported output without copying its content
+// or extending the authorization scope of the current task.
+type ResultMatch struct {
+	TaskID    string `json:"task_id"`
+	ActionID  string `json:"action_id"`
+	EventID   string `json:"event_id"`
+	ContentID string `json:"content_id"`
+}
+
 type ActionProposed struct {
+	ValueIndexPartial     bool                   `json:"value_index_partial,omitempty"`
+	PriorResults          []ResultMatch          `json:"prior_results,omitempty"`
+	ResultOverflow        bool                   `json:"result_overflow,omitempty"`
 	ActionID              string                 `json:"action_id"`
 	ActionType            ActionType             `json:"action_type"`
 	CallID                string                 `json:"call_id,omitempty"`
@@ -214,6 +227,7 @@ type ActionExecuted struct {
 	ActionID         string           `json:"action_id"`
 	ActionType       ActionType       `json:"action_type"`
 	CallID           string           `json:"call_id,omitempty"`
+	Attempt          int              `json:"attempt,omitempty"`
 	Outcome          classify.Outcome `json:"outcome,omitempty"`
 	State            string           `json:"state,omitempty"`
 	ErrorCode        string           `json:"error_code,omitempty"`
@@ -244,11 +258,14 @@ type ToolUnobserved struct {
 }
 
 type ToolResultObserved struct {
-	ActionID      string `json:"action_id"`
-	ToolCallID    string `json:"tool_call_id"`
-	ResultContent string `json:"result_content,omitempty"`
-	IsError       bool   `json:"is_error,omitempty"`
-	Matched       bool   `json:"matched"`
+	ValueIndexPartial bool     `json:"value_index_partial,omitempty"`
+	ValueKeys         []string `json:"value_keys,omitempty"`
+	MatchReason       string   `json:"match_reason,omitempty"`
+	ActionID          string   `json:"action_id"`
+	ToolCallID        string   `json:"tool_call_id"`
+	ResultContent     string   `json:"result_content,omitempty"`
+	IsError           bool     `json:"is_error,omitempty"`
+	Matched           bool     `json:"matched"`
 }
 
 type DelegationSpawn struct {

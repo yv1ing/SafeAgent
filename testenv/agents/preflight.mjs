@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { evidence, composeFile } from './runner/exec.mjs';
+import { evidence, composeFile, versionMap } from './runner/exec.mjs';
 import { agySettings } from './runner/settings.mjs';
 
 const image = 'safeagent-testenv-agents';
@@ -83,7 +83,6 @@ const helpCommands = {
   codexExec: 'codex exec --help',
   codexFork: 'codex exec fork --help',
   agy: 'agy --help',
-  agyVersion: 'agy --version',
   pi: 'pi --help',
   piMcp: 'pi mcp --help',
 };
@@ -117,15 +116,12 @@ function inImage(command) {
   ]);
 }
 
-if (docker(['image', 'inspect', image]).status !== 0) {
-  console.log('building the agent image');
-  const build = docker(['compose', '-f', composeFile, '--profile', 'agents', 'build', 'claude'], {
-    timeout: 900_000,
-  });
-  if (build.status !== 0) {
-    console.error(build.stderr);
-    process.exit(1);
-  }
+const build = docker(['compose', '-f', composeFile, '--profile', 'agents', 'build', 'claude'], {
+  timeout: 900_000,
+});
+if (build.status !== 0) {
+  console.error(build.stderr);
+  process.exit(1);
 }
 
 const help = {};
@@ -134,16 +130,7 @@ for (const [name, command] of Object.entries(helpCommands)) {
   help[name] = result.stdout;
 }
 
-const versions = {};
-const packages = {};
-const versionRun = inImage('agent-versions 2>&1');
-for (const line of versionRun.stdout.split('\n')) {
-  const packageMatch = line.trim().match(/(@?[\w./-]+)@(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/);
-  if (packageMatch) packages[packageMatch[1]] = packageMatch[2];
-  const match = line.trim().match(/^(claude|codex|agy|pi)\b.*?(\d+\.\d+\.\d+\S*)/i);
-  if (match) versions[match[1].toLowerCase()] = match[2];
-}
-
+const { versions, packages } = await versionMap();
 const flags = {};
 const failures = [];
 const sources = {
@@ -153,6 +140,7 @@ const sources = {
   pi: ['pi', 'piMcp'],
 };
 for (const [agent, groups] of Object.entries(required)) {
+  if (!versions[agent]) failures.push(`${agent} does not report a version`);
   flags[agent] = {};
   for (const [group, tokens] of Object.entries(groups)) {
     const source = sources[agent].find((key) => {
@@ -168,20 +156,26 @@ for (const [agent, groups] of Object.entries(required)) {
   }
 }
 
-// agy reads its model from a settings file the runner writes per run. Preflight proves the binary
-// reports a version and that the exact settings the runner will write parses and names the safeagent
-// model, so a broken template fails here instead of inside a scenario.
-const agyVersion = inImage('agy --version 2>&1');
-for (const line of agyVersion.stdout.split('\n')) {
-  const match = line.trim().match(/(\d+\.\d+\.\d+\S*)/);
-  if (match) versions.agy = match[1];
-}
-if (!versions.agy) failures.push('agy does not report a version');
-const agySettingsProbe = inImage(
-  `printf '%s' '${Buffer.from(agySettings('probe-model')).toString('base64')}' | base64 -d > /tmp/agy-settings.json && node -e "const s=JSON.parse(require('fs').readFileSync('/tmp/agy-settings.json'));process.exit(s.customModelsConfig?.customModels?.safeagent?0:1)" 2>&1`,
-);
-if (agySettingsProbe.status !== 0)
-  failures.push('agy settings file does not name the safeagent model');
+const agySettingsProbe = docker([
+  'run',
+  '--rm',
+  '--network',
+  'none',
+  '--user',
+  'node',
+  '-e',
+  'GEMINI_API_KEY=offline',
+  '-e',
+  'GOOGLE_GEMINI_BASE_URL=http://127.0.0.1',
+  '--entrypoint',
+  'agy',
+  image,
+  '--settings',
+  agySettings('probe-model'),
+  'models',
+]);
+if (agySettingsProbe.status !== 0 || !/^SafeAgent\s/m.test(agySettingsProbe.stdout))
+  failures.push(`agy did not load the SafeAgent model: ${agySettingsProbe.stderr.trim()}`);
 
 const report = {
   suite: 'preflight',

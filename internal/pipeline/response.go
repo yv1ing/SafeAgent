@@ -342,8 +342,8 @@ func (state *call) recordProviderResults(items []model.Item) {
 		if item.Kind != model.ItemServerToolResult {
 			continue
 		}
-		segment, segmentRow, blob, hasContent := state.recorder.ToolResultContent(serverToolContent(item))
-		state.recordToolResult(item.CallID, segment, segmentRow, blob, hasContent, item.IsError)
+		content := serverToolContent(item)
+		state.recordToolResult(item.CallID, content, content, nil, item.IsError)
 	}
 }
 

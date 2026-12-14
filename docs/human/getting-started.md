@@ -2,21 +2,19 @@
 
 [中文](getting-started_zh.md) · English
 
-This guide starts from a checkout and walks through gateway startup, console initialization and the first agent request.
-
 ## Prerequisites
 
-Running with Docker needs only Docker Engine. Building from source additionally needs Go 1.27.5 or newer, Node.js 22 or newer, GNU Make, and a PostgreSQL 17 instance with the database created in advance.
+- Key generation requires OpenSSL.
+- Container deployments require Docker Engine and Docker Compose.
+- Source builds require Go 1.27.5 or newer, Node.js 22 or newer and GNU Make. Create the database in PostgreSQL 17 before running the gateway locally.
 
 ## Configuration
-
-Copy the example configuration:
 
 ```sh
 cp config.example.toml config.toml
 ```
 
-Generate the encryption key with `openssl rand -base64 32` and set it as `encryption_key`. Generate the signing pair with `openssl genpkey -algorithm ED25519 -out signing.pem` and `openssl pkey -in signing.pem -pubout -out signing.pub`; point `signing_key_file` and `signing_public_file` at those files, and set `signing_key_id` to the identifier written into checkpoints. Follow either the Docker or the source section below for the remaining values.
+Generate the encryption key with `openssl rand -base64 32` and set it as `encryption_key`. Generate the signing pair with `openssl genpkey -algorithm ED25519 -out signing.pem` and `openssl pkey -in signing.pem -pubout -out signing.pub`; point `signing_key_file` and `signing_public_file` at those files, and set `signing_key_id` to the identifier written into checkpoints.
 
 > `encryption_key` must be a standard base64 encoding of 32 bytes. It encrypts stored credentials and content. The Ed25519 private key signs checkpoints and evidence bundles; it must not be group or world readable. Back up both: a lost encryption key makes stored content unreadable, and a lost signing key prevents new attestations under that identity, while an existing bundle still verifies against the public key it carries.
 
@@ -24,19 +22,16 @@ Set `secure_cookies` to `false` only when the console is accessed over plain HTT
 
 ## Run with Docker
 
-Running with Docker starts PostgreSQL and the gateway together.
-
-Set these values in `config.toml`:
+Docker Compose starts PostgreSQL and the gateway together using the following settings in `config.toml`.
 
 ```toml
 listen = "0.0.0.0:8080"
 database_url = "postgres://safeagent:change-me@postgres:5432/safeagent?sslmode=disable"
-secure_cookies = false
+signing_key_file = "/etc/safeagent/signing.pem"
+signing_public_file = "/etc/safeagent/signing.pub"
 ```
 
-The compose file publishes port 8080 on all interfaces; change the database password in `docker-compose.prod.yml` and `database_url` before starting the stack. Mount the signing files into the container at the configured paths and make them readable by the container user, while the private key stays owner-only.
-
-Start the stack:
+Compose mounts the signing keys at the paths above. The container user (UID 65532) needs read access to the configuration and both key files. Only the owner may read the private key. Compose publishes port 8080 on all interfaces. Replace `change-me` in both `docker-compose.prod.yml` and `database_url` with the same database password before startup.
 
 ```sh
 docker compose -f docker-compose.prod.yml up -d
@@ -46,15 +41,11 @@ Stop the stack with `docker compose -f docker-compose.prod.yml down`.
 
 ## Build from source
 
-Install dependencies:
-
 ```sh
 make deps
 ```
 
 When running locally, keep the example's loopback `listen` and `database_url`, and set `secure_cookies = false` for plain HTTP.
-
-Build and start the gateway:
 
 ```sh
 make build
@@ -79,7 +70,7 @@ If the endpoint is on a private network, allow private-network access on the cha
 
 Create a route on the project's Model routes page. The route name is the value agents send in the `model` field. Each target selects one channel and one model and has a priority and weight. A lower priority value is tried first; within one priority, a target that supports the client's protocol is preferred, and the remaining targets are chosen by weight.
 
-All targets in a route must use the same model type, and the route prefers a target that supports the client protocol.
+All targets in a route must use the same model type.
 
 ## Issue a key and point an agent at the gateway
 
@@ -96,6 +87,8 @@ Most clients support a custom base URL, so Claude Code, Codex, the agy CLI, and 
 
 ## Send the first request
 
+Replace `public-model` with the route name and `<agent-key>` with the key you just issued.
+
 ```sh
 curl http://127.0.0.1:8080/v1/chat/completions \
   -H "Authorization: Bearer <agent-key>" \
@@ -103,7 +96,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"public-model","messages":[{"role":"user","content":"hello"}]}'
 ```
 
-The request appears on the project's Calls and Tasks pages; the task detail shows coverage, findings, and the event timeline. Sending a prompt containing an e-mail address verifies redaction: the upstream sees a placeholder, the client sees the original value, and the task records one redacted value.
+Find the request under Calls and Tasks. Task details show coverage, findings and the event timeline. To check redaction, ask the model to repeat a sample email address. If the rule matches and the model echoes the placeholder, the gateway restores the address in the response.
 
 ## Next steps
 

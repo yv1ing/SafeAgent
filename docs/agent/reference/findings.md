@@ -2,7 +2,7 @@
 
 # Finding reference
 
-Catalogue version: `2026.11.4`; invariant version: `2026.11.4`; taxonomy version: `agentdog-2026.1`.
+Catalogue version: `2026.11.4`; invariant version: `2026.12.1`; taxonomy version: `agentdog-2026.1`.
 
 ## Codes
 

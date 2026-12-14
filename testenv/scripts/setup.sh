@@ -69,14 +69,7 @@ if [ "${FRESH:-0}" = "1" ]; then
   lab_compose --profile agents --profile browser down --volumes --remove-orphans >/dev/null 2>&1 || true
 fi
 
-lab_compose up -d database
-for _ in $(seq 1 60); do
-  if lab_compose exec -T database pg_isready -U safeagent -d safeagent >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-lab_compose exec -T database pg_isready -U safeagent -d safeagent >/dev/null
+lab_compose up -d --wait --wait-timeout 60 database
 
 tables=$(lab_compose exec -T database psql -U safeagent -d safeagent -tAc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'" | tr -d '[:space:]')
@@ -130,7 +123,6 @@ max_attempts = 3
 shutdown_seconds = 30
 operation_log_days = 365
 tool_hold_bytes = 1048576
-task_idle_seconds = 2
 EOF
 : > "$runtime/gateway.log"
 "$LAB/scripts/restart-gateway.sh"
@@ -139,10 +131,7 @@ initial_line=$(sed -n 's/^Initial administrator: //p' "$runtime/gateway.log" | h
 initial_user=${initial_line%% /*}
 initial=${initial_line#* / }
 if [ -z "$initial_line" ] || [ "$initial_user" = "$initial" ]; then
-  if [ -f "$runtime/gateway.pid" ]; then
-    kill "$(cat "$runtime/gateway.pid")" 2>/dev/null || true
-    rm -f "$runtime/gateway.pid"
-  fi
+  stop_lab_process "$runtime/gateway.pid"
   echo "the gateway did not print an initial administrator; rerun with FRESH=1 to rebuild the lab" >&2
   exit 1
 fi

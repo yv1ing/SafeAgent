@@ -435,6 +435,8 @@ CREATE INDEX IF NOT EXISTS content_refs_object ON content_refs (project_id, obje
 CREATE INDEX IF NOT EXISTS content_refs_event ON content_refs (event_id) WHERE event_id <> '';
 
 CREATE TABLE IF NOT EXISTS lineage_edges (
+    source_task_id text NOT NULL DEFAULT '',
+    source_event_id text NOT NULL DEFAULT '',
     project_id text NOT NULL,
     task_id text NOT NULL DEFAULT '',
     from_node text NOT NULL,
@@ -447,6 +449,7 @@ CREATE TABLE IF NOT EXISTS lineage_edges (
     created_at timestamptz NOT NULL,
     PRIMARY KEY (project_id, from_node, to_node, relation)
 );
+CREATE INDEX IF NOT EXISTS lineage_edges_source ON lineage_edges (project_id, source_task_id) WHERE source_task_id <> '';
 CREATE INDEX IF NOT EXISTS lineage_edges_task ON lineage_edges (project_id, task_id);
 CREATE INDEX IF NOT EXISTS lineage_edges_created ON lineage_edges (project_id, task_id, created_at);
 CREATE INDEX IF NOT EXISTS lineage_edges_to ON lineage_edges (project_id, to_node, relation);
@@ -657,6 +660,7 @@ CREATE TABLE IF NOT EXISTS tool_results (
     result_content text NOT NULL DEFAULT '',
     is_error boolean NOT NULL DEFAULT false,
     matched_tool_call_id text NOT NULL DEFAULT '',
+    value_keys text[] NOT NULL DEFAULT '{}',
     status text NOT NULL DEFAULT 'matched',
     created_at timestamptz NOT NULL,
     CONSTRAINT tool_results_status CHECK (status IN ('matched','unmatched','duplicate'))
@@ -664,6 +668,7 @@ CREATE TABLE IF NOT EXISTS tool_results (
 CREATE INDEX IF NOT EXISTS tool_results_task ON tool_results (task_id, created_at, id);
 CREATE INDEX IF NOT EXISTS tool_results_instance ON tool_results (agent_instance_id, created_at, id);
 CREATE INDEX IF NOT EXISTS tool_results_tool_id ON tool_results (project_id, tool_call_id) WHERE tool_call_id <> '';
+CREATE INDEX IF NOT EXISTS tool_results_values ON tool_results USING gin (value_keys) WHERE status = 'matched';
 CREATE INDEX IF NOT EXISTS tool_results_matched ON tool_results (matched_tool_call_id) WHERE matched_tool_call_id <> '';
 
 CREATE TABLE IF NOT EXISTS decisions (

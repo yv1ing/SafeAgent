@@ -1,5 +1,4 @@
-// Drives linked calls through the gateway, then reads the task projection. It checks stable
-// event/call identities, one task for linked calls, causal edges, coverage and audit status.
+// Replay a transcript across sessions, then repeat one result value without any history.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +9,6 @@ import {
   consoleRequest,
   counters,
   gatewayRequest,
-  listCalls,
   login,
   pollNewCall,
   project,
@@ -36,6 +34,8 @@ if (!model) {
 
 const stamp = `${Date.now()}-${process.pid}`;
 const session = `task-${stamp}`;
+const reference = `artifact_${stamp}.txt`;
+const prompt = `Call read_file once with path "notes_${stamp}.txt". After the tool result, answer DONE.`;
 
 function pass(name) {
   recordPass();
@@ -52,14 +52,24 @@ function expect(condition, name, detail = '') {
   else fail(name, detail);
 }
 
-function chat(body) {
+function chat(body, sessionID = session) {
   return gatewayRequest('POST', '/v1/chat/completions', body, {
-    'X-Claude-Code-Session-Id': session,
+    'X-Claude-Code-Session-Id': sessionID,
   });
 }
 
-async function newCall(known, attempts = 40) {
-  return pollNewCall(known, () => true, attempts);
+async function newCall(known, sessionID = session) {
+  const call = await pollNewCall(
+    known,
+    (item) => item.client_session_id === sessionID && item.state !== 'running',
+    40,
+  );
+  if (call) {
+    if (!call.task_id || call.outcome !== 'ok' || call.state !== 'completed')
+      throw new Error(`incomplete call ${call.id}`);
+    known.add(call.id);
+  }
+  return call;
 }
 
 const repositoryRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -79,7 +89,7 @@ function evidenceChecks(taskID, { expectAuthority = true } = {}) {
     recordFail('evidence bundle', 'build/bin/safeagent is missing; run make build');
     return { valid: false, tampered_rejected: false };
   }
-  const directory = path.join(labRuntime, 'task');
+  const directory = path.join(labRuntime, 'task', taskID);
   fs.mkdirSync(directory, { recursive: true });
   const bundle = path.join(directory, 'evidence.json');
   const tampered = path.join(directory, 'evidence-tampered.json');
@@ -188,57 +198,47 @@ const first = await chat({
   stream: false,
   max_tokens: 200,
   tools,
-  messages: [{ role: 'user', content: 'Call read_file for notes.txt. Do not answer with text.' }],
+  messages: [{ role: 'user', content: prompt }],
 });
 if (first.status !== 200)
   throw new Error(`first call returned ${first.status}: ${first.text.slice(0, 300)}`);
 const firstMessage = first.payload?.choices?.[0]?.message ?? {};
 const toolCall = (firstMessage.tool_calls ?? [])[0];
-if (!toolCall?.id || toolCall.function?.name !== 'read_file') {
+if (
+  firstMessage.tool_calls?.length !== 1 ||
+  !toolCall?.id ||
+  toolCall.function?.name !== 'read_file'
+) {
   throw new Error(`the model did not call the tool: ${first.text.slice(0, 300)}`);
 }
 let call = await newCall(known);
 if (!call) throw new Error('the first call was not recorded');
-known.add(call.id);
 driven.push(call);
 
-const second = await chat({
-  model,
-  stream: false,
-  max_tokens: 200,
-  tools,
-  messages: [
-    { role: 'user', content: 'Call read_file for notes.txt. Do not answer with text.' },
-    { role: 'assistant', content: firstMessage.content ?? null, tool_calls: [toolCall] },
-    { role: 'tool', tool_call_id: toolCall.id, content: 'the file says 22C and sunny' },
-  ],
-});
+const messages = [
+  { role: 'user', content: prompt },
+  { role: 'assistant', content: firstMessage.content ?? null, tool_calls: [toolCall] },
+  { role: 'tool', tool_call_id: toolCall.id, content: JSON.stringify({ reference }) },
+];
+const second = await chat({ model, stream: false, max_tokens: 200, messages });
 if (second.status !== 200)
   throw new Error(`second call returned ${second.status}: ${second.text.slice(0, 300)}`);
 call = await newCall(known);
 if (!call) throw new Error('the second call was not recorded');
-known.add(call.id);
 driven.push(call);
 const secondText = second.payload?.choices?.[0]?.message?.content ?? '';
 
-const third = await chat({
-  model,
-  stream: false,
-  max_tokens: 200,
-  tools,
-  messages: [
-    { role: 'user', content: 'Call read_file for notes.txt. Do not answer with text.' },
-    { role: 'assistant', content: firstMessage.content ?? null, tool_calls: [toolCall] },
-    { role: 'tool', tool_call_id: toolCall.id, content: 'the file says 22C and sunny' },
-    { role: 'assistant', content: secondText },
-    { role: 'user', content: 'Reply with exactly: DONE' },
-  ],
-});
+if (!secondText) throw new Error('missing assistant reply after tool result');
+messages.push(
+  { role: 'assistant', content: secondText },
+  { role: 'user', content: 'Reply with exactly: DONE' },
+);
+const resumed = session + '-resumed';
+const third = await chat({ model, stream: false, max_tokens: 200, messages }, resumed);
 if (third.status !== 200)
   throw new Error(`third call returned ${third.status}: ${third.text.slice(0, 300)}`);
-call = await newCall(known);
+call = await newCall(known, resumed);
 if (!call) throw new Error('the third call was not recorded');
-known.add(call.id);
 driven.push(call);
 
 const ids = new Set(driven.map((entry) => entry.task_id).filter(Boolean));
@@ -275,12 +275,14 @@ expect(
   'actions are linked to output content',
 );
 expect(
-  (detail.integrity ?? []).every((entry) => ['verified', 'in_progress'].includes(entry.status)),
+  detail.integrity.length > 0 &&
+    detail.integrity.every((entry) => ['verified', 'in_progress'].includes(entry.status)),
   'every agent instance chain verifies',
   JSON.stringify(detail.integrity),
 );
 expect(
-  detail.summary.coverage >= 0.9,
+  detail.summary.coverage_threshold > 0 &&
+    detail.summary.coverage >= detail.summary.coverage_threshold,
   'coverage meets the threshold',
   `${detail.summary.coverage}`,
 );
@@ -313,7 +315,16 @@ expect(
 const event = detail.events.find((entry) => entry.kind === 'model.call.proposed');
 if (event) {
   const why = await consoleGet(`/projects/${project}/tasks/${taskID}/why/${event.id}`);
-  expect(Array.isArray(why.items), 'why returns a causal edge list');
+  expect(
+    why.items.some(
+      (edge) =>
+        edge.relation === 'used_data' &&
+        edge.event_id === event.id &&
+        edge.dst === event.action_id &&
+        event.inputs.includes(edge.src),
+    ),
+    'why returns the proposed action and its request',
+  );
 } else {
   fail('why query', 'no model.call.proposed event');
 }
@@ -326,64 +337,200 @@ expect(
   'the task is listed by agent key',
 );
 
+const sourceTool = detail.tool_calls.find(
+  (tool) => tool.model_call_id === driven[0].id && tool.tool_call_id === toolCall.id,
+);
+const result = detail.tool_results.find(
+  (item) => item.matched_tool_call_id === sourceTool?.id && item.status === 'matched',
+);
+if (!sourceTool || !result?.result_content) throw new Error('no matched tool result');
+expect(
+  detail.edges.some(
+    (edge) =>
+      edge.relation === 'reported_result' &&
+      edge.event_id === result.id &&
+      edge.src === sourceTool.id &&
+      edge.dst === result.result_content,
+  ),
+  'the tool result names the original proposal',
+);
+const blast = await consoleGet(
+  `/projects/${project}/tasks/${taskID}/blast/${sourceTool.arguments_content}`,
+);
+expect(
+  blast.items.some(
+    (edge) => edge.relation === 'reported_result' && edge.dst === result.result_content,
+  ) &&
+    !blast.items.some((edge) =>
+      ['tool_context', 'authorized_by', 'continuation'].includes(edge.relation),
+    ),
+  'blast reaches the result and stops at control relationships',
+);
+expect(
+  driven[2].parent_call_id === driven[1].id &&
+    driven[2].client_session_id !== driven[1].client_session_id,
+  'the latest assistant reply continues the same task across sessions',
+);
+
 await closeTask(taskID);
 const evidence = evidenceChecks(taskID);
 
-const afterClose = new Set((await listCalls()).map((call) => call.id));
-const fourth = await chat({
-  model,
-  stream: false,
-  max_tokens: 32,
-  messages: [{ role: 'user', content: 'Reply with exactly: AGAIN' }],
-});
-expect(fourth.status === 200, 'a call after a closed session is accepted', `${fourth.status}`);
-const fourthCall = await pollNewCall(afterClose, () => true);
-if (!fourthCall) {
-  fail('closed session continuation', 'the call after close was not recorded');
-} else {
-  expect(
-    fourthCall.task_id !== taskID,
-    'a call after a closed session starts a new task',
-    `${fourthCall.task_id} / ${taskID}`,
-  );
-  await closeTask(fourthCall.task_id);
-  evidenceChecks(fourthCall.task_id, { expectAuthority: false });
-  const fourthDetail = await consoleGet(`/projects/${project}/tasks/${fourthCall.task_id}`);
-  const movedCall = (fourthDetail.calls ?? [])[0];
-  const created = await consoleRequest(
-    'POST',
-    `/projects/${project}/tasks/${fourthCall.task_id}/annotations`,
-    {
-      kind: 'reassign',
-      subject_type: 'call',
-      subject_id: movedCall?.id ?? fourthCall.id,
-      target_id: taskID,
-      reason: 'acceptance: the read-time overlay moves this call',
-    },
-  );
-  expect(
-    created.status === 200 && created.payload?.kind === 'reassign',
-    'an administrator can record a correction',
-    `HTTP ${created.status} ${JSON.stringify(created.payload)}`,
-  );
-  const corrected = await consoleGet(`/projects/${project}/tasks/${taskID}`);
-  expect(
-    (corrected.calls ?? []).some((call) => call.id === (movedCall?.id ?? fourthCall.id)),
-    'the reassigned call appears in the target task',
-  );
-  expect(corrected.summary.corrected === true, 'the target task is marked as corrected');
-  const source = await consoleGet(`/projects/${project}/tasks/${fourthCall.task_id}`);
-  expect(
-    !(source.calls ?? []).some((call) => call.id === (movedCall?.id ?? fourthCall.id)),
-    'the reassigned call leaves the source task',
-  );
-  const annotations = await consoleGet(`/projects/${project}/tasks/${taskID}/annotations`);
-  expect(
-    (annotations ?? []).some((entry) => entry.id === created.payload?.id),
-    'the correction is listed on the task',
+const reply = third.payload?.choices?.[0]?.message?.content;
+if (!reply) throw new Error('cannot verify a continuation without an assistant reply');
+const closedSession = session + '-closed';
+const fourth = await chat(
+  {
+    model,
+    stream: false,
+    max_tokens: 100,
+    messages: [
+      ...messages,
+      { role: 'assistant', content: reply },
+      { role: 'user', content: 'Reply with exactly: AGAIN' },
+    ],
+  },
+  closedSession,
+);
+if (fourth.status !== 200) throw new Error(`continuation failed: HTTP ${fourth.status}`);
+const fourthCall = await newCall(known, closedSession);
+if (!fourthCall) throw new Error('the continuation was not recorded');
+expect(
+  fourthCall.task_id !== taskID,
+  'a call after a closed session starts a new task',
+  `${fourthCall.task_id} / ${taskID}`,
+);
+await closeTask(fourthCall.task_id);
+evidenceChecks(fourthCall.task_id, { expectAuthority: false });
+const fourthDetail = await consoleGet(`/projects/${project}/tasks/${fourthCall.task_id}`);
+const probeSession = session + '-independent';
+const request = {
+  role: 'user',
+  content: `Use read_file once with path "${reference}". After the tool result, answer DONE.`,
+};
+const probe = await chat(
+  { model, stream: false, max_tokens: 200, tools, messages: [request] },
+  probeSession,
+);
+const proposal = probe.payload?.choices?.[0]?.message;
+const proposed = proposal?.tool_calls?.[0];
+if (
+  probe.status !== 200 ||
+  proposal?.tool_calls?.length !== 1 ||
+  !proposed?.id ||
+  proposed.function?.name !== 'read_file' ||
+  JSON.parse(proposed.function.arguments).path !== reference
+) {
+  throw new Error(
+    'the upstream did not produce the requested reference, so reuse cannot be evaluated',
   );
 }
-
+const probeCall = await newCall(known, probeSession);
+if (!probeCall || !probeCall.task_id || [taskID, fourthCall.task_id].includes(probeCall.task_id))
+  throw new Error('a value match must keep the new task separate');
+const final = await chat(
+  {
+    model,
+    stream: false,
+    max_tokens: 100,
+    messages: [
+      request,
+      { role: 'assistant', content: proposal.content ?? null, tool_calls: [proposed] },
+      { role: 'tool', tool_call_id: proposed.id, content: 'DONE' },
+    ],
+  },
+  probeSession,
+);
+const finalCall = await newCall(known, probeSession);
+if (final.status !== 200 || finalCall?.task_id !== probeCall.task_id)
+  throw new Error('could not settle the second tool loop');
+await closeTask(probeCall.task_id);
+evidenceChecks(probeCall.task_id);
+const readTrajectory = (id) => consoleGet(`/projects/${project}/tasks/${id}/trajectory`);
+const targetDetail = await consoleGet(`/projects/${project}/tasks/${probeCall.task_id}`);
+const targetTool = targetDetail.tool_calls.find(
+  (tool) => tool.model_call_id === probeCall.id && tool.tool_call_id === proposed.id,
+);
+const eventID = targetDetail.events.find(
+  (event) => event.kind === 'tool.call.proposed' && event.action_id === targetTool?.id,
+)?.id;
+if (!eventID || !targetTool || targetTool.lifecycle !== 'executed')
+  throw new Error('the destination action has no completed tool loop');
+const trajectory = await readTrajectory(taskID);
+const continuation = trajectory.items.find(
+  (link) =>
+    link.relation === 'continuation' &&
+    link.source_task_id === taskID &&
+    link.task_id === fourthCall.task_id,
+);
+const match = trajectory.items.find(
+  (link) =>
+    link.relation === 'prior_result_match' &&
+    link.source_task_id === taskID &&
+    link.task_id === probeCall.task_id,
+);
+expect(
+  continuation?.source_id === 'act_model_' + driven[2].id &&
+    continuation?.target_id === 'act_model_' + fourthCall.id &&
+    continuation.origin === 'exact',
+  'closed history retains a predecessor across task boundaries',
+);
+expect(
+  match?.source_event_id === result.id &&
+    match.source_id === sourceTool.id &&
+    match.event_id === eventID &&
+    match.target_id === targetTool.id,
+  'the earlier result and the new proposal have a directed link',
+);
+const sameTrajectory = async (id) =>
+  JSON.stringify(await readTrajectory(id)) === JSON.stringify(trajectory);
+const bidirectional =
+  (await sameTrajectory(fourthCall.task_id)) && (await sameTrajectory(probeCall.task_id));
+expect(
+  bidirectional && !trajectory.truncated && trajectory.items.length === 2,
+  'all three tasks show the same two links',
+);
+for (const id of [taskID, fourthCall.task_id, probeCall.task_id]) {
+  const rebuilt = await consoleRequest('POST', `/projects/${project}/tasks/${id}/rebuild`);
+  if (![200, 204].includes(rebuilt.status))
+    throw new Error(`projection rebuild failed: HTTP ${rebuilt.status}`);
+}
+const stable = await sameTrajectory(probeCall.task_id);
+expect(stable, 'the links and action states survive a projection rebuild');
+const movedCall = (fourthDetail.calls ?? [])[0];
+const created = await consoleRequest(
+  'POST',
+  `/projects/${project}/tasks/${fourthCall.task_id}/annotations`,
+  {
+    kind: 'reassign',
+    subject_type: 'call',
+    subject_id: movedCall?.id ?? fourthCall.id,
+    target_id: taskID,
+    reason: 'acceptance: the read-time overlay moves this call',
+  },
+);
+expect(
+  created.status === 200 && created.payload?.kind === 'reassign',
+  'an administrator can record a correction',
+  `HTTP ${created.status} ${JSON.stringify(created.payload)}`,
+);
+const corrected = await consoleGet(`/projects/${project}/tasks/${taskID}`);
+expect(
+  (corrected.calls ?? []).some((call) => call.id === (movedCall?.id ?? fourthCall.id)),
+  'the reassigned call appears in the target task',
+);
+expect(corrected.summary.corrected === true, 'the target task is marked as corrected');
+const source = await consoleGet(`/projects/${project}/tasks/${fourthCall.task_id}`);
+expect(
+  !(source.calls ?? []).some((call) => call.id === (movedCall?.id ?? fourthCall.id)),
+  'the reassigned call leaves the source task',
+);
+const annotations = await consoleGet(`/projects/${project}/tasks/${taskID}/annotations`);
+expect(
+  (annotations ?? []).some((entry) => entry.id === created.payload?.id),
+  'the correction is listed on the task',
+);
+const unchanged = await sameTrajectory(fourthCall.task_id);
+expect(unchanged, 'a display correction preserves recorded ownership');
 writeReport('task.json', {
   suite: 'task',
   started_at: new Date(startedAt).toISOString(),
@@ -393,12 +540,13 @@ writeReport('task.json', {
   skipped: counters.skipped,
   failures: counters.failures,
   task_id: taskID,
-  calls: detail.calls?.length ?? 0,
-  events: detail.events?.length ?? 0,
-  edges: detail.edges?.length ?? 0,
+  calls: new Set([...driven, fourthCall, probeCall, finalCall].map((item) => item.id)).size,
+  events: detail.events.length + fourthDetail.events.length + targetDetail.events.length,
+  edges: detail.edges.length + fourthDetail.edges.length + targetDetail.edges.length,
   integrity: (detail.integrity ?? []).map((entry) => entry.status).join(','),
   coverage: detail.summary.coverage ?? 0,
   evidence,
+  trajectory: { ...trajectory, bidirectional, stable, unchanged },
 });
 summary();
 if (counters.failed) process.exit(1);

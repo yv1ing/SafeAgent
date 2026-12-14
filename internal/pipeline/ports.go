@@ -26,7 +26,7 @@ type Repository interface {
 	Task(ctx context.Context, projectID, taskID string) (*entity.Task, error)
 	ApprovalsOfTask(ctx context.Context, projectID, taskID string) ([]entity.Approval, error)
 	CapabilitiesOfInstance(ctx context.Context, projectID, taskID, instanceID string) ([]string, error)
-	ToolCallByToolCall(ctx context.Context, projectID, taskID, toolCallID string) (*entity.ToolCall, error)
+	PriorToolResults(ctx context.Context, projectID, agentKeyID, callID string, keys []string, before time.Time, limit int) ([]ledger.ResultMatch, error)
 	OpenToolCallByToolCall(ctx context.Context, projectID, taskID, toolCallID string) (*entity.ToolCall, error)
 
 	AgentKeyByHash(ctx context.Context, hash string) (*entity.AgentKey, error)
@@ -44,8 +44,7 @@ type Repository interface {
 	ReserveTokens(ctx context.Context, projectID string, estimate, limit int64) (bool, time.Time, error)
 	SettleTokens(ctx context.Context, projectID string, day time.Time, estimate, actual int64) error
 	CallByResponseID(ctx context.Context, agentKeyID, responseID string) (*entity.Call, error)
-	CallByToolCall(ctx context.Context, projectID, agentKeyID, toolCallID string) (*entity.Call, error)
-	CallByConversationHash(ctx context.Context, agentKeyID, hash string) (*entity.Call, error)
+	HistoryCandidates(ctx context.Context, projectID, agentKeyID, prefix string, toolIDs []string, before time.Time, limit int) ([]entity.Call, error)
 	CallChain(ctx context.Context, callID string) ([]entity.Call, error)
 	EventsOfCalls(ctx context.Context, projectID string, callIDs []string) ([]ledger.Event, error)
 }

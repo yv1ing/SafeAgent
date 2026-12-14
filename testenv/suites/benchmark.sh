@@ -22,6 +22,7 @@ pair_block=${LOAD_PAIR_BLOCK:-$(jq -r '.benchmark.pairBlock' "$acceptance")}
 cross_requests=${LOAD_CROSS_REQUESTS:-$(jq -r '.benchmark.crossRequests' "$acceptance")}
 strict=${LAB_BENCH_STRICT:-0}
 fallback_concurrency=${LOAD_FALLBACK_CONCURRENCY:-$(jq -r '.benchmark.fallbackConcurrency' "$acceptance")}
+started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 started=$(date +%s%3N)
 
 max_p95_ratio=$(jq -r '.benchmark.maxP95OverheadRatio' "$acceptance")
@@ -180,7 +181,7 @@ retryable_compare() {
 # check use exactly the same comparator arguments.
 compare_native() {
   local log=$1
-  "$out/loadgen" compare --hard-performance --require-ci --require-paired --require-usage \
+  "$out/loadgen" compare --hard-performance --require-ci --require-point --require-paired --require-usage \
     --max-p95-ratio "$max_p95_ratio" --max-p95-add-ms "$max_p95_add_ms" \
     --max-p99-ratio "$max_p99_ratio" --max-p99-add-ms "$max_p99_add_ms" \
     --max-first-token-add-ms "$max_ttft_add_ms" \
@@ -431,7 +432,7 @@ jq -s '.' "$scenarios" > "$out/scenarios.json"
 jq -s '.' "$crossings" > "$out/cross.json"
 jq -n --slurpfile scenario_file "$out/scenarios.json" --slurpfile cross_file "$out/cross.json" \
   --slurpfile resources_file "$resources" \
-  --arg started_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson duration "$duration" \
+  --arg started_at "$started_at" --argjson duration "$duration" \
   --argjson requests "$requests" --argjson concurrency "$concurrency" --argjson warmup "$warmup" \
   --argjson pair_block "$pair_block" --argjson max_tokens "$max_tokens" \
   --argjson cross_requests "$cross_requests" --argjson fallbacks "$fallbacks" --argjson flakes "$bench_flakes" \
@@ -445,7 +446,7 @@ jq -n --slurpfile scenario_file "$out/scenarios.json" --slurpfile cross_file "$o
    totals:{
      native_measured:([$scenarios[].requests] | add // 0),
      native_calls:([$scenarios[] | .requests + .warmup] | add // 0),
-     direct_calls:([$scenarios[].baseline.succeeded] | add // 0),
+     direct_calls:([$scenarios[] | .requests + .warmup] | add // 0),
      cross_measured:([$cross[].requests] | add // 0),
      cross_calls:([$cross[] | .requests + .warmup] | add // 0),
      gateway_calls:(([$scenarios[] | .requests + .warmup] | add // 0) + ([$cross[] | .requests + .warmup] | add // 0))

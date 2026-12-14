@@ -183,22 +183,32 @@ const (
 )
 
 type Edge struct {
-	ProjectID   string    `json:"project_id"`
-	TaskID      string    `json:"task_id"`
-	From        string    `json:"src"`
-	To          string    `json:"dst"`
-	Relation    string    `json:"relation"`
-	Origin      string    `json:"origin"`
-	EventID     string    `json:"event_id"`
-	Confidence  float64   `json:"confidence"`
-	RuleVersion string    `json:"rule_version"`
-	CreatedAt   time.Time `json:"created_at"`
+	SourceTaskID  string    `json:"source_task_id,omitempty"`
+	SourceEventID string    `json:"source_event_id,omitempty"`
+	ProjectID     string    `json:"project_id"`
+	TaskID        string    `json:"task_id"`
+	From          string    `json:"src"`
+	To            string    `json:"dst"`
+	Relation      string    `json:"relation"`
+	Origin        string    `json:"origin"`
+	EventID       string    `json:"event_id"`
+	Confidence    float64   `json:"confidence"`
+	RuleVersion   string    `json:"rule_version"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 const (
-	RelationDerivedFrom  = "derived_from"
-	RelationUsedData     = "used_data"
-	RelationAuthorizedBy = "authorized_by"
+	RoleTextMatch          = "text_match"
+	RoleToolContext        = "tool_context"
+	RelationTextMatch      = RoleTextMatch
+	RelationContinuation   = "continuation"
+	RelationDelegation     = "delegation"
+	RelationPriorResult    = "prior_result_match"
+	RelationToolContext    = RoleToolContext
+	RelationReportedResult = "reported_result"
+	RelationDerivedFrom    = "derived_from"
+	RelationUsedData       = "used_data"
+	RelationAuthorizedBy   = "authorized_by"
 )
 
 // Batch is what the request path submits. Instance events and task authority events are appended

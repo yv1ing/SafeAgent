@@ -18,12 +18,15 @@ export interface ConsoleTaskEventView {
   id: string;
   inputs: string[];
   kind: string;
+  match_reason?: string;
   occurred_at: string;
   outputs: string[];
   payload?: unknown;
   prev_hash: string;
   principal: string;
+  result_overflow?: boolean;
   seq: number;
   task_id: string;
   turn_id: string;
+  value_index_partial?: boolean;
 }

@@ -309,13 +309,14 @@ func (store *Store) LineageEdgesOfTask(ctx context.Context, projectID, taskID st
 func (store *Store) lineageEdgesOfTask(ctx context.Context, db bun.IDB, projectID, taskID string) ([]ledger.Edge, error) {
 	rows := []entity.Edge{}
 	if err := db.NewSelect().Model(&rows).Where("project_id = ? AND task_id = ?", projectID, taskID).
-		Order("created_at ASC", "relation ASC").Scan(ctx); err != nil {
+		Order("created_at ASC", "relation ASC", "from_node ASC", "to_node ASC").Scan(ctx); err != nil {
 		return nil, err
 	}
 	edges := make([]ledger.Edge, 0, len(rows))
 	for _, row := range rows {
 		edges = append(edges, ledger.Edge{
 			ProjectID: row.ProjectID, TaskID: row.TaskID, From: row.From, To: row.To,
+			SourceTaskID: row.SourceTaskID, SourceEventID: row.SourceEventID,
 			Relation: row.Relation, Origin: row.Origin, EventID: row.EventID,
 			Confidence: row.Confidence, RuleVersion: row.RuleVersion, CreatedAt: row.CreatedAt,
 		})
@@ -525,14 +526,8 @@ func (store *Store) RebuildTask(ctx context.Context, projectID, taskID string) e
 				if err := projectAttemptEvent(ctx, tx, &events[index]); err != nil {
 					return err
 				}
-				for _, edge := range projection.Edges(events[index]) {
-					if _, err := tx.NewInsert().Model(&entity.Edge{
-						ProjectID: edge.ProjectID, TaskID: edge.TaskID, From: edge.From, To: edge.To,
-						Relation: edge.Relation, Origin: edge.Origin, EventID: edge.EventID,
-						Confidence: edge.Confidence, RuleVersion: edge.RuleVersion, CreatedAt: edge.CreatedAt,
-					}).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
-						return err
-					}
+				if err := saveEdges(ctx, tx, projection.Edges(events[index])); err != nil {
+					return err
 				}
 			}
 			if err := saveState(ctx, tx, current); err != nil {
@@ -919,4 +914,19 @@ func (store *Store) VerifyTasks(ctx context.Context, projectID, taskID string, l
 		reports = append(reports, TaskAudit{ProjectID: task.ProjectID, TaskID: task.ID, Report: report})
 	}
 	return reports, nil
+}
+
+// LineageAnchor resolves only the starting node. Ordinary graph queries need no
+// content bytes, signature checks or full task reconstruction.
+func (store *Store) LineageAnchor(ctx context.Context, projectID, taskID, id string, backward bool) (string, error) {
+	var anchor string
+	if backward {
+		err := store.DB.NewRaw(`SELECT coalesce(nullif(action_id,''),id) FROM agent_events
+			WHERE project_id = ? AND task_id = ? AND id = ?
+			UNION ALL SELECT coalesce(nullif(action_id,''),id) FROM task_events
+			WHERE project_id = ? AND task_id = ? AND id = ?`, projectID, taskID, id, projectID, taskID, id).Scan(ctx, &anchor)
+		return anchor, missing(err)
+	}
+	err := store.DB.NewRaw(`SELECT id FROM content_refs WHERE project_id = ? AND task_id = ? AND id = ?`, projectID, taskID, id).Scan(ctx, &anchor)
+	return anchor, missing(err)
 }

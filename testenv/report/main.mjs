@@ -4,13 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { agentNames } from '../agents/catalog/index.mjs';
 import {
+  benchmarkGaps,
   benchmarkHeader,
-  benchmarkScenarioCounts,
   expectedRouteRuns,
   featureCapabilities,
   longSessionCoverage,
+  missingAgentRoutes,
   protocolFaultRate,
+  validTrajectory,
 } from './formulas.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -195,6 +198,12 @@ const checkVolumeFailures = Object.entries(criteria.minChecks ?? {})
   );
 const evidenceCriteria = [
   {
+    name: 'cross-session trajectory',
+    passed: validTrajectory(task),
+    detail:
+      'Three tasks must retain the same continuation and result match after rebuild and correction.',
+  },
+  {
     name: 'aggregate evidence',
     passed: missingAggregates.length === 0,
     detail:
@@ -234,8 +243,8 @@ const evidenceCriteria = [
 
 const agentSummary = agents?.summary ?? {};
 const routeRunsTotal = (agents?.route_runs ?? []).length;
-const configuredAgentCount = Object.keys(agents?.agents ?? {}).length;
-const expectedRoutes = expectedRouteRuns(configuredAgentCount, (matrix?.routes ?? []).length);
+const expectedRoutes = expectedRouteRuns(agentNames.length, (matrix?.routes ?? []).length);
+const missingRoutes = missingAgentRoutes(agents, matrix?.routes ?? []);
 const longSessions = Object.values(agents?.long_sessions ?? {}).filter(Boolean);
 const compactionCoverage = longSessionCoverage(agents);
 const featureViolations = [];
@@ -249,10 +258,25 @@ for (const [agent, matrix] of Object.entries(agents?.feature_matrix ?? {})) {
   }
 }
 const longFailures = [];
-for (const [agent, run] of Object.entries(agents?.long_sessions ?? {})) {
-  if (!run) continue;
+for (const agent of agentNames) {
+  const run = agents?.long_sessions?.[agent];
+  if (!run || run.status !== 'passed') {
+    longFailures.push(`${agent} long session: ${run?.status ?? 'missing'}`);
+    continue;
+  }
   if ((run.turns ?? 0) < (criteria.agents.minLongSessionTurns ?? 16)) {
     longFailures.push(`${agent} ran ${run.turns ?? 0} turns`);
+  }
+  if (
+    !(
+      run.generations >= run.turns &&
+      run.assigned === run.generations &&
+      run.linked > 0 &&
+      run.matched > 0 &&
+      run.matched <= run.proposals
+    )
+  ) {
+    longFailures.push(`${agent} has incomplete call or tool evidence`);
   }
   if ((run.peak_input_tokens ?? 0) < (criteria.agents.minLongSessionPeakInputTokens ?? 0)) {
     longFailures.push(`${agent} peaked at ${run.peak_input_tokens ?? 0} input tokens`);
@@ -270,14 +294,22 @@ const agentRunsTotal =
 const agentFlakeRatio = agentRunsTotal > 0 ? (agentSummary.flaky ?? 0) / agentRunsTotal : 1;
 const agentCriteria = [
   {
+    name: 'agent route evidence',
+    passed: (matrix?.routes?.length ?? 0) > 0 && missingRoutes.length === 0,
+    detail: missingRoutes.length
+      ? `unverified: ${missingRoutes.join(', ')}`
+      : `Verified ${agentNames.length} clients across ${matrix?.routes?.length ?? 0} routes`,
+  },
+  {
     name: 'agent route matrix',
     passed:
       !criteria.agents.requireConfiguredRoutes ||
-      (configuredAgentCount > 0 &&
+      (Object.keys(agents?.agents ?? {}).length === agentNames.length &&
         expectedRoutes > 0 &&
         (agentSummary.route_failed ?? 0) === 0 &&
         (agentSummary.route_required_skipped ?? 0) === 0 &&
-        (agentSummary.route_passed ?? 0) >= expectedRoutes),
+        routeRunsTotal === expectedRoutes &&
+        agentSummary.route_passed === expectedRoutes),
     detail: `${agentSummary.route_passed ?? 0} passed, ${agentSummary.route_failed ?? 0} failed, ${
       agentSummary.route_required_skipped ?? 0
     } required skipped, ${routeRunsTotal} runs (formula ${
@@ -411,10 +443,14 @@ const protocolCriteria = [
     passed:
       matrix !== null &&
       (matrix.routes?.length ?? 0) > 0 &&
-      protocolTotal / matrix.routes.length >= (criteria.protocol.minCasesPerRoute ?? 1),
-    detail: `${(protocolTotal / Math.max(1, matrix?.routes?.length ?? 1)).toFixed(0)} cases per route (minimum ${
-      criteria.protocol.minCasesPerRoute ?? 1
-    })`,
+      matrix.routes.every(
+        (route) =>
+          (matrix.by_route?.[route]?.total ?? 0) >= (criteria.protocol.minCasesPerRoute ?? 1),
+      ),
+    detail:
+      (matrix?.routes ?? [])
+        .map((route) => `${route} ${matrix.by_route?.[route]?.total ?? 0}`)
+        .join(', ') || 'missing routes',
   },
   {
     name: 'protocol flake rate',
@@ -458,9 +494,9 @@ function benchmarkChecks() {
         errorRate <= limit.maxErrorRate &&
         baselineErrorRate <= limit.maxErrorRate &&
         (gateway.failed ?? 0) === 0,
-      detail: `gateway ${(errorRate * 100).toFixed(2)}%, direct ${(baselineErrorRate * 100).toFixed(
-        2,
-      )}% (limit ${(limit.maxErrorRate * 100).toFixed(2)}%)`,
+      detail: `gateway failures ${gateway.failed ?? 0} (required 0), gateway ${(errorRate * 100).toFixed(2)}%, direct ${(
+        baselineErrorRate * 100
+      ).toFixed(2)}% (limit ${(limit.maxErrorRate * 100).toFixed(2)}%)`,
     });
     rows.push({
       name: `${benchmarkScenarioName(scenario)} p95`,
@@ -678,13 +714,7 @@ function performanceChecks() {
 
 const benchmarkRows = benchmarkChecks();
 const performanceRows = performanceChecks();
-const nativeCounts = benchmarkScenarioCounts(benchmark);
-const nativeCountFailures = (benchmark?.scenarios ?? [])
-  .map((scenario) => scenario.format)
-  .filter((format, index, all) => all.indexOf(format) === index)
-  .filter(
-    (format) => (nativeCounts[format] ?? 0) < (criteria.benchmark.minNativeScenariosPerFormat ?? 1),
-  );
+const coverageGaps = benchmarkGaps(benchmark, matrix, criteria.benchmark);
 const benchmark429 =
   (benchmark?.scenarios ?? []).reduce(
     (sum, scenario) => sum + (scenario.gateway?.error_counts?.http_429 ?? 0),
@@ -694,9 +724,6 @@ const benchmark429 =
     1,
     (benchmark?.scenarios ?? []).reduce((sum, scenario) => sum + (scenario.requests ?? 0), 0),
   );
-const benchmarkCrossShort = (benchmark?.cross ?? []).filter(
-  (entry) => (entry.requests ?? 0) < (criteria.benchmark.minCrossRequests ?? 0),
-);
 const benchmarkInputTokens = (benchmark?.scenarios ?? []).reduce(
   (sum, scenario) => sum + (scenario.gateway?.usage?.prompt_tokens ?? 0),
   0,
@@ -720,27 +747,21 @@ const benchmarkCriteria = [
     detail: `${benchmarkScenarios().length} scenarios`,
   },
   {
-    name: 'benchmark native workloads',
-    passed:
-      benchmarkScenarios().length > 0 &&
-      nativeCountFailures.length === 0 &&
-      Object.keys(nativeCounts).length > 0,
-    detail:
-      nativeCountFailures.length === 0
-        ? Object.entries(nativeCounts)
-            .map(([format, count]) => `${format} ${count}`)
-            .join(', ')
-        : `too few native scenarios: ${nativeCountFailures.join(', ')}`,
+    name: 'benchmark workload coverage',
+    passed: coverageGaps.length === 0,
+    detail: coverageGaps.length
+      ? `missing or invalid samples: ${coverageGaps.join(', ')}`
+      : `${benchmarkScenarios().length} native scenarios and ${benchmark.cross.length} client cells`,
   },
   {
     name: 'benchmark request profile',
     passed:
       (benchmark?.requests ?? 0) >= (criteria.benchmark.minRequests ?? 0) &&
       (benchmark?.concurrency ?? 0) >= 1 &&
-      benchmarkCrossShort.length === 0,
+      (benchmark?.cross_requests ?? 0) >= criteria.benchmark.minCrossRequests,
     detail: `${benchmark?.requests ?? 0} requests at concurrency ${
       benchmark?.concurrency ?? 0
-    }, ${benchmark?.cross_requests ?? 0} cross requests, ${benchmarkCrossShort.length} short cross cells`,
+    }, ${benchmark?.cross_requests ?? 0} requests per client cell`,
   },
   {
     name: 'benchmark 429 rate',
@@ -833,6 +854,9 @@ const allCriteria = [
   ...browserCriteria,
 ];
 const accepted = allCriteria.every((criterion) => criterion.passed);
+for (const row of [...benchmarkRows, ...performanceRows]) {
+  if (!row.passed) failures.push(`${row.name}: ${row.detail}`);
+}
 
 function percentile(values, fraction) {
   if (values.length === 0) return 0;
@@ -927,9 +951,7 @@ const benchmarkCrossCalls = benchmark?.totals?.cross_calls
     );
 const benchmarkGatewayCalls =
   benchmark?.totals?.gateway_calls ?? benchmarkNativeCalls + benchmarkCrossCalls;
-const benchmarkDirectCalls =
-  benchmark?.totals?.direct_calls ??
-  benchmarkScenarios().reduce((sum, scenario) => sum + (scenario.baseline?.succeeded ?? 0), 0);
+const benchmarkDirectCalls = benchmark?.totals?.direct_calls ?? benchmarkNativeCalls;
 const performanceGatewayCalls = (performanceReport?.scenarios ?? []).reduce(
   (sum, scenario) => sum + (scenario.requests ?? 0),
   0,
@@ -939,10 +961,11 @@ const totals = {
   suites: suites.length,
   suite_records: suites.reduce((sum, suite) => sum + suite.records, 0),
   protocol_cases: protocolTotal,
-  protocol_requests: protocolResults.filter((entry) => entry.state !== 'skipped').length,
+  protocol_measured: protocolResults.filter((entry) => entry.state !== 'skipped').length,
   agent_runs: agentRuns.length,
   agent_calls: Object.values(agentTotals).reduce((sum, value) => sum + value.calls, 0),
   benchmark_gateway_calls: benchmarkGatewayCalls,
+  benchmark_native_calls: benchmarkNativeCalls,
   benchmark_direct_calls: benchmarkDirectCalls,
   benchmark_cross_calls: benchmarkCrossCalls,
   benchmark_cross_requests: benchmark?.cross_requests ?? 0,
@@ -1119,6 +1142,9 @@ markdown.push(
 );
 markdown.push(`- result: **${accepted ? 'ACCEPTED' : 'NOT ACCEPTED'}**`);
 markdown.push(`- formats: ${environment.formats.join(', ') || 'none'}`);
+for (const [format, channel] of Object.entries(agents?.channels ?? {})) {
+  markdown.push(`- ${format} upstream: ${channel.provider_id} / ${channel.model}`);
+}
 markdown.push('');
 const wallClock = (() => {
   const seconds = Math.round(totals.wall_clock_ms / 1000);
@@ -1134,21 +1160,15 @@ markdown.push(
         `${totals.suites} required, ${suites.filter((suite) => suite.status === 'passed').length} passed`,
       ],
       ['recorded suite checks', totals.suite_records],
-      ['protocol cases', `${totals.protocol_cases} (${totals.protocol_requests} measured)`],
+      ['protocol checks', `${totals.protocol_cases} (${totals.protocol_measured} evaluated)`],
       [
         'agent runs',
         `${totals.agent_runs} across ${Object.keys(agents?.agents ?? {}).length} CLIs`,
       ],
+      ['gateway calls in reported CLI runs', totals.agent_calls],
       [
-        'gateway calls measured',
-        totals.agent_calls +
-          totals.benchmark_gateway_calls +
-          totals.benchmark_cross_calls +
-          totals.performance_gateway_calls,
-      ],
-      [
-        'benchmark requests',
-        `${totals.benchmark_gateway_calls} native through the gateway, ${totals.benchmark_direct_calls} direct, ${totals.benchmark_cross_calls} cross-format`,
+        'benchmark samples including warm-ups, excluding discarded attempts',
+        `${totals.benchmark_direct_calls} direct, ${totals.benchmark_gateway_calls} through the gateway (${totals.benchmark_native_calls} native and ${totals.benchmark_cross_calls} in the client matrix)`,
       ],
       ['performance requests', `${totals.performance_gateway_calls} through the gateway`],
       [
@@ -1342,6 +1362,11 @@ if (agents) {
           'CLI',
           'status',
           'turns',
+          'generations',
+          'tasks',
+          'linked to an earlier call in this run',
+          'unresolved',
+          'matched client results / proposals',
           'peak input',
           'final input',
           'cumulative input',
@@ -1352,6 +1377,11 @@ if (agents) {
           name,
           run?.status ?? 'missing',
           run?.turns ?? 0,
+          run?.generations ?? 0,
+          run?.tasks ?? 0,
+          run?.linked ?? 0,
+          run?.unresolved ?? 0,
+          `${run?.matched ?? 0}/${run?.proposals ?? 0}`,
           run?.peak_input_tokens ?? 0,
           run?.final_input_tokens ?? 0,
           run?.cumulative_input_tokens ?? 0,

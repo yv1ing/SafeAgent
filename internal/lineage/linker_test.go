@@ -381,3 +381,48 @@ func TestOriginIgnoresNegativeNativeEvidence(t *testing.T) {
 		t.Fatalf("origin=%s, want content", got)
 	}
 }
+
+func TestLongReplayWeightsOnlyTheLastAssistantBlock(t *testing.T) {
+	var history []ItemFact
+	var candidates []CallRecord
+	for i := range 10 {
+		suffix := string(rune('a' + i))
+		history = append(history, message("user", "continue work on segment "+suffix))
+		reply := message("assistant", "finished segment "+suffix)
+		parent := record("call_"+suffix, "task_"+suffix, "turn", "instance", history, []ItemFact{reply})
+		parent.Native.SessionID = "earlier"
+		candidates = append(candidates, parent)
+		history = append(history, reply)
+	}
+	child := record("child", "", "", "", append(history, message("user", "continue with a new segment")), nil)
+	for _, session := range []string{"", "earlier", "resumed"} {
+		child.Native.SessionID = session
+		got := NewScorer(testSecret()).Resolve(ResolveInput{Call: child, Candidates: candidates})
+		if got.ParentCallID != "call_j" || got.Unresolved || got.Origin == OriginExact {
+			t.Fatalf("session %q: parent %q, unresolved %v, origin %s", session, got.ParentCallID, got.Unresolved, got.Origin)
+		}
+		stale := NewScorer(testSecret()).Resolve(ResolveInput{Call: child, Candidates: candidates[:9]})
+		if stale.ParentCallID != "" || !stale.NewTask {
+			t.Fatalf("session %q: attached to stale reply %q", session, stale.ParentCallID)
+		}
+	}
+}
+
+func TestLastAssistantBlockKeepsParallelActionsAndShortReplies(t *testing.T) {
+	items := []ItemFact{
+		message("assistant", "old output"),
+		message("user", "run both"),
+		{Kind: "reasoning", Role: "assistant"},
+		toolCall("a", "lookup", "{}"),
+		toolCall("b", "lookup", "{}"),
+		toolResult("a", "first result"),
+		toolResult("b", "second result"),
+	}
+	if block := lastAssistantBlock(items); len(block) != 3 || block[0].Kind != "reasoning" || block[2].ToolCallID != "b" {
+		t.Fatalf("lost parallel block: %+v", block)
+	}
+	items = append(items, message("assistant", "OK"), message("user", "next"))
+	if block := lastAssistantBlock(items); len(block) != 1 || block[0].Text != "OK" {
+		t.Fatalf("skipped short reply: %+v", block)
+	}
+}

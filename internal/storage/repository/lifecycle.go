@@ -146,7 +146,7 @@ func responseDeletionBatch(batch ledger.Batch) bool {
 }
 
 // CloseIdleTasks ends main tasks whose instances have no running model call and whose last event
-// is older than the idle window. A later reconnection creates a fresh instance for the same task.
+// is older than the idle window. Later calls can refer back to the closed task but cannot reopen it.
 func (store *Store) CloseIdleTasks(ctx context.Context, idle time.Duration) (int64, error) {
 	if idle <= 0 {
 		return 0, nil

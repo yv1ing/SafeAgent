@@ -759,6 +759,10 @@ func compact(value string) string {
 	return value
 }
 
+func messageInputTokens(usage map[string]any) int {
+	return intOf(usage, "input_tokens") + intOf(usage, "cache_read_input_tokens") + intOf(usage, "cache_creation_input_tokens")
+}
+
 func validateJSON(protocol string, body io.Reader, workload ...string) outcome {
 	raw, err := io.ReadAll(io.LimitReader(body, maxBodyBytes))
 	if err != nil {
@@ -788,7 +792,7 @@ func validateJSON(protocol string, body io.Reader, workload ...string) outcome {
 		usage := objectOf(payload["usage"])
 		return outcome{
 			ok: true, empty: textOfMessages(payload) == "",
-			promptTokens: intOf(usage, "input_tokens"), completionTokens: intOf(usage, "output_tokens"),
+			promptTokens: messageInputTokens(usage), completionTokens: intOf(usage, "output_tokens"),
 		}
 	case "gemini":
 		usage := objectOf(payload["usageMetadata"])
@@ -862,13 +866,14 @@ func validateStream(protocol string, body io.Reader, workload ...string) outcome
 			}
 			if stringOf(frame["type"]) == "message_start" {
 				usage := objectOf(objectOf(frame["message"])["usage"])
-				promptTokens = intOf(usage, "input_tokens")
+				promptTokens = messageInputTokens(usage)
 			}
 			if stringOf(frame["type"]) == "message_stop" {
 				sawTerminal = true
 			}
 			if stringOf(frame["type"]) == "message_delta" {
 				usage := objectOf(frame["usage"])
+				promptTokens = max(promptTokens, messageInputTokens(usage))
 				if value := intOf(usage, "output_tokens"); value > 0 {
 					completionTokens = value
 				}
@@ -1276,6 +1281,7 @@ type thresholds struct {
 	driftFloorMS     float64
 	minRequests      int
 	requireCI        bool
+	requirePoint     bool
 	requireUsage     bool
 	requirePaired    bool
 }
@@ -1297,12 +1303,13 @@ func compare(args []string) int {
 	maxErrorDelta := fs.Float64("max-error-delta-pp", 0.5, "allowed error-rate increase in percentage points")
 	maxTokenDelta := fs.Float64("max-token-delta-ratio", 0.15, "allowed relative difference in completion tokens")
 	tokenDeltaMin := fs.Int("token-delta-min-tokens", 5, "absolute completion-token difference always tolerated")
-	ciSlack := fs.Float64("ci-slack-ms", 100, "additional allowance for the upper confidence bound of the p95 difference")
+	ciSlack := fs.Float64("ci-slack-ms", 100, "additional allowance for upper confidence bounds on latency differences")
 	maxUsageMissing := fs.Float64("max-usage-missing-ratio", 0.0, "allowed share of responses without usage")
 	maxDrift := fs.Float64("max-drift-ratio", 0.30, "allowed relative p95 drift between the halves of the baseline")
 	driftFloor := fs.Float64("drift-floor-ms", 10, "absolute p95 drift below which the relative drift is ignored")
 	minRequests := fs.Int("min-requests", 20, "smallest accepted sample size")
-	requireCI := fs.Bool("require-ci", false, "fail when the p95 difference interval does not fit the budget")
+	requireCI := fs.Bool("require-ci", false, "check latency difference intervals against the budget plus sampling slack")
+	requirePoint := fs.Bool("require-point", false, "also enforce the point budget when checking intervals")
 	requireUsage := fs.Bool("require-usage", false, "fail when a response omits usage")
 	requirePaired := fs.Bool("require-paired", false, "fail when the run was not interleaved")
 	hardPerformance := fs.Bool("hard-performance", false, "fail on performance thresholds; without it only the quick checks count")
@@ -1331,7 +1338,7 @@ func compare(args []string) int {
 		minThroughput:    *minThroughput, maxErrorDeltaPct: *maxErrorDelta,
 		maxTokenDelta: *maxTokenDelta, tokenDeltaMin: *tokenDeltaMin, maxUsageMissing: *maxUsageMissing, ciSlack: *ciSlack,
 		maxDriftRatio: *maxDrift, driftFloorMS: *driftFloor, minRequests: *minRequests,
-		requireCI: *requireCI, requireUsage: *requireUsage, requirePaired: *requirePaired,
+		requireCI: *requireCI, requirePoint: *requirePoint, requireUsage: *requireUsage, requirePaired: *requirePaired,
 	}
 	checks := evaluate(baseline, candidate, limit)
 	if *checksPath != "" {
@@ -1378,6 +1385,26 @@ func compare(args []string) int {
 	return status
 }
 
+func (limit thresholds) latencyCheck(name string, rank, delta, budget float64, baseline, candidate []float64) check {
+	result := check{
+		name:   name,
+		pass:   delta <= budget,
+		detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", delta, budget),
+	}
+	if !limit.requireCI {
+		return result
+	}
+	if len(baseline) < 2 || len(candidate) < 2 {
+		return check{name: name, detail: "latency samples are missing"}
+	}
+	upper := differenceIntervalUpper(candidate, baseline, func(sample []float64) float64 {
+		return percentile(sample, rank)
+	})
+	result.pass = (!limit.requirePoint || result.pass) && upper <= budget+limit.ciSlack
+	result.detail = fmt.Sprintf("%+.1f ms point, 90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", delta, upper, budget, limit.ciSlack)
+	return result
+}
+
 func evaluate(baseline, candidate loadReport, limit thresholds) []check {
 	sameScenario := baseline.Protocol == candidate.Protocol &&
 		baseline.Workload == candidate.Workload &&
@@ -1418,64 +1445,14 @@ func evaluate(baseline, candidate loadReport, limit thresholds) []check {
 	})
 
 	allowedP95Overhead := baseline.LatencyMS.P95*(limit.maxP95Ratio-1) + limit.maxP95AddMS
-	p95Delta := candidate.LatencyMS.P95 - baseline.LatencyMS.P95
-	p95Check := check{
-		name: "p95 latency", pass: p95Delta <= allowedP95Overhead,
-		detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", p95Delta, allowedP95Overhead),
-	}
-	if len(baseline.LatencySamplesMS) >= 2 && len(candidate.LatencySamplesMS) >= 2 {
-		if limit.requireCI {
-			upper := differenceIntervalUpper(candidate.LatencySamplesMS, baseline.LatencySamplesMS, func(sample []float64) float64 { return percentile(sample, 95) })
-			p95Check = check{
-				name:   "p95 latency",
-				pass:   upper <= allowedP95Overhead+limit.ciSlack,
-				detail: fmt.Sprintf("%+.1f ms point, 90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", p95Delta, upper, allowedP95Overhead, limit.ciSlack),
-			}
-		}
-	} else if limit.requireCI {
-		p95Check = check{name: "p95 latency", pass: false, detail: "latency samples are missing"}
-	}
-	checks = append(checks, p95Check)
-
 	allowedP99Overhead := baseline.LatencyMS.P99*(limit.maxP99Ratio-1) + limit.maxP99AddMS
-	p99Delta := candidate.LatencyMS.P99 - baseline.LatencyMS.P99
-	p99Check := check{
-		name: "p99 latency", pass: p99Delta <= allowedP99Overhead,
-		detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", p99Delta, allowedP99Overhead),
-	}
-	if len(baseline.LatencySamplesMS) >= 2 && len(candidate.LatencySamplesMS) >= 2 {
-		if limit.requireCI {
-			upper := differenceIntervalUpper(candidate.LatencySamplesMS, baseline.LatencySamplesMS, func(sample []float64) float64 { return percentile(sample, 99) })
-			p99Check = check{
-				name:   "p99 latency",
-				pass:   upper <= allowedP99Overhead+limit.ciSlack,
-				detail: fmt.Sprintf("%+.1f ms point, 90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", p99Delta, upper, allowedP99Overhead, limit.ciSlack),
-			}
-		}
-	} else if limit.requireCI {
-		p99Check = check{name: "p99 latency", pass: false, detail: "latency samples are missing"}
-	}
-	checks = append(checks, p99Check)
-
+	checks = append(checks,
+		limit.latencyCheck("p95 latency", 95, candidate.LatencyMS.P95-baseline.LatencyMS.P95, allowedP95Overhead, baseline.LatencySamplesMS, candidate.LatencySamplesMS),
+		limit.latencyCheck("p99 latency", 99, candidate.LatencyMS.P99-baseline.LatencyMS.P99, allowedP99Overhead, baseline.LatencySamplesMS, candidate.LatencySamplesMS),
+	)
 	if baseline.FirstTokenMS.P95 > 0 && candidate.FirstTokenMS.P95 > 0 {
-		ttftDelta := candidate.FirstTokenMS.P95 - baseline.FirstTokenMS.P95
-		ttftCheck := check{
-			name: "first token", pass: ttftDelta <= limit.maxFirstTokenAdd,
-			detail: fmt.Sprintf("%+.1f ms (limit %+.1f ms)", ttftDelta, limit.maxFirstTokenAdd),
-		}
-		if len(baseline.FirstTokenSamplesMS) >= 2 && len(candidate.FirstTokenSamplesMS) >= 2 {
-			if limit.requireCI {
-				upper := differenceIntervalUpper(candidate.FirstTokenSamplesMS, baseline.FirstTokenSamplesMS, func(sample []float64) float64 { return percentile(sample, 95) })
-				ttftCheck = check{
-					name:   "first token",
-					pass:   upper <= limit.maxFirstTokenAdd+limit.ciSlack,
-					detail: fmt.Sprintf("%+.1f ms point, 90%% upper bound %+.1f ms (limit %+.1f ms + %.1f ms slack)", ttftDelta, upper, limit.maxFirstTokenAdd, limit.ciSlack),
-				}
-			}
-		} else if limit.requireCI {
-			ttftCheck = check{name: "first token", pass: false, detail: "first-token samples are missing"}
-		}
-		checks = append(checks, ttftCheck)
+		delta := candidate.FirstTokenMS.P95 - baseline.FirstTokenMS.P95
+		checks = append(checks, limit.latencyCheck("first token", 95, delta, limit.maxFirstTokenAdd, baseline.FirstTokenSamplesMS, candidate.FirstTokenSamplesMS))
 	} else {
 		checks = append(checks, check{name: "first token", pass: true, detail: "not a streaming scenario"})
 	}

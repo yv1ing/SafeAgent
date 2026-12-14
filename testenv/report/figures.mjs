@@ -93,18 +93,12 @@ function protocolFigure(matrix) {
   const headerHeight = 34;
   const height = top + clients.length * (cellHeight + headerHeight) + 44;
   const body = [];
-  body.push(
-    label(24, 34, 'Protocol matrix: cases passed and p95 latency', { size: 20, weight: 600 }),
-  );
+  body.push(label(24, 34, 'Protocol checks by client and route', { size: 20, weight: 600 }));
   body.push(
     label(
       24,
       58,
-      `${matrix.passed} passed, ${matrix.failed} failed, ${matrix.skipped} skipped; families ${Object.entries(
-        matrix.by_family ?? {},
-      )
-        .map(([family, stats]) => `${family} ${stats.passed}/${stats.total}`)
-        .join(', ')}; color is gateway p95`,
+      `${matrix.passed} passed, ${matrix.failed} failed, ${matrix.skipped} skipped overall. Cells show passes / cases and p95 case duration including retries, excluding skips.`,
       { size: 12, fill: '#57606a' },
     ),
   );
@@ -173,10 +167,7 @@ function protocolFigure(matrix) {
     }
   });
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(
-    path.join(out, 'protocol-matrix.svg'),
-    svg(height === 0 ? 900 : width, height, body.join('\n')),
-  );
+  fs.writeFileSync(path.join(out, 'protocol-matrix.svg'), svg(width, height, body.join('\n')));
 }
 
 function benchmarkFigure(benchmark) {
@@ -197,14 +188,12 @@ function benchmarkFigure(benchmark) {
   );
   const scale = (value) => Math.max(2, (value / maxP95) * chartWidth);
   const body = [];
-  body.push(label(24, 34, 'Benchmark: direct versus gateway p95', { size: 20, weight: 600 }));
+  body.push(label(24, 34, 'Direct and gateway latency at p95', { size: 20, weight: 600 }));
   body.push(
-    label(
-      24,
-      58,
-      `${benchmarkHeader(benchmark)}; ${benchmark.cross?.length ?? 0} cross-format cells`,
-      { size: 12, fill: '#57606a' },
-    ),
+    label(24, 58, `${benchmarkHeader(benchmark)} across ${benchmark.cross?.length ?? 0} cells`, {
+      size: 12,
+      fill: '#57606a',
+    }),
   );
   body.push(`<rect x="${left}" y="74" width="10" height="10" rx="2" fill="#8c959f"/>`);
   body.push(label(left + 16, 83, 'direct', { size: 11, fill: '#57606a' }));
@@ -273,7 +262,7 @@ function agentFigure(agents) {
     label(
       24,
       58,
-      'pass means the scenario ran through the gateway; skip carries a reason in the report',
+      'A pass requires a run through the gateway. The report gives a reason for each skip.',
       { size: 12, fill: '#57606a' },
     ),
   );

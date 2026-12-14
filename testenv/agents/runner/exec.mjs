@@ -187,6 +187,49 @@ function percentile(values, fraction) {
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1)];
 }
 
+export async function sessionEvidence(calls, get = consoleGet) {
+  const generations = calls.filter((call) => call.operation === 'generation');
+  const ids = new Set(generations.map((call) => call.id));
+  const tasks = new Set(generations.map((call) => call.task_id).filter(Boolean));
+  const assigned = new Set();
+  const proposals = new Map();
+  const matched = new Set();
+  let linked = 0;
+  let unresolved = 0;
+  for (const task of tasks) {
+    const detail = await get(`/projects/${project}/tasks/${task}`);
+    for (const assignment of detail.assignments) {
+      if (!ids.has(assignment.call_id)) continue;
+      assigned.add(assignment.call_id);
+      if (assignment.unresolved) unresolved++;
+      else if (ids.has(assignment.parent_call_id)) linked++;
+    }
+    for (const tool of detail.tool_calls) {
+      if (tool.execution === 'client' && ids.has(tool.model_call_id)) proposals.set(tool.id, tool);
+    }
+    for (const result of detail.tool_results) {
+      const tool = proposals.get(result.matched_tool_call_id);
+      if (
+        ids.has(result.model_call_id) &&
+        result.status === 'matched' &&
+        tool?.result_id === result.id &&
+        tool?.tool_call_id === result.tool_call_id
+      ) {
+        matched.add(tool.id);
+      }
+    }
+  }
+  return {
+    generations: ids.size,
+    tasks: tasks.size,
+    assigned: assigned.size,
+    linked,
+    unresolved,
+    proposals: proposals.size,
+    matched: matched.size,
+  };
+}
+
 export function summarizeCalls(calls) {
   const unique = (values) => [...new Set(values.filter(Boolean))];
   const generations = calls.filter((call) => call.operation === 'generation');
@@ -219,6 +262,15 @@ export function summarizeCalls(calls) {
     purposes: unique(calls.map((call) => call.purpose)),
     models: unique(calls.map((call) => call.public_model)),
     upstream_models: unique(calls.map((call) => call.upstream_model)),
+    completed_routes: generations
+      .filter((call) => call.state === 'completed' && call.outcome === 'ok' && call.usage_known)
+      .map(({ id, client_format, public_model, channel_id, upstream_model }) => ({
+        id,
+        client_format,
+        public_model,
+        channel_id,
+        upstream_model,
+      })),
     resolutions: unique(calls.map((call) => call.resolution)),
     sessions: unique(calls.map((call) => call.client_session_id)).length,
     losses: calls.flatMap((call) => call.losses ?? []),
@@ -269,14 +321,6 @@ export async function versionMap() {
     else if (/^codex\s/i.test(value)) versions.codex = version;
     else if (/^agy\s/i.test(value)) versions.agy = version;
     else if (/^pi\s/i.test(value)) versions.pi = version;
-  }
-  for (const [agent, packageName] of Object.entries({
-    claude: '@anthropic-ai/claude-code',
-    codex: '@openai/codex',
-    agy: 'antigravity-cli',
-    pi: '@earendil-works/pi-coding-agent',
-  })) {
-    if (packages[packageName]) versions[agent] = packages[packageName];
   }
   return { versions, packages };
 }

@@ -36,10 +36,10 @@ func (store *Store) CandidateCalls(ctx context.Context, projectID, agentKeyID st
 				FROM call_fingerprints
 				WHERE project_id = ? AND agent_key_id = ? AND created_at < ? AND fingerprint IN (%s)
 				GROUP BY call_id
-				ORDER BY shared DESC, max(created_at) DESC
+				ORDER BY shared DESC, max(created_at) DESC, call_id
 				LIMIT ?
 			) matched ON matched.call_id = c.id
-			ORDER BY matched.shared DESC, c.created_at DESC`, placeholders)
+			ORDER BY matched.shared DESC, c.created_at DESC, c.id`, placeholders)
 		if err := store.DB.NewRaw(query, args...).Scan(ctx, &rows); err != nil {
 			return nil, err
 		}
@@ -48,7 +48,7 @@ func (store *Store) CandidateCalls(ctx context.Context, projectID, agentKeyID st
 		}
 	}
 	if len(rows) < limit {
-		recent, err := store.RecentCalls(ctx, projectID, agentKeyID, before, limit-len(rows))
+		recent, err := store.RecentCalls(ctx, projectID, agentKeyID, before, limit)
 		if err != nil {
 			return nil, err
 		}

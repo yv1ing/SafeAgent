@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -45,10 +44,13 @@ type Recorder struct {
 	rulesHash            string
 	rules                []redact.Rule
 	request              string
-	observed             []string
+	resultParts          map[int][]ledger.Ref
 	observedText         map[string]string
 	labels               map[string]ifc.Label
 	toolResults          []string
+	priorResults         []ledger.ResultMatch
+	resultOverflow       bool
+	valueIndexPartial    bool
 	actionID             string
 	finishEventID        string
 	EndOnFinish          bool
@@ -71,7 +73,7 @@ func NewRecorder(writer Repository, logger *slog.Logger, call *entity.Call, assi
 		taskID: taskID, turnID: turnID, instanceID: instanceID,
 		modelAction: "act_model_" + call.ID, actionID: "act_model_" + call.ID,
 		refs: map[string]ledger.ContentRef{}, objects: map[string]ledger.ContentObject{},
-		observedText: map[string]string{}, labels: map[string]ifc.Label{},
+		resultParts: map[int][]ledger.Ref{}, observedText: map[string]string{}, labels: map[string]ifc.Label{},
 	}
 }
 
@@ -99,10 +101,6 @@ func (recorder *Recorder) InputContent(arguments, target string) []string {
 }
 
 func (recorder *Recorder) CurrentAction() string { return recorder.actionID }
-
-func (recorder *Recorder) ObservedSegments() []string {
-	return append([]string(nil), recorder.observed...)
-}
 
 func (recorder *Recorder) ToolResultContents() []string {
 	return append([]string(nil), recorder.toolResults...)
@@ -280,7 +278,7 @@ func lineagePayload(resolution lineage.Resolution) any {
 	return ledger.LineageResolved{
 		CallID: resolution.CallID, TaskID: resolution.TaskID, TurnID: resolution.TurnID,
 		InstanceID: resolution.InstanceID, ParentInstanceID: resolution.ParentInstanceID,
-		ParentCallID: resolution.ParentCallID, Origin: string(resolution.Origin), Score: resolution.Score,
+		ParentTaskID: resolution.ParentTaskID, ParentCallID: resolution.ParentCallID, Origin: string(resolution.Origin), Score: resolution.Score,
 		Delegation: resolution.Delegation, Duplicate: resolution.Duplicate, Reasons: reasons, RuleVersion: resolution.RuleVersion,
 	}
 }
@@ -326,6 +324,7 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 	eventID := ledger.NewID("evt")
 	for index := offset; index < len(items); index++ {
 		item := items[index]
+		first := len(refs)
 		integrity, confidentiality := labelsForItem(item)
 		label := recorder.LabelFor(item, "client")
 		for partIndex := range item.Parts {
@@ -347,11 +346,13 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 			if content != "" {
 				refs = append(refs, ledger.Ref{Content: content, Role: "observation"})
 				labels = append(labels, ledger.LabelRef{Content: content, Integrity: integrity, Confidentiality: confidentiality})
-				recorder.markObserved(content)
 				recorder.observedText[content] = part.Text
-				if item.Kind == model.ItemToolResult {
-					recorder.markToolResult(content)
-				}
+			}
+		}
+		if item.Kind == model.ItemToolResult || item.Kind == model.ItemServerToolResult {
+			for _, ref := range refs[first:] {
+				recorder.markToolResult(ref.Content)
+				recorder.resultParts[index] = append(recorder.resultParts[index], ledger.Ref{Content: ref.Content, Role: "result_part"})
 			}
 		}
 	}
@@ -378,7 +379,6 @@ func (recorder *Recorder) ObserveSystem(text string) {
 	if content == "" {
 		return
 	}
-	recorder.markObserved(content)
 	recorder.observedText[content] = text
 	ref := ledger.Ref{Content: content, Role: "system"}
 	recorder.append(ledger.Draft{
@@ -420,23 +420,32 @@ func (recorder *Recorder) AssembleTools(tools []model.Tool) {
 	})
 }
 
-func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments, execution, target, sink string, capabilities, inputContent []string) {
+func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments, execution, target, sink string, capabilities []string) {
 	actionID := recorder.toolAction(toolCallID)
-	argumentsHash := ledger.ContentHash([]byte(arguments))
-	argumentsContent := recorder.ContentRef(ledger.NewID("evt"), "tool_arguments", []byte(arguments), "application/json", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
-	inputs := make([]ledger.Ref, 0, len(inputContent))
-	for _, content := range inputContent {
-		inputs = append(inputs, ledger.Ref{Content: content, Role: "tool_input"})
-	}
+	eventID := ledger.NewID("evt")
 	used := recorder.usedSegments(arguments, target)
-	for _, content := range recorder.toolResults {
-		if !containsContent(used, content) {
-			used = append(used, content)
+	inputs := make([]ledger.Ref, 0, len(used)+len(recorder.toolResults))
+	label := ifc.Label{Integrity: ifc.Trusted, Confidentiality: ifc.Private, Provenance: ifc.Provenance{
+		Origin: "tool_arguments", CallID: recorder.call.ID, InstanceID: recorder.instanceID, SourceRefs: used,
+	}}
+	for _, content := range used {
+		inputs = append(inputs, ledger.Ref{Content: content, Role: ledger.RoleTextMatch})
+		if source, ok := recorder.Label(content); ok {
+			label = ifc.Join(label, source)
 		}
 	}
-	sort.Strings(used)
+	for _, content := range recorder.toolResults {
+		if !containsContent(used, content) {
+			inputs = append(inputs, ledger.Ref{Content: content, Role: ledger.RoleToolContext})
+		}
+	}
+	argumentsHash := ledger.ContentHash([]byte(arguments))
+	argumentsContent := recorder.recordLabelled(eventID, "tool_arguments", []byte(arguments), "application/json", label)
+	if argumentsContent != "" {
+		inputs = append(inputs, ledger.Ref{Content: argumentsContent, Role: "tool_arguments"})
+	}
 	recorder.append(ledger.Draft{
-		ID: ledger.NewID("evt"), Kind: ledger.KindToolCallProposed, Boundary: ledger.BoundaryAction,
+		ID: eventID, Kind: ledger.KindToolCallProposed, Boundary: ledger.BoundaryAction,
 		Actor: ledger.ActorModel, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
 		At: time.Now().UTC(), Inputs: inputs, Capture: captureFor(ledger.BoundaryAction),
 		Payload: ledger.ActionProposed{
@@ -444,6 +453,7 @@ func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments, execution,
 			ToolCallID: toolCallID, ToolName: name, ToolKind: kind, ToolExecution: execution,
 			ArgumentsHash: argumentsHash, ArgumentsContent: argumentsContent,
 			Target: target, Sink: sink, InputContent: used, RequiredCapabilities: capabilities,
+			PriorResults: recorder.priorResults, ResultOverflow: recorder.resultOverflow, ValueIndexPartial: recorder.valueIndexPartial,
 			InvocationHash: invocationHash(recorder.call.AgentKeyID, recorder.taskID, name, arguments, target),
 		},
 	})
@@ -451,11 +461,10 @@ func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments, execution,
 
 // ToolResultContent creates the content of an observed tool result. The caller appends the result
 // event to the owning tool call's instance chain, not necessarily this recorder's chain.
-func (recorder *Recorder) ToolResultContent(content string) (string, ledger.ContentRef, ledger.ContentObject, bool) {
+func (recorder *Recorder) ToolResultContent(eventID, content string) (string, ledger.ContentRef, ledger.ContentObject, bool) {
 	if content == "" {
 		return "", ledger.ContentRef{}, ledger.ContentObject{}, false
 	}
-	eventID := ledger.NewID("evt")
 	label := ifc.Label{
 		Integrity: ifc.Untrusted, Confidentiality: ifc.Private,
 		Provenance: ifc.Provenance{Origin: "tool_result", CallID: recorder.call.ID, InstanceID: recorder.instanceID},
@@ -490,7 +499,9 @@ func (recorder *Recorder) AttemptProposed(channelID, channelName, modelID, upstr
 	return actionID
 }
 
-func (recorder *Recorder) AttemptExecuted(actionID string, failureCode string) {
+// AttemptExecuted closes one provider attempt. The attempt number identifies its row explicitly, so
+// a settlement batch and an earlier failover batch can never update each other's record.
+func (recorder *Recorder) AttemptExecuted(actionID string, attempt int, outcome classify.Outcome, failureCode string) {
 	if recorder.sealed {
 		return
 	}
@@ -498,7 +509,10 @@ func (recorder *Recorder) AttemptExecuted(actionID string, failureCode string) {
 		ID: ledger.NewID("evt"), Kind: ledger.KindModelAttempt, Boundary: ledger.BoundaryAction,
 		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID, ActionID: actionID,
 		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
-		Payload: ledger.ActionExecuted{ActionID: actionID, ActionType: ledger.ActionProviderAttempt, CallID: recorder.call.ID, ErrorCode: failureCode},
+		Payload: ledger.ActionExecuted{
+			ActionID: actionID, ActionType: ledger.ActionProviderAttempt, CallID: recorder.call.ID,
+			Attempt: attempt, Outcome: outcome, ErrorCode: failureCode,
+		},
 	})
 }
 
@@ -788,4 +802,25 @@ func (recorder *Recorder) Authorize(actionID, capability, approvalID, invocation
 			InvocationHash: invocationHash, ExecutionCount: 1,
 		},
 	})
+}
+
+// MatchPriorResults is per action, not per response. A parallel sibling must
+// never inherit the previous tool's evidence or review decision.
+func (recorder *Recorder) MatchPriorResults(ctx context.Context, keys []string, partial bool) error {
+	recorder.valueIndexPartial = partial
+	recorder.priorResults, recorder.resultOverflow = nil, false
+	if len(keys) == 0 {
+		return nil
+	}
+	const limit = 8
+	matches, err := recorder.writer.PriorToolResults(ctx, recorder.call.ProjectID, recorder.call.AgentKeyID, recorder.call.ID, keys, recorder.call.CreatedAt, limit+1)
+	if err != nil {
+		return err
+	}
+	if len(matches) > limit {
+		recorder.resultOverflow = true
+		return nil
+	}
+	recorder.priorResults = matches
+	return nil
 }

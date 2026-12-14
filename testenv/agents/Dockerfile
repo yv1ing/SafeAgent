@@ -1,10 +1,10 @@
 FROM node:24-bookworm-slim
 
 ARG NPM_REGISTRY=https://registry.npmjs.org
-ARG CLAUDE_CODE_VERSION=2.1.341
-ARG CODEX_VERSION=0.175.0
-ARG PI_VERSION=1.9.0
-ARG AGY_VERSION=1.5.28
+ARG CLAUDE_CODE_VERSION=2.1.346
+ARG CODEX_VERSION=0.177.4
+ARG PI_VERSION=1.10.0
+ARG AGY_VERSION=1.5.30
 ARG AGY_MANIFEST_BASE=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app
 
 RUN apt-get update \
@@ -28,6 +28,7 @@ RUN set -eux; \
     manifest=$(curl -fsSL "${AGY_MANIFEST_BASE}/manifests/${platform}.json"); \
     test "$(printf '%s' "$manifest" | jq -r .version)" = "${AGY_VERSION}"; \
     curl -fsSL -o /tmp/agy.tar.gz "$(printf '%s' "$manifest" | jq -r .url)"; \
+    printf '%s  /tmp/agy.tar.gz\n' "$(printf '%s' "$manifest" | jq -er .sha512)" | sha512sum -c -; \
     tar -xzf /tmp/agy.tar.gz -C /tmp antigravity; \
     install -m 0755 /tmp/antigravity /usr/local/bin/agy; \
     rm -rf /tmp/agy.tar.gz /tmp/antigravity

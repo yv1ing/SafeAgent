@@ -1,12 +1,10 @@
 package pipeline
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
@@ -169,17 +167,36 @@ func (pipeline *Pipeline) lineageRecord(call entity.Call, taskState string, cont
 	return record
 }
 
-func (pipeline *Pipeline) lineageCandidates(ctx context.Context, projectID, agentKeyID string, items []lineage.ItemFact, before time.Time) ([]lineage.CallRecord, error) {
-	fingerprints := make([]string, 0, len(items))
-	for _, item := range items {
-		if fingerprint := lineage.ItemFingerprint(pipeline.secret, item); fingerprint != "" {
-			fingerprints = append(fingerprints, fingerprint)
+func (state *call) lineageCandidates(child lineage.CallRecord) ([]lineage.CallRecord, error) {
+	pipeline, ctx, parent := state.pipeline, state.ctx, state.parent
+	projectID, agentKeyID := child.ProjectID, child.AgentKeyID
+	// A verified conversation has already been reconstructed. Its predecessor
+	// must survive unrelated traffic and must not compete with replayed IDs.
+	if parent != nil {
+		status := parent.TaskState
+		if status == "" {
+			task, err := pipeline.repository.Task(ctx, projectID, parent.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			status = task.State
 		}
+		return []lineage.CallRecord{pipeline.lineageRecord(*parent, status, nil)}, nil
 	}
-	// The immediate predecessor ranks first; four candidates keep the content read bounded.
-	calls, err := pipeline.repository.CandidateCalls(ctx, projectID, agentKeyID, fingerprints, before, 4)
-	if err != nil {
-		return nil, err
+	calls := state.historyMatches
+	if len(calls) == 0 {
+		fingerprints := make([]string, 0, 64)
+		for index := len(child.RequestItems) - 1; index >= 0 && len(fingerprints) < 64; index-- {
+			item := child.RequestItems[index]
+			if lineage.BlockWeight(item) > 0 || item.ToolCallID != "" {
+				fingerprints = append(fingerprints, lineage.ItemFingerprint(pipeline.secret, item))
+			}
+		}
+		var err error
+		calls, err = pipeline.repository.CandidateCalls(ctx, projectID, agentKeyID, fingerprints, state.started, lineageWindow)
+		if err != nil {
+			return nil, err
+		}
 	}
 	contentIDs := make([]string, 0, len(calls)*2)
 	for _, call := range calls {

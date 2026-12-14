@@ -1,6 +1,6 @@
 # Capability
 
-A capability is one class of authority, not a tool name. The gateway derives the effects an instance may perform from its declared tools, checks the effects a concrete call needs, and mints a signed token for a sensitive invocation. The task authority chain stores both the declaration and the per-call proof. This page describes the token, the constraints, attenuation, consumption and the failure modes. Approvals are described in [security](security.md); the authority chain is in [architecture](architecture.md).
+A capability grants authority for a class of effects. The gateway derives the effects an instance may perform from its declared tools, checks the effects a concrete call needs, and mints a signed token for a sensitive invocation. The task authority chain stores both the declaration and the per-call proof.
 
 ## Effects
 

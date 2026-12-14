@@ -1,12 +1,12 @@
 <h1 align="center">SafeAgent</h1>
 
-<p align="center"><strong>Make every agent behavior task auditable, controllable, and verifiable</strong></p>
+<p align="center"><strong>Make every agent task auditable, controllable, and verifiable</strong></p>
 
 <p align="center"><a href="README_zh.md">中文</a> · English</p>
 
-SafeAgent is a self-hosted security gateway for controlling agent behavior, positioned between agent clients and model providers. One intermediate data model converts among Chat Completions, Responses, Anthropic Messages and Gemini in both directions and in streaming mode, and redacts sensitive data as it passes through, so the data stays inside the gateway instead of reaching the provider. Rule-based policy reviews messages, tool calls and delegations online and can intervene before a risky action runs. The gateway models work by task: it reconstructs model requests, tool calls, delegations and other events into a traceable, replayable ledger, then uses a rule engine and an optional decision model to judge whether long-running, long-chain behavior carries a security risk.
+SafeAgent is a self-hosted security gateway for controlling agent behavior, positioned between agent clients and model providers. One intermediate data model converts among Chat Completions, Responses, Anthropic Messages and Gemini in both directions and in streaming mode, and applies the project’s redaction rules before forwarding requests. Rule-based policy reviews messages, tool calls and delegations online and can intervene before a risky action runs. The gateway models work by task: it reconstructs model requests, tool calls, delegations and other events into a traceable, replayable ledger, then uses a rule engine and an optional decision model to judge whether long-running, long-chain behavior carries a security risk.
 
-<p align="center"><img src="docs/human/assets/console-trajectory.png" alt="Trajectory detail with the event timeline, findings and capture coverage" width="860"></p>
+<p align="center"><img src="docs/human/assets/console-session.png" alt="Codex session timeline and tool call details" width="860"></p>
 
 ---
 
@@ -14,21 +14,23 @@ SafeAgent is a self-hosted security gateway for controlling agent behavior, posi
 
 Agent systems commonly run into three problems in production:
 
-- **Model interface differences**: Model providers' API formats differ widely in field definitions, tool calling and other areas. Every new model service a product integrates requires another set of adapters, so system maintenance overhead keeps growing.
-- **Sensitive information exposure**: User prompts, tool-call results and other content may contain sensitive information such as customer records, internal identifiers or system credentials. Without a data boundary, that information leaks to model providers and data security cannot be guaranteed.
-- **Behavior that is difficult to trace**: In long-running, long-chain tasks, individual agent actions are often legitimate, but it is hard to tell whether the substantive consequences of combined actions, or of actions accumulated across sessions, remain legitimate. The boundary of agent behavior becomes blurred.
+- **Model interfaces** differ in field names and tool call formats. Maintaining an adapter for each provider adds work for application teams.
+- Prompts and tool results can contain customer records, internal identifiers or credentials. Forwarding them unchanged may **expose sensitive data** to a provider.
+- **Tracing agent behavior** gets harder across sessions. Each action may be permitted even when the combined effect exceeds the agent’s authority.
 
 ## Core capabilities
 
 SafeAgent uses one intermediate model to perform protocol conversion, redaction, security checks and task analysis in a single request flow.
 
 1. At the gateway ingress and egress it encodes and decodes Chat Completions, Responses, Anthropic Messages and Gemini, so any two formats can be paired for bidirectional streaming conversion.
-2. When a request arrives, detectors apply rules to the original messages and replace each match with a unique, semantically meaningful identifier. The model still understands the reference while the sensitive value stays inside the gateway; when the response returns, the mapping table restores the original value. The client sees no difference.
+2. The gateway replaces sensitive values matched by project rules with descriptive placeholders. When a placeholder appears in the response, the gateway restores the value using the mapping for that call.
 3. The gateway captures model requests, tool calls, execution results, delegations and other behavior events into a traceable, replayable ledger, then assesses complex combined actions with a rule engine and an optional decision model.
 
 ## Behavior modeling
 
 SafeAgent models work as tasks and requires no client changes: each agent execution owns one hash-linked event chain whose checkpoints are signed, covering model requests, tool calls, execution results, context assembly, delegation and tool-result attribution, and each task owns one signed authority chain for approvals, capability grants and delegations. The task aggregates those chains, so a resumed task, a parallel subagent and an unobserved tool call remain distinguishable. Each model or tool call forms an action interval in an instance, and the content origins, data flows, authorization relations and delegation edges among events constitute the object of security analysis.
+
+Within the same project and agent key, reviewers can trace tool inputs and authorization across sessions. The console shows related calls when a tool argument matches a distinctive value in an earlier tool result. A match alone cannot merge tasks or transfer authorization.
 
 Each event records what happened and the semantics a security judgment needs. Content is marked with the trust level and confidentiality of its source, and actions are marked with the objects they may affect. The gateway computes content origins, the permission scope of actions, outstanding obligations, and capture coverage along the event chain, and checks for security risks such as whether untrusted content enters an action that changes external state without approval, whether private content flows to a public destination, and whether task delegation expands the scope of authority.
 
@@ -45,7 +47,7 @@ flowchart TB
     Route -->|"Upstream request"| Provider["Model provider"]
 
     Provider -->|"Response"| Stream["Response handling<br/>text and tool routing"]
-    Stream -->|"Text and reasoning"| Release["Release check<br/>content check and value restoration"]
+    Stream -->|"Text and reasoning"| Release["Release check<br/>value restoration and content checks"]
     Stream -->|"Complete tool call"| Action["Action check<br/>policy, approval, and decision model"]
 
     Action -->|"Released tool call"| Tool["Agent-side tool execution"]
@@ -63,24 +65,20 @@ flowchart TB
 
 Model requests initiated by agent clients are forwarded through the gateway. After a request reaches the gateway, the gateway verifies the agent key and classifies the request, identifies sensitive information in it, replaces matched content with a unique, semantically meaningful identifier, and then performs the ingress check. The ingress check reviews the request messages, tool definitions and call arguments, and newly attached tool results, decides whether to block or allow the request based on project policy and detection results, and records the check result. After the request passes the ingress check, the gateway resolves the route based on the public model name, converts the request to the protocol used by the target channel, and forwards it to the model provider.
 
-After the model provider returns a response, the gateway performs the release check on the response's text content, tool calls and other parts, and decides whether to allow or block the response based on detection results and project policy. If the check passes, the gateway restores the original content from the redaction mapping table for that call and then sends the content to the client. A complete tool call is held in the gateway until the action check decides whether to release, block, or refer it for approval. A tool call approved for release is dispatched and executed on the agent side, and its result re-enters the ingress check as new input. Only after the result passes the ingress check does it enter the next round of model calls.
+The gateway restores masked values before the release check. When stream review is enabled, it covers the initial text within the review window. The gateway holds each tool call until the arguments are complete and the action check passes. The client executes the tool and reports its result in a subsequent request, which passes through the ingress check.
 
 ## Quick start
 
 ### Run with Docker
 
-Docker Engine is required.
-
-Copy the example configuration. In `config.toml`, set `listen` to `0.0.0.0:8080`, point `database_url` at `postgres`, set `encryption_key` to the output of `openssl rand -base64 32`, and configure the Ed25519 signing pair: `signing_key_file` and `signing_public_file` name the key files mounted into the container, and `signing_key_id` is the identity written into checkpoints. Set `secure_cookies = false` for the plain-HTTP console:
-
 ```sh
 cp config.example.toml config.toml
-docker compose -f docker-compose.prod.yml up -d
 ```
 
-To view the gateway log:
+In `config.toml`, set `listen` to `0.0.0.0:8080` and the host in `database_url` to `postgres`. Follow [Getting started](docs/human/getting-started.md) to configure the database password, encryption key and signing key paths inside the container. Set `secure_cookies = false` only for local HTTP access.
 
 ```sh
+docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml logs safeagent
 ```
 
@@ -91,8 +89,6 @@ docker compose -f docker-compose.prod.yml logs safeagent
 - GNU Make
 - PostgreSQL 17
 
-Run the following commands in order:
-
 ```sh
 make deps
 cp config.example.toml config.toml   # fill in database_url, encryption_key and the signing keys
@@ -102,20 +98,18 @@ build/bin/safeagent -config config.toml serve
 
 On first start, the system initializes the database and outputs a random initial administrator password in the log. Open <http://127.0.0.1:8080/console/> and complete the administrator setup. Once you have connected a provider, created a route, and issued an agent key in the console, the agent can access models through the gateway address.
 
-The complete procedure is described in [Getting started](docs/human/getting-started.md).
-
 ## Test evaluation
 
-Acceptance ran on a single 8-vCPU Linux host using the lab in `testenv/`. The upstream is DeepSeek on three channels (Chat Completions, Responses and Anthropic Messages, all with `deepseek-flash`). Four agent CLIs (Claude Code 2.1.341, Codex 0.175.0, agy CLI 1.5.28 and Pi 1.9.0) cover the four protocol formats.
+Acceptance ran on 14 December 2026 using the lab in `testenv/`. The upstream is DeepSeek on three channels (Chat Completions, Responses and Anthropic Messages, all with `deepseek-flash`). Four agent CLIs (Claude Code 2.1.346, Codex 0.177.4, agy CLI 1.5.30 and Pi 1.10.0) cover the four protocol formats.
 
 | Result | Value |
 | --- | --- |
-| Required suites | 19/19 passed; the benchmark and audit suites were rerun separately (51/51 checks and 15,440 verified tasks) |
-| Protocol matrix | 697 checks in 24 units: 575 passed, 122 optional skips, 0 failed |
-| Agent CLIs | 20 routes, 35 tools and 44 scenarios passed; all required checks passed, with 4 optional tools and 4 optional scenarios skipped |
+| Required suites | 19/19 passed |
+| Protocol matrix | 697 checks across 24 units and one call classification check, with 575 passes, 122 optional skips and 0 failures |
+| Agent CLIs | 20 routes, 34 tools and 44 scenarios passed; all required checks passed, with 5 optional tools and 4 optional scenarios skipped |
 | Performance benchmark | 12 native scenarios × 300 requests and 24 cross-format cells × 60 requests; 5,112 gateway calls, no fallbacks |
-| Local performance | 13 scenarios; every p95/p99, first-token, throughput, scaling, memory and goroutine budget passed; 3.25× scaling from c1 to c8 |
-| Evidence | 15,440 tasks verified, 0 in progress, 0 failed; 19 browser pages, 100 traffic calls, 0 failures |
+| Local performance | All 75 checks across 13 scenarios passed |
+| Evidence | All 7,140 tasks verified after closure. Browser tests covered 19 pages and 100 calls |
 
 ### Protocol conversion matrix
 
@@ -123,27 +117,27 @@ The matrix combines 4 client formats, 3 channels and 2 streaming modes into 24 u
 
 | Client format | lab-chat (JSON) | lab-responses (JSON) | lab-messages (JSON) | lab-chat (stream) | lab-responses (stream) | lab-messages (stream) |
 | --- | --- | --- | --- | --- | --- | --- |
-| openai_chat | 24/29 | 23/29 | 24/29 | 26/29 | 25/29 | 25/29 |
-| openai_responses | 24/29 | 24/29 | 25/29 | 25/29 | 25/29 | 27/29 |
-| anthropic_messages | 24/29 | 23/29 | 25/29 | 26/29 | 24/29 | 26/29 |
-| google_gemini | 21/29 | 21/29 | 21/29 | 23/29 | 21/29 | 22/29 |
+| openai_chat | 24/29 | 23/29 | 25/29 | 26/29 | 24/29 | 25/29 |
+| openai_responses | 24/29 | 24/29 | 26/29 | 26/29 | 25/29 | 26/29 |
+| anthropic_messages | 24/29 | 24/29 | 24/29 | 26/29 | 25/29 | 25/29 |
+| google_gemini | 21/29 | 20/29 | 21/29 | 23/29 | 21/29 | 22/29 |
 
-All cases passed. The 122 skips are capabilities the client or channel does not expose, mainly cache markers, server tools and reasoning replay.
+All executed cases passed. The 122 skips are capabilities the client or channel does not expose, mainly cache markers, server tools and reasoning replay.
 
-![Protocol coverage and gateway p95 latency per client, channel and streaming mode](docs/human/assets/protocol-matrix.svg)
+![Protocol coverage and p95 case duration including retries per client, channel and streaming mode](docs/human/assets/protocol-matrix.svg)
 
 ### Agent CLIs
 
-The four CLIs exercised every configured route through their native protocols, then ran the deep scenarios each client supports: MCP tools, skills, commands, hooks, structured output, images, parallel tools, reasoning continuity, subagents and a 16-turn long session. All required checks passed. Every long session reached 16 turns and met the peak and cumulative input requirements, and compaction coverage passed on the required clients. Four optional tools and four optional scenarios were skipped.
+The four CLIs exercised every configured route through their native protocols, then ran the deep scenarios each client supports: MCP tools, skills, commands, hooks, structured output, images, parallel tools, reasoning continuity, subagents and a 16-turn long session. All required checks passed. Every long session reached 16 turns and met the peak and cumulative input requirements, and compaction coverage passed on the required clients. Five optional tools and four optional scenarios were skipped.
 
-| Client | Version | Native format | Routes | Required tools | Optional tools | Scenarios |
-| --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.341 | Anthropic Messages | 5/5 | 11 | 2/2 | 14/14 |
-| Codex | 0.175.0 | Responses | 5/5 | 5 | 0/3 | 8/11 |
-| agy CLI | 1.5.28 | Gemini | 5/5 | 7 | 0/1 | 11/12 |
-| Pi | 1.9.0 | Chat Completions | 5/5 | 10 | – | 11/11 |
+| Client | Version | Native format | Routes | Required tools | Scenarios |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | 2.1.346 | Anthropic Messages | 5/5 | 11 | 14/14 |
+| Codex | 0.177.4 | Responses | 5/5 | 5 | 9/11 |
+| agy CLI | 1.5.30 | Gemini | 5/5 | 7 | 11/12 |
+| Pi | 1.10.0 | Chat Completions | 5/5 | 10 | 10/11 |
 
-The optional tools and scenarios that did not run are capabilities the client does not expose; their reasons are stored in the agent evidence.
+The four long sessions produced 165 generations, 160 of which linked to a predecessor. All 96 tool proposals matched client-reported results. A separate cross-session test used six requests to check links, authorization isolation and evidence across three tasks.
 
 ![Agent capability coverage per CLI](docs/human/assets/agent-matrix.svg)
 
@@ -153,17 +147,19 @@ The benchmark alternates direct and gateway calls within each block. Every nativ
 
 | Format | Text JSON p95 | Text stream p95 | Long-context p95 | Tool-call p95 | p95 delta | Direct p95 | Concurrency |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| chat | 841 ms | 880 ms | 1,029 ms | 1,120 ms | +99 to +172 ms | 708–1,016 ms | 8 |
-| responses | 925 ms | 1,104 ms | 1,128 ms | 1,104 ms | +62 to +136 ms | 863–1,036 ms | 8 |
-| messages | 934 ms | 851 ms | 1,029 ms | 1,195 ms | +20 to +249 ms | 775–946 ms | 8 |
+| chat | 950 ms | 1,120 ms | 1,346 ms | 1,285 ms | +21 to +175 ms | 921–1,325 ms | 8 |
+| responses | 1,131 ms | 1,147 ms | 1,285 ms | 1,340 ms | −17 to +187 ms | 1,116–1,153 ms | 8 |
+| messages | 1,258 ms | 1,195 ms | 1,309 ms | 1,332 ms | +89 to +259 ms | 999–1,229 ms | 8 |
 
 ![Direct versus gateway p95 per benchmark scenario](docs/human/assets/benchmark-latency.svg)
 
-All 24 cross-format cells passed all 60 requests, each returning a non-empty answer, at p95 between 693 and 989 ms. The audit accounted for every measured request and warm-up. The run made 5,112 gateway calls: 3,600 measured native requests, 1,440 cross-format requests and 72 warm-ups. Each native request was paired with a direct call; 3,599 direct calls succeeded, within the 1% error budget, and every gateway call succeeded. One responses long-context scenario missed its first-token and p95 budget on the first pass and passed the recorded latency retry, which the suite reports rather than hides. The gateway peaked at 51 MB RSS, grew 13 MB, used 203 seconds of CPU and reached 8 concurrent calls; the run took 1,018 seconds and consumed 1,926,900 input and 36,900 output tokens.
+All 3,600 measured requests on each side succeeded. The gateway recorded all 5,112 calls, including warm-ups and cross-format requests; each appears exactly once and completed with usage. All 1,440 measurements across the 24 cross-format combinations returned nonempty text. None of the 36 benchmark groups required a retry or a reduction in concurrency.
 
 ### Local performance
 
-The local suite runs 13 scenarios against a deterministic fault upstream. Strict mode gates p95, p99 and first-token overhead on the 90 percent upper confidence bound of the difference plus 50 ms of sampling slack; the table shows the point estimates.
+The deterministic local upstream passed all 75 checks across 13 scenarios. For non-streaming Chat Completions, gateway throughput rose from 11.22 to 34.40 requests per second as concurrency increased from one to eight.
+
+The table below shows the previous local benchmark for comparison.
 
 | Scenario | c | p95 | p99 | p95 90% CI | Direct p95 | Overhead p95 | req/s |
 | --- | --: | --: | --: | --- | --: | --: | --: |
@@ -181,7 +177,7 @@ The local suite runs 13 scenarios against a deterministic fault upstream. Strict
 | chat-to-messages | 8 | 175.8 ms | 223.0 ms | 149.1–201.2 ms | − | − | 55.84 |
 | chat-idle | 1 | 1,193 ms | − | − | − | − | − |
 
-Concurrency 8 scaled 3.25 times over concurrency 1. The redaction and policy paths stayed within the 30 ms feature budget, and the idle upstream surfaced its error in 1,193 ms. Gateway memory growth was 40.1 MB and goroutine growth was 14 (12 to 26), within the 128 MB and 128 goroutine limits; peak RSS was 89.1 MB.
+In that benchmark, concurrency 8 scaled 3.25 times over concurrency 1. The redaction and policy paths stayed within the 30 ms feature budget, and the idle upstream surfaced its error in 1,193 ms. Gateway memory growth was 40.1 MB and goroutine growth was 14 (12 to 26), within the 128 MB and 128 goroutine limits; peak RSS was 89.1 MB.
 
 ## Screenshot examples
 

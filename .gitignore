@@ -6,6 +6,7 @@
 .env.*
 /signing.pem
 /signing.pub
+/evidence.json
 
 # Build output, caches and coverage
 /build/
@@ -14,6 +15,10 @@
 node_modules/
 *.tsbuildinfo
 *.log
+*.tmp
+*.bak
+*.swp
+*~
 coverage/
 coverage.out
 *.coverprofile

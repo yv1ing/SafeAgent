@@ -13,6 +13,8 @@ export interface ConsoleTaskEdgeView {
   origin: string;
   relation: string;
   rule_version: string;
+  source_event_id?: string;
+  source_task_id?: string;
   src: string;
   task_id: string;
 }

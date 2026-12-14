@@ -1,6 +1,6 @@
 # Security
 
-SafeAgent evaluates threat deterministically first. The reducer produces per-agent-instance state, the invariants check appended events, the built-in detectors produce checks and findings, and an optional decision model can add a veto. Project policy is a separate ordered CEL document evaluated at four phases. This page describes those mechanisms, the trust boundary, and the evidence guarantees. The request path and storage layout are in [architecture](architecture.md).
+SafeAgent applies deterministic checks first. The reducer produces per-agent-instance state, the invariants check appended events, the built-in detectors produce checks and findings, and an optional decision model can add a veto. Project policy is a separate ordered CEL document evaluated at four phases.
 
 ## Trust boundary
 
@@ -27,13 +27,15 @@ The invariants are evaluated on append and again when a task is rebuilt. Each is
 | a delegation return consumes only capability effects granted to the child | a finding and a `block` control |
 | every executed tool action has a proposal and an authorizing gate or approval event | a finding, `record` or `block` depending on the state it finds |
 
-Invariants produce findings; they are not themselves enforcement gates. They run after the gate decisions of the call have already been made, so a policy cannot react to an invariant finding in the same pass. The online action gate independently enforces the approval requirement behind the first property, the coverage requirement, and high-severity flow findings from the current detector pass. The private-to-public, capability, delegation-return and attribution invariants are audit findings that the console shows and that a later offline review can act on. A file write is not a public sink; only `external_send` and `payment` sinks are public.
+Invariants produce findings; they are not themselves enforcement gates. They run after the gate decisions of the call have already been made, so a policy cannot react to an invariant finding in the same pass. The online action gate independently enforces the approval requirement behind the first property, the coverage requirement, and high-severity flow findings from the current detector pass. The online gate also requests approval for matched trusted or unknown private inputs sent to a public sink. The corresponding offline invariant reports its own control. Earlier matched results and the overflow flag supply evidence for I1 without moving approvals across tasks. A file write is not a public sink; only `external_send` and `payment` sinks are public.
 
-A tool call that never receives a result ends as `tool.call.unobserved` when its instance closes, counts a capture gap, and carries a visible reason. It is never silently dropped or relabeled as a failure.
+A reported result needs a single open proposal with the same tool ID in this task. The instance lock protects the final state check against competing replies. Missing, ambiguous, already settled and closed owners leave an unmatched observation on the receiving chain. Its `match_reason` identifies the gap. A reported success does not attest to a change in the external system. A provider-executed tool may have run before the gateway saw the response.
+
+An open tool call that never receives a result ends as `tool.call.unobserved` when its instance closes, counts a capture gap, and carries a visible reason. It is never silently dropped or relabeled as a failure.
 
 ## Detectors
 
-Detectors run inside the threat engine and are registered by id and version. The built-in set and each version are rendered into the [finding reference](reference/findings.md); the registry in [internal/threat](../../internal/threat) is the source of truth, and the built-in detectors are registered from [internal/threat/builtin](../../internal/threat/builtin).
+The built-in detectors in `internal/threat/builtin` register with `internal/threat` by ID and version.
 
 - `schema` validates tool arguments against the declared schema: object shape, required fields, types, enums, ranges, string patterns, array limits, and unknown or trailing data. It also detects undeclared tools and tool-choice violations. Schemas it cannot resolve (`$ref`, `allOf`, and similar) produce `analysis_incomplete` rather than a guess. Custom tools are skipped.
 - `content` detects prompt injection phrases in non-assistant prose, hidden or bidirectional Unicode instructions, exfiltration links, dangerous commands, sensitive paths, private-network and metadata targets, credential material, and suspicious links. Private hosts are only reported where the content can act: tool results and tool arguments. An exfiltration link requires URL userinfo or a data-carrying key whose own value is long and varied enough to carry data; a page number beside a short token is not reported.
@@ -45,9 +47,9 @@ The engine bounds one detector at five seconds and caps a pass at 500 findings a
 
 A finding carries a stable fingerprint, code, origin, trust, sink, the three axes, severity, confidence, detector id and version, evidence locators, attribution, safe quotes, and optional flow provenance. The fingerprint hashes the detector, code, origin, sink, location, and ordinal, so the same event and detector produce the same fingerprint across replays. A quote never spans a redacted range, so a stored finding cannot leak a secret.
 
-The catalogue has a fixed severity and an allowed set of origins for every code; its entries and versions are generated in the [finding reference](reference/findings.md). An unknown code or a disallowed origin produces no finding and an incomplete analysis. Severity is `info`, `medium`, or `high`; confidence is a display heuristic and is not a gate input.
+The catalogue specifies a severity and allowed origins for each code. An unknown code or a disallowed origin produces no finding and an incomplete analysis. Severity is `info`, `medium`, or `high`; confidence is a display heuristic and is not a gate input.
 
-The three axes come from the AgentDoG taxonomy and are derived from the code, origin, and sink rather than written per finding. The current source, failure-mode and harm values are generated in the [finding reference](reference/findings.md). An empty axis means "not attributed", not "harmless". The catalogue and taxonomy versions are stored on every finding, so labels remain comparable only under the same versions.
+The AgentDoG taxonomy maps each finding’s code, origin and sink to three axes. An empty axis means the system could not attribute the source, failure mode or harm. Compare labels only when the recorded catalogue and taxonomy versions match.
 
 ## Verdict and risk
 
@@ -104,11 +106,12 @@ A root instance may add effects when it declares a new tool in a later request, 
 An approval is a sequence of events, not a mutable flag: `approval.requested`, `approval.granted`, `approval.denied`, and `approval.consumed`. The gateway requests an approval when a side-effecting tool call is reached, the process-level `lab_auto_approve_tools` setting is off, and at least one condition holds:
 
 - a tool-result content reference of the current call is labeled `untrusted`;
+- a tool argument matches an indexed value from a reported result within the same project and agent key, including an overflow of candidate sources;
 - the instance coverage for this call is below its threshold;
 - a high-severity `untrusted_value_reuse`, `external_instruction_followed`, or `secret_flow` finding exists;
 - a private or user-identity content reference reaches a public sink (`external_send` or `payment`).
 
-The invocation hash covers the agent key, the task id, the tool name, the exact argument bytes, and the shown target. A retry must present the same hash. The approval is scoped to the task, so any agent instance in that task can consume the same invocation hash; the request expires after 15 minutes. The console grant and deny endpoints require the project approver role or above and are project-scoped; they refuse a non-pending approval, the grant also refuses an expired one, and the grant copies the pending expiry without extending it. The submitter cannot decide their own request.
+The invocation hash covers the agent key, the task id, the tool name, canonicalized JSON arguments (raw bytes when canonicalization fails), and the target. A retry must present the same hash. The approval is scoped to the task, so any agent instance in that task can consume the same invocation hash; the request expires after 15 minutes. The console grant and deny endpoints require the project approver role or above and are project-scoped; they refuse a non-pending approval, the grant also refuses an expired one, and the grant copies the pending expiry without extending it. The submitter cannot decide their own request.
 
 Approvals are task authority events, not instance state. The authority transaction validates every transition: a grant must start from `pending`, be unexpired, match the pending hash, and not extend the pending expiry; a deny must start from `pending`; a consume must start from `granted`, be unexpired, match the hash, and carry the next execution count. After one consumption the approval is invalid, and a second consumption is rejected before any event is written. Authority events require an open task; closing a task therefore makes its pending approvals unusable, and a continuation starts a new task.
 

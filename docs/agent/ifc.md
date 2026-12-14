@@ -1,6 +1,6 @@
 # Information flow
 
-Every boundary use of content carries a label. The label says how much the value can be trusted, how confidential it is, what it was derived from, and which taints it carries. The gateway writes the label when content is observed, the reducer keeps it on the content reference, gates read it before an action, and the flow detector uses its spans to relate an external value to a sink. This page describes the lattice, provenance spans, the stored data, and the failure modes. The request path is in [architecture](architecture.md); detection is in [security](security.md).
+A label records the integrity, confidentiality, origin and taints of a content reference. The gateway assigns it at observation time. The reducer retains it for later gate decisions.
 
 ## Labels
 
@@ -24,9 +24,17 @@ Provenance records where the value came from: an origin label, the content refer
 
 Labels only move upward. The gateway has no operation that lowers one, so a value that entered as untrusted or private stays that way for the life of the task; an approval authorizes one action against a labeled value rather than rewriting its label. This keeps the label a fact about the content rather than a decision that can be revisited.
 
+## Tool proposals and earlier results
+
+The recorder joins the labels of complete observed text parts of at least eight bytes that occur in the current argument or target. Other newly observed tool outputs remain possible control inputs. The context edge lets a reviewer see that distinction even when both paths require approval. The argument itself receives its own content reference on the proposal event.
+
+`lineage.ValueKeys` also looks for repeated values outside the current context. It reads plain text or string values in JSON objects and arrays, ignoring JSON property names. It keeps spans between 16 and 512 bytes with an ASCII letter and either a slash, an at sign or at least four digits. The argument pass ignores spans already in the tool description. Identifiers minted by the gateway itself, such as `act_tool_`, `evt_` and `cnt_` keys, are not indexed: a repeated record key is bookkeeping the gateway wrote, not a value observed on the wire. Each key is a domain-separated HMAC over project, agent key and span. The GIN index on matched tool results holds digests. Equal values are linkable within the scope. The algorithm misses short IDs, numeric fields, paraphrases and transformed values.
+
+The pass examines at most 1 MiB and keeps at most 32 distinct keys per input. A partial scan sets `value_index_partial`. Only already reported results from the same call or results preceding its admission can match. Up to eight source results are retained in the proposal, each with task, action, event and content IDs. More matches set `result_overflow` and omit individual links. Rebuild reads the recorded matches instead of querying today's index. A repeated identifier can also come from a shared default or a user, so a match alone cannot establish provenance or transfer labels between chains.
+
 ## Provenance spans
 
-The gateway sees the request and response boundary, not the model's internal derivation. A per-value graph built here could only say that every later answer was derived from the whole context, which proves nothing about a specific argument; it would turn every call into a finding. The detector therefore establishes provenance only as far as the observation trace allows: `ifc.Spans` extracts the specific substrings of a source that can identify it, such as URLs, hosts, paths, mail addresses and identifiers that mix letters with digits or a separator, never a common word. A later side-effecting tool call is related to the source only when one of those spans appears in its arguments.
+The gateway observes requests and responses. It cannot see how the model derived an argument. `ifc.Spans` extracts distinctive substrings such as URLs, hosts, paths, email addresses and identifiers containing letters and digits or a separator. The flow detector looks for these spans in the arguments of side-effecting calls in the current trace.
 
 The built-in `flow` detector collects user turns and tool output as sources, then requires a specific span of at least twelve characters. It ignores any span the tool declaration itself contains, so a tool calling its own documented endpoint is not reported. A matched span is recorded with its source, sink and confidence, and the finding carries the label origin of the source. When comparison reaches its bound, the detector emits `analysis_incomplete` instead of silently returning a partial result.
 

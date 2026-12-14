@@ -69,6 +69,22 @@ func TestEdgesLinkToolInputsToTheAction(t *testing.T) {
 	}
 }
 
+func TestAttemptResultDistinguishesCancellation(t *testing.T) {
+	cases := []struct {
+		executed ledger.ActionExecuted
+		want     string
+	}{
+		{ledger.ActionExecuted{Outcome: classify.OutcomeCancelled, ErrorCode: "client_cancelled"}, "cancelled"},
+		{ledger.ActionExecuted{ErrorCode: "response_blocked"}, "failed"},
+		{ledger.ActionExecuted{}, "succeeded"},
+	}
+	for _, entry := range cases {
+		if got := projection.AttemptResult(entry.executed); got != entry.want {
+			t.Fatalf("%+v: got %q want %q", entry.executed, got, entry.want)
+		}
+	}
+}
+
 func TestCallIDFallsBackToThePayload(t *testing.T) {
 	input := ledger.Event{
 		ID: "evt_1", InstanceID: "agi_1", Kind: ledger.KindModelCallProposed,

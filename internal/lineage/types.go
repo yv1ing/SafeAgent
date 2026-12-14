@@ -10,7 +10,7 @@ import (
 
 // RuleVersion identifies the deterministic rules that produced a resolution. A projection records
 // it so a later re-read can explain why an assignment changed.
-const RuleVersion = "lineage"
+const RuleVersion = "lineage.v3"
 
 type ID = string
 
@@ -88,6 +88,7 @@ type CallRecord struct {
 	RequestOffset int
 	ResponseItems []ItemFact
 
+	VerifiedParentID   string
 	PreviousResponseID string
 	ResponseID         string
 	HistoryPrefix      string
@@ -120,6 +121,7 @@ type Resolution struct {
 	TurnID     string
 	InstanceID string
 
+	ParentTaskID     string
 	ParentInstanceID string
 	ParentCallID     string
 

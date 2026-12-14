@@ -49,7 +49,7 @@ const allCases = [
   { kind: 'redaction', retry: 2, verifyRedaction: true, category: 'safety' },
   { kind: 'usage_accounting', retry: 2, category: 'billing', family: 'caching' },
   { kind: 'cache_marker', retry: 2, category: 'billing', family: 'caching' },
-  { kind: 'cache_usage', retry: 1, category: 'billing', family: 'caching', optional: true },
+  { kind: 'cache_usage', retry: 2, category: 'billing', family: 'caching', optional: true },
   {
     kind: 'reasoning_replay',
     retry: 2,
@@ -1095,7 +1095,9 @@ function requestFor(client, route, kind, stream) {
               ? messagesBody(route, stream, prompt, { tools: messagesTools })
               : geminiBody(route, stream, prompt, { tools: geminiTools }),
       expect: (value) =>
-        value.toolCalls.some((call) => call.name === 'get_weather' && /Paris/.test(call.arguments)),
+        value.toolCalls.some(
+          (call) => call.id && call.name === 'get_weather' && /Paris/.test(call.arguments),
+        ),
     };
   }
   if (kind === 'tool_choice') {
@@ -1404,7 +1406,9 @@ async function call(client, route, kind, stream) {
     }
   }
   if (!ok) {
-    const optional = definition.optional?.({ error: raw }, response.status);
+    const optional =
+      [400, 422].includes(response.status) &&
+      definition.optional?.({ error: raw }, response.status);
     return {
       okay: false,
       skip: Boolean(optional),

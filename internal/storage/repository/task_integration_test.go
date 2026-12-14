@@ -278,9 +278,9 @@ func TestToolCallLookupFindsTheModelCall(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	call, err := store.CallByToolCall(ctx, project.ID, key.ID, "tool_1")
-	if err != nil || call == nil || call.ID != "call_tool" {
-		t.Fatalf("call=%+v err=%v", call, err)
+	calls, err := store.HistoryCandidates(ctx, project.ID, key.ID, "", []string{"tool_1"}, time.Now(), 8)
+	if err != nil || len(calls) != 1 || calls[0].ID != "call_tool" {
+		t.Fatalf("calls=%+v err=%v", calls, err)
 	}
 	tool, err := store.ToolCallByToolCall(ctx, project.ID, assignment.Task.ID, "tool_1")
 	if err != nil || tool == nil || tool.AgentInstanceID != assignment.Instance.ID {
@@ -762,4 +762,51 @@ func TestTaskApprovalIsConsumedAcrossInstances(t *testing.T) {
 	}); !errors.Is(err, authority.ErrConsumed) {
 		t.Fatalf("a second consumption must be rejected, got %v", err)
 	}
+}
+
+func TestTrajectoryBoundsAndAgentIsolation(t *testing.T) {
+	ctx := context.Background()
+	store, project, key := provision(t, "trajectory-bounds")
+	other, err := store.CreateAgentKey(ctx, project.ID, "second", "different-secret", 0, 0, 0, "agent", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := assign(t, store, project, key, "root").Task.ID
+	foreign := assign(t, store, project, other, "foreign").Task.ID
+	insert := func(from, to string, count int) {
+		t.Helper()
+		edges := make([]entity.Edge, count)
+		for i := range edges {
+			edges[i] = entity.Edge{ProjectID: project.ID, TaskID: to, SourceTaskID: from, From: lineage.NewID("from"), To: lineage.NewID("to"), EventID: lineage.NewID("evt"), Relation: ledger.RelationContinuation, CreatedAt: time.Now().UTC()}
+		}
+		if _, err := store.DB.NewInsert().Model(&edges).Exec(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int, limited bool) {
+		t.Helper()
+		links, truncated, err := store.Trajectory(ctx, project.ID, root)
+		if err != nil || truncated != limited || len(links) != want {
+			t.Fatalf("got %d links, truncated=%v err=%v", len(links), truncated, err)
+		}
+		for _, link := range links {
+			if link.TaskID == foreign || link.SourceTaskID == foreign {
+				t.Fatal("cross-key link returned")
+			}
+		}
+	}
+	insert(root, foreign, 1)
+	insert(foreign, root, 1)
+	check(0, false)
+	last := root
+	for range 12 {
+		next := assign(t, store, project, key, "continued").Task.ID
+		insert(last, next, 1)
+		last = next
+	}
+	check(12, false)
+	insert(last, assign(t, store, project, key, "beyond").Task.ID, 1)
+	check(12, true)
+	insert(root, last, 129)
+	check(128, true)
 }

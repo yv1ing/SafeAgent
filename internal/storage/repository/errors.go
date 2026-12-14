@@ -10,6 +10,10 @@ var ErrVersionConflict = errors.New("record was modified by another session")
 
 var ErrNotFound = errors.New("record not found")
 
+var ErrToolAlreadyClosed = errors.New("the tool action already ended")
+
+var ErrAmbiguousToolCall = errors.New("multiple open tool calls share this id")
+
 var ErrInstanceNotOpen = errors.New("the agent instance is not open")
 
 var ErrInstanceBusy = errors.New("the agent instance still has a running call")

@@ -57,8 +57,13 @@ type call struct {
 	redactedOccurrences int
 	origins             []observation.Locator
 	attempts            int
-	parent              *entity.Call
-	offset              int
+	// attemptAction names the provider attempt still in flight. Settlement closes it in the same
+	// append batch as the call, so an attempt never outlives the call that owns it.
+	attemptAction  string
+	attemptNumber  int
+	parent         *entity.Call
+	historyMatches []entity.Call
+	offset         int
 	// client is the request as the client sent it; findings and fingerprints are taken from it,
 	// never from the redacted copy that goes upstream.
 	client                *model.Request
@@ -208,14 +213,15 @@ func (pipeline *Pipeline) admit(ctx context.Context, input Request, writer Write
 		state.historyExpanded = true
 		state.origins = origins
 	}
-	if parent == nil && classification.Lane.Conversational() {
-		if linked, origins, prefix := pipeline.link(ctx, identity, request); linked != nil {
-			parent, offset = linked, prefix
-			state.origins = origins
-		}
-	}
 	state.parent, state.offset = parent, offset
 	state.historyPrefix = model.HistoryPrefix(pipeline.secret, request.Items)
+	if parent == nil && classification.Lane.Conversational() {
+		if err := state.linkHistory(); err != nil {
+			pipeline.logger.Error("conversation history unavailable", "call", record.ID, "error", err)
+			release()
+			return nil, internal("audit_unavailable", "The call history could not be read.")
+		}
+	}
 	record.HistoryPrefix = state.historyPrefix
 	state.definitionFingerprint = definitionFingerprint(pipeline.secret, request, family)
 	record.DefinitionFingerprint = state.definitionFingerprint
@@ -336,18 +342,21 @@ func (state *call) assign() *model.Error {
 		PreviousResponseID: state.request.PreviousResponseID, HistoryPrefix: state.historyPrefix, Native: state.nativeHints,
 	}
 	resolutionStarted := time.Now()
-	candidates, err := state.pipeline.lineageCandidates(state.ctx, record.ProjectID, record.AgentKeyID, child.RequestItems, state.started)
+	if state.parent != nil {
+		child.VerifiedParentID = state.parent.ID
+	}
+	candidates, err := state.lineageCandidates(child)
 	if err != nil {
 		state.pipeline.logger.Error("lineage candidates could not be read", "call", record.ID, "error", err)
 		return internal("audit_unavailable", "The call could not be attributed.")
 	}
-	recentDefinitions := make([]string, 0, 9)
+	recentDefinitions := make([]string, 0, lineageWindow+1)
 	for _, candidate := range candidates {
 		if candidate.ClientFamily != state.clientFamily || candidate.DefinitionFingerprint == "" {
 			continue
 		}
 		recentDefinitions = append(recentDefinitions, candidate.DefinitionFingerprint)
-		if len(recentDefinitions) == 8 {
+		if len(recentDefinitions) == lineageWindow {
 			break
 		}
 	}

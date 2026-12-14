@@ -11,6 +11,7 @@ import {
   createTaskAnnotation,
   denyApproval,
   getGetTaskQueryKey,
+  getGetTaskTrajectoryQueryKey,
   getListTasksQueryKey,
   grantApproval,
   useGetTask,
@@ -36,6 +37,8 @@ import { interpolate, useLocale } from '../../i18n';
 import { cn } from '../../lib/cn';
 import { formatDate, formatNumber, shortId } from '../../lib/format';
 import { useConsoleMutation } from '../../lib/mutation';
+import { TaskSlice, TaskTrajectory } from './TaskTrajectory';
+import { matchedResults } from './view';
 import {
   approvalDecidable,
   coverageTone,
@@ -88,7 +91,11 @@ export function TaskPage() {
   });
   const close = useConsoleMutation({
     mutationFn: () => closeTask(projectId, taskId),
-    invalidates: [getGetTaskQueryKey(projectId, taskId), getListTasksQueryKey(projectId)],
+    invalidates: [
+      getGetTaskQueryKey(projectId, taskId),
+      getGetTaskTrajectoryQueryKey(projectId, taskId),
+      getListTasksQueryKey(projectId),
+    ],
     success: t.common.saved,
   });
   const annotate = useConsoleMutation({
@@ -213,13 +220,10 @@ function TaskDetailView({
   }, [detail]);
   const unresolved = detail.assignments.filter((assignment) => assignment.unresolved);
   const unmatchedResults = detail.tool_results.filter((result) => result.status !== 'matched');
-  const toolResults = useMemo(() => {
-    const result = new Map<string, (typeof detail.tool_results)[number]>();
-    for (const item of detail.tool_results) {
-      if (item.matched_tool_call_id) result.set(item.matched_tool_call_id, item);
-    }
-    return result;
-  }, [detail.tool_results]);
+  const toolResults = useMemo(() => matchedResults(detail.tool_results), [detail.tool_results]);
+  const partial = detail.events.filter(
+    (event) => event.value_index_partial || event.result_overflow,
+  );
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_25rem]">
@@ -296,6 +300,27 @@ function TaskDetailView({
               </div>
             </div>
           </Card>
+
+          {partial.length > 0 && (
+            <div role="status" className="p-2 text-xs text-warning">
+              {t.task.indexLimit}
+              {partial.map((event) => (
+                <button
+                  type="button"
+                  key={event.id}
+                  className="ml-2 font-mono underline"
+                  onClick={() => onSelect({ kind: 'event', id: event.id })}
+                >
+                  {shortId(event.id)}
+                </button>
+              ))}
+            </div>
+          )}
+          <TaskTrajectory
+            projectId={summary.project_id}
+            taskId={summary.id}
+            onEvent={(id) => onSelect(id ? { kind: 'event', id } : null)}
+          />
 
           <Card>
             <CardHeader
@@ -385,7 +410,14 @@ function TaskDetailView({
                   <li key={result.id} className="flex flex-wrap items-center gap-2 p-3">
                     <Badge tone="warning">tool result</Badge>
                     <span className="font-mono">{result.tool_call_id || '—'}</span>
-                    <span className="text-muted">{result.status}</span>
+                    <button
+                      className="text-accent hover:underline"
+                      type="button"
+                      onClick={() => onSelect({ kind: 'event', id: result.id })}
+                    >
+                      {detail.events.find((event) => event.id === result.id)?.match_reason ||
+                        result.status}
+                    </button>
                     <span className="ml-auto text-faint">
                       {formatDate(result.created_at, locale)}
                     </span>
@@ -910,10 +942,7 @@ function NodeDetail({
     case 'tool': {
       const tool = detail.tool_calls.find((value) => value.id === selection.id);
       if (!tool) return null;
-      const result = detail.tool_results.find(
-        (value) =>
-          value.matched_tool_call_id === tool.id || value.tool_call_id === tool.tool_call_id,
-      );
+      const result = matchedResults(detail.tool_results).get(tool.id);
       const rows = detail.decisions.filter((value) => value.action_id === tool.id);
       return (
         <section className="flex flex-col gap-2">
@@ -964,6 +993,10 @@ function NodeDetail({
           <Row label={t.task.actor} value={event.actor} />
           <Row label={t.task.seq} value={`#${event.seq}`} />
           <Row label={t.task.time} value={formatDate(event.occurred_at, locale)} />
+          {event.match_reason && <Row label={t.task.reason} value={event.match_reason} />}
+          {event.value_index_partial && <p className="text-warning">{t.task.partialIndex}</p>}
+          {event.result_overflow && <p className="text-warning">{t.task.tooManyResults}</p>}
+          <TaskSlice detail={detail} anchor={event.id} backward />
           {administrator && event.payload ? (
             <JsonView summary={event.kind} value={event.payload} />
           ) : null}
@@ -982,6 +1015,7 @@ function NodeDetail({
           <Row label={t.task.transfer} value={finding.transfer} />
           <Row label={t.task.control} value={finding.control} />
           {finding.origin && <Row label={t.task.origin} value={finding.origin} />}
+          {finding.event_id && <TaskSlice detail={detail} anchor={finding.event_id} backward />}
         </section>
       );
     }
@@ -1001,7 +1035,10 @@ function NodeDetail({
     }
     case 'content': {
       return (
-        <ContentDetail detail={detail} contentId={selection.id} canReadContent={canReadContent} />
+        <>
+          <ContentDetail detail={detail} contentId={selection.id} canReadContent={canReadContent} />
+          <TaskSlice detail={detail} anchor={selection.id} backward={false} />
+        </>
       );
     }
     case 'approval': {

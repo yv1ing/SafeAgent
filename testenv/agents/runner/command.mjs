@@ -134,7 +134,9 @@ function runBlock(prefix, command) {
   return [
     `date +%s%3N > ${prefix}.start`,
     `${command} > ${prefix}.jsonl 2> ${prefix}.err`,
-    `echo $? > ${prefix}.status`,
+    'code=$?',
+    `echo "$code" > ${prefix}.status`,
+    'if [ "$code" != 0 ]; then status=$code; fi',
     `date +%s%3N > ${prefix}.end`,
   ];
 }
@@ -147,7 +149,7 @@ export function renderScript({ agent, scenario, model, key, sessionId, container
   const options = scenario.options ?? {};
   const image = Boolean(options.image);
   const turns = scenario.turns ?? [];
-  const lines = ['#!/bin/sh', 'cd "$(dirname "$0")"', 'set +e'];
+  const lines = ['#!/bin/sh', 'cd "$(dirname "$0")"', 'set +e', 'status=0'];
   let session = { mode: turns.length > 1 ? 'new' : 'none', id: sessionId };
   for (let index = 0; index < turns.length; index++) {
     const turn = index + 1;
@@ -190,7 +192,7 @@ export function renderScript({ agent, scenario, model, key, sessionId, container
       lines.push(...runBlock('fork', forkCommand));
     }
   }
-  lines.push('exit 0');
+  lines.push('exit "$status"');
   return `${lines.join('\n')}\n`;
 }
 

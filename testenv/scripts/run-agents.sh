@@ -10,7 +10,6 @@ if ! docker image inspect safeagent-testenv-agents >/dev/null 2>&1; then
   lab_compose --profile agents build claude
 fi
 
-rm -f "$LAB_RUNTIME/gateway.pid"
 agents_config="$LAB_RUNTIME/config-agents.toml"
 cp "$LAB_RUNTIME/config.toml" "$agents_config"
 printf '\nlab_auto_approve_tools = true\n' >> "$agents_config"

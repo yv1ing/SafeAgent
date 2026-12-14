@@ -36,17 +36,12 @@ finish() {
 trap finish EXIT
 
 if [ ! -f "$LAB_RUNTIME/env" ]; then
-  if ! make lab-setup; then
-    suites_status=1
-    exit 1
-  fi
+  make lab-setup || { suites_status=1; exit 1; }
+else
+  # A healthy process can still be running a previous build or schema.
+  SKIP_WEB=0 make lab-restart || { suites_status=1; exit 1; }
 fi
-if ! curl -fsS -m 3 "${SAFEAGENT_BASE_URL:-http://127.0.0.1:8080}/health" >/dev/null 2>&1; then
-  if ! SKIP_WEB=1 "$LAB/scripts/restart-gateway.sh"; then
-    suites_status=1
-    exit 1
-  fi
-fi
+lab_env
 
 run() {
   local name=$1
@@ -89,5 +84,5 @@ run faults make lab-faults || exit 1
 run task make lab-task || exit 1
 run browser make lab-browser || exit 1
 run performance make lab-performance || exit 1
-run benchmark make lab-benchmark || exit 1
+run benchmark make lab-benchmark || suites_status=1
 run audit make lab-audit || exit 1

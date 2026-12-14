@@ -105,7 +105,7 @@ function collectChat(events) {
         const index = call.index ?? 0;
         let target = value.toolCalls[index];
         if (!target) {
-          target = { id: call.id || `chat-${index}`, name: '', arguments: '' };
+          target = { id: call.id, name: '', arguments: '' };
           value.toolCalls[index] = target;
         }
         if (call.id) target.id = call.id;
@@ -275,7 +275,7 @@ function responsesValue(parsed) {
           item.type === 'code_interpreter_call',
       )
       .map((item) => ({
-        id: item.call_id ?? item.id,
+        id: item.type === 'function_call' ? item.call_id : (item.call_id ?? item.id),
         name: item.type === 'function_call' ? item.name : item.type,
         arguments: item.arguments ?? item.input ?? '{}',
       })),

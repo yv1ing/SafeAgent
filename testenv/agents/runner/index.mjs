@@ -188,6 +188,7 @@ function longSessionOf(runs) {
   return {
     status: run.status,
     turns: run.turn_texts?.length ?? 0,
+    ...run.audit.trail,
     peak_input_tokens: run.peak_input_tokens ?? 0,
     final_input_tokens: run.final_input_tokens ?? 0,
     cumulative_input_tokens: run.cumulative_input_tokens ?? 0,
@@ -211,10 +212,13 @@ async function main() {
     if (!keyIDs[agent]) throw new Error(`no key id for ${agent}; rerun make lab-setup`);
   }
 
-  const routeRuns = [];
-  const toolRuns = [];
-  const scenarioRuns = [];
-  for (const agent of selectedAgents) {
+  if (new Set(selectedAgents.map((agent) => keyIDs[agent])).size !== selectedAgents.length)
+    throw new Error('each CLI needs a distinct Agent Key for call attribution');
+
+  async function runAgent(agent) {
+    const routeRuns = [];
+    const toolRuns = [];
+    const scenarioRuns = [];
     const key = keyOf(agent);
     if (!key) throw new Error(`${agentCatalog[agent].keyEnv} is required`);
     const keyID = keyIDs[agent];
@@ -325,7 +329,9 @@ async function main() {
         }
         const scenario = {
           ...base,
-          required: declared?.status === 'optional' ? false : base.required !== false,
+          required:
+            base.required !== false &&
+            (base.name === 'long-session' || declared?.status !== 'optional'),
           verify: { ...(base.verify ?? {}) },
           options: { ...(base.options ?? {}) },
         };
@@ -405,7 +411,19 @@ async function main() {
         });
       }
     }
+    return { routeRuns, toolRuns, scenarioRuns };
   }
+
+  const results = await Promise.allSettled(selectedAgents.map(runAgent));
+  const errors = results.filter((result) => result.status === 'rejected');
+  if (errors.length)
+    throw new AggregateError(
+      errors.map((result) => result.reason),
+      errors.map((result) => result.reason).join('\n'),
+    );
+  const routeRuns = results.flatMap(({ value }) => value.routeRuns);
+  const toolRuns = results.flatMap(({ value }) => value.toolRuns);
+  const scenarioRuns = results.flatMap(({ value }) => value.scenarioRuns);
 
   const summary = {
     route_passed: routeRuns.filter((run) => run.status === 'passed').length,
@@ -478,6 +496,7 @@ async function main() {
 
   const report = {
     suite: 'agents',
+    channels: JSON.parse(fs.readFileSync(path.join(runtime, 'state.json'), 'utf8')).channels,
     started_at: new Date(startedAt).toISOString(),
     duration_ms: Date.now() - startedAt,
     approval_mode: process.env.SAFEAGENT_AGENT_APPROVAL_MODE ?? 'manual',

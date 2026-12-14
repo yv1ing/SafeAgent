@@ -13,7 +13,7 @@ case "${1:-}" in
   browser)
     lab_compose build browser
     status=0
-    lab_compose run --rm browser || status=$?
+    lab_compose run --rm -e LAB_SUITE browser || status=$?
     mkdir -p "$LAB_EVIDENCE"
     cp "$LAB_RUNTIME/screenshots/report.json" "$LAB_EVIDENCE/browser.json" 2>/dev/null || true
     exit "$status"

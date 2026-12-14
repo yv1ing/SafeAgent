@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/lineage"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/observation/adapter"
@@ -55,17 +56,19 @@ func (state *call) recordRequestToolResults() {
 		if item.Kind != model.ItemToolResult && item.Kind != model.ItemServerToolResult {
 			continue
 		}
-		content := ""
-		for _, part := range item.Parts {
-			if part.Text != "" {
-				content += part.Text
-			}
+		// A result can close another instance. Persist its carrier and part
+		// references first so a committed result never points at pending data.
+		state.recorder.Flush(state.ctx)
+		if state.recorder.WriteFailure() != nil {
+			return
 		}
+		content := item.Text()
+		original := state.client.Items[index].Text()
 		if item.Kind == model.ItemServerToolResult {
 			content = serverToolContent(item)
+			original = serverToolContent(state.client.Items[index])
 		}
-		segment, segmentRow, blob, hasContent := state.recorder.ToolResultContent(content)
-		state.recordToolResult(item.CallID, segment, segmentRow, blob, hasContent, item.IsError)
+		state.recordToolResult(item.CallID, content, original, state.recorder.resultParts[index], item.IsError)
 	}
 }
 
@@ -76,25 +79,36 @@ func serverToolContent(item model.Item) string {
 	return ""
 }
 
-func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow ledger.ContentRef, blob ledger.ContentObject, hasContent, isError bool) {
-	if toolCallID == "" {
-		state.recorder.appendUnmatchedResult(toolCallID, resultSegment, isError)
-		return
+func (state *call) recordToolResult(toolCallID, content, original string, parts []ledger.Ref, isError bool) {
+	eventID := ledger.NewID("evt")
+	resultSegment, segmentRow, blob, hasContent := state.recorder.ToolResultContent(eventID, content)
+	outputs := parts
+	if hasContent {
+		outputs = append(outputs, ledger.Ref{Content: resultSegment, Role: "tool_result"})
 	}
 	owner, err := state.pipeline.repository.OpenToolCallByToolCall(state.ctx, state.identity.Project.ID, state.taskID, toolCallID)
-	if err != nil {
-		state.recorder.appendUnmatchedResult(toolCallID, resultSegment, isError)
+	if errors.Is(err, repository.ErrNotFound) || errors.Is(err, repository.ErrAmbiguousToolCall) || toolCallID == "" {
+		reason := "no_open_call"
+		if errors.Is(err, repository.ErrAmbiguousToolCall) {
+			reason = "ambiguous_call_id"
+		}
+		state.recorder.appendUnmatchedResult(eventID, toolCallID, resultSegment, outputs, isError, reason)
 		return
 	}
-	eventID := ledger.NewID("evt")
+	if err != nil {
+		state.recorder.writeFailure = err
+		return
+	}
+	keys, partial := lineage.ValueKeys(state.pipeline.secret, owner.ProjectID, state.identity.AgentKey.ID, original, "")
 	drafts := []ledger.Draft{
 		{
-			ID: eventID, Kind: ledger.KindToolResultObserved, Boundary: ledger.BoundaryAction,
+			ID: eventID, Outputs: outputs, Kind: ledger.KindToolResultObserved, Boundary: ledger.BoundaryAction,
 			Actor: ledger.ActorTool, Principal: state.principal, CallID: state.record.ID,
 			ActionID: owner.ID, At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
 			Payload: ledger.ToolResultObserved{
 				ActionID: owner.ID, ToolCallID: toolCallID, ResultContent: resultSegment,
 				IsError: isError, Matched: true,
+				ValueKeys: keys, ValueIndexPartial: partial,
 			},
 		},
 		{
@@ -108,7 +122,7 @@ func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow
 		},
 	}
 	batch := ledger.Batch{
-		InstanceID: owner.AgentInstanceID, ProjectID: owner.ProjectID, TaskID: owner.TaskID, TurnID: owner.TurnID,
+		IdempotencyKey: eventID, InstanceID: owner.AgentInstanceID, ProjectID: owner.ProjectID, TaskID: owner.TaskID, TurnID: owner.TurnID,
 		Events: drafts,
 	}
 	if hasContent {
@@ -121,18 +135,23 @@ func (state *call) recordToolResult(toolCallID, resultSegment string, segmentRow
 	ctx, cancel := persistenceContext()
 	defer cancel()
 	if _, err := state.pipeline.repository.Append(ctx, batch); err != nil {
+		if errors.Is(err, repository.ErrToolAlreadyClosed) {
+			state.recorder.appendUnmatchedResult(eventID, toolCallID, resultSegment, outputs, isError, "already_settled")
+			return
+		}
 		if errors.Is(err, repository.ErrInstanceNotOpen) {
 			// The owning instance was closed before the result arrived. Keep the result evidence on
 			// the call that carried it; the owner's capture gap was already recorded at its close.
-			// The executed event stays with the owner's chain, where the proposal lives.
-			state.recorder.append(drafts[0])
+			state.recorder.appendUnmatchedResult(eventID, toolCallID, resultSegment, outputs, isError, "owner_closed")
 			state.pipeline.logger.Warn("tool result recorded on the current chain because its owner closed",
 				"call", state.record.ID, "owner", owner.AgentInstanceID)
 			return
 		}
 		state.pipeline.logger.Error("tool result could not be appended to its owner", "call", state.record.ID, "owner", owner.AgentInstanceID, "error", err)
 		state.recorder.writeFailure = err
+		return
 	}
+	delete(state.recorder.refs, resultSegment)
 }
 
 func (state *call) newToolResults() []policy.ToolResult {
@@ -193,13 +212,13 @@ func (state *call) recordRequest(original *model.Request) {
 }
 
 // appendUnmatchedResult records a result that names no known tool call on the current chain.
-func (recorder *Recorder) appendUnmatchedResult(toolCallID, resultSegment string, isError bool) {
+func (recorder *Recorder) appendUnmatchedResult(eventID, toolCallID, resultSegment string, outputs []ledger.Ref, isError bool, reason string) {
 	recorder.append(ledger.Draft{
-		ID: ledger.NewID("evt"), Kind: ledger.KindToolResultObserved, Boundary: ledger.BoundaryAction,
+		ID: eventID, Outputs: outputs, Kind: ledger.KindToolResultObserved, Boundary: ledger.BoundaryAction,
 		Actor: ledger.ActorTool, Principal: recorder.principal, CallID: recorder.call.ID,
 		At: time.Now().UTC(), Capture: captureFor(ledger.BoundaryAction),
 		Payload: ledger.ToolResultObserved{
-			ActionID: "", ToolCallID: toolCallID, ResultContent: resultSegment, IsError: isError, Matched: false,
+			ActionID: "", ToolCallID: toolCallID, ResultContent: resultSegment, IsError: isError, Matched: false, MatchReason: reason,
 		},
 	})
 }

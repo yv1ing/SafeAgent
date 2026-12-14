@@ -10,6 +10,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/service/access"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
+	"github.com/yv1ing/SafeAgent/internal/storage/projection"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/threat"
 )
@@ -188,11 +189,8 @@ func Attempts(events []ledger.Event) []CallAttempt {
 				if !found {
 					continue
 				}
-				attempts[index].Result = "succeeded"
+				attempts[index].Result = projection.AttemptResult(executed)
 				attempts[index].Code = executed.ErrorCode
-				if executed.ErrorCode != "" {
-					attempts[index].Result = "failed"
-				}
 				attempts[index].DurationMillis = executed.DurationMS
 				attempts[index].FirstTokenMillis = executed.FirstTokenMS
 			}

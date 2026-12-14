@@ -171,6 +171,8 @@ export * from './consoleToolCallViewExecution.ts';
 export * from './consoleToolResultView.ts';
 export * from './consoleToolResultViewStatus.ts';
 export * from './consoleTotalsView.ts';
+export * from './consoleTrajectoryLinkView.ts';
+export * from './consoleTrajectoryView.ts';
 export * from './consoleTurnView.ts';
 export * from './consoleTurnViewState.ts';
 export * from './consoleUpdateCatalogModelInput.ts';

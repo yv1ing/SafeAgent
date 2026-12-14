@@ -220,8 +220,25 @@ type ContentRef struct {
 	CreatedAt       time.Time       `json:"created_at"`
 }
 
+type TrajectoryLink struct {
+	SourceTaskID  string
+	TaskID        string
+	SourceEventID string
+	EventID       string
+	SourceID      string
+	TargetID      string
+	Relation      string
+	Origin        string
+	SourceTool    string
+	TargetTool    string
+	Lifecycle     string
+	CreatedAt     time.Time
+}
+
 type Edge struct {
 	bun.BaseModel `bun:"table:lineage_edges,alias:le"`
+	SourceTaskID  string    `json:"source_task_id,omitempty"`
+	SourceEventID string    `json:"source_event_id,omitempty"`
 	ProjectID     string    `bun:",pk" json:"project_id"`
 	TaskID        string    `json:"task_id"`
 	From          string    `bun:"column:from_node,pk" json:"src"`
@@ -295,6 +312,7 @@ type ToolCall struct {
 }
 
 type ToolResult struct {
+	ValueKeys         []string `bun:",array" json:"-"`
 	bun.BaseModel     `bun:"table:tool_results,alias:tr"`
 	ID                string    `bun:",pk" json:"id" required:"true"`
 	ProjectID         string    `json:"project_id"`

@@ -37,13 +37,13 @@ flowchart LR
 - The **gateway** is the data plane. It authenticates and classifies requests, performs reversible redaction, runs checks at ingress, action, and release, resolves routes, and forwards requests using the target channel protocol; streaming responses, tool holding, termination, and cancellation are also handled here. The gateway appends the events of each call to the task ledger.
 - The **console** is the control plane. It maintains providers, channels, models, routes, agent keys, policy, approvals, and members, shows calls, tasks, findings, and risk, and gives every project member a viewer, approver, or administrator role. Policy edits, approval actions, and configuration changes leave an operation record.
 - The **task ledger** is the main part of the evidence plane. It appends one hash-linked chain per agent instance for observations, context changes, model and tool actions, delegation and tool results, and one authority chain per task for approvals, capability grants and delegations. Instance state, the task aggregate, coverage and checkpoints are derived from both chains.
-- The **evidence tools** export execution and authority events, content references, relations, policy version, approvals, and checkpoints from the ledger, then recompute hashes, Merkle roots, and signatures without the gateway database to complete offline verification.
+- The **evidence tools** export task events, content references, relations, policy versions, approvals and checkpoints. Offline verification recomputes event hashes and Merkle roots and checks signatures against a public key.
 
 The gateway, console and ledger writer run in one service process, with PostgreSQL as the only durable store; console assets ship with the binary, which reduces the number of components to operate.
 
 ## Trust boundary
 
-The gateway constitutes the trust boundary. Configuration, policy, the ledger, and the console are managed by the operator. Agents, model services, tool output, and tool descriptions lie outside the boundary and are treated as untrusted data. Caller identity is determined by the authenticated agent key; other request metadata is used only for display and detection and does not establish identity. Projects and agent keys limit what a caller can reach; an agent key's role and trust level are attributes that project policy and the decision model read, and console queries and operations are narrowed by project role: viewers read, approvers decide approvals, and project administrators manage configuration. The global administrator flag remains a superuser.
+The gateway constitutes the trust boundary. Configuration, policy, the ledger, and the console are managed by the operator. Agents, model services, tool output, and tool descriptions lie outside the boundary and are treated as untrusted data. Caller identity is determined by the authenticated agent key; a native session identifier can help establish task continuity and does not establish identity. Projects and agent keys limit what a caller can reach; an agent key's role and trust level are attributes that project policy and the decision model read, and console queries and operations are narrowed by project role: viewers read, approvers decide approvals, and project administrators manage configuration. The global administrator flag remains a superuser.
 
 The gateway derives tasks and agent instances from request content and native identifiers the client already sends; dedicated headers are optional. The inference never crosses a project or an agent key, and a client identifier is only evidence, never identity. Tool descriptions, model output, and tool results may all carry instructions or sensitive content, so they are labeled, checked, and redacted after entering the gateway; being produced by a model or a tool is not a reason to trust them.
 
@@ -80,11 +80,11 @@ sequenceDiagram
 
 ## Data protection
 
-After a request reaches the gateway, detectors identify sensitive data items according to the project's redaction rules and replace matched content with a unique identifier that carries semantic meaning. The model can still understand what the content refers to, while the original value does not leave the gateway boundary. When the response returns, the gateway restores the original content from the mapping table saved for that call, and the client does not observe the replacement. The mapping is scoped to one call and is not shared across calls, so one call's replacement cannot affect another call's restoration.
+The gateway applies project rules to identify sensitive values and replace them with placeholders that indicate the type of content. It restores values in the response using only the mapping for that call.
 
 Redaction changes the text the model sees; the gateway keeps the original values as sensitive data for restoration and audit. Placeholders must remain meaningful to the model, so they reveal the type or role of the content. Policy sees the target value visible to the caller, so a rule never acts on an original value the caller cannot see. The console shows redaction counts, findings, and content-reference metadata; decrypted content is visible only to a project administrator, and an evidence bundle carries decrypted content that must be protected after export.
 
-If sensitive content appears in a position that cannot be rewritten safely, such as a structured field or a fixed position inside tool arguments, the gateway blocks the request instead of forwarding the original value. A redaction failure is treated as a failure, not as a reason to send the original value upstream and restore it later.
+The gateway blocks the request if a matching field cannot be rewritten safely or redaction fails.
 
 ## Protocol conversion
 
@@ -128,6 +128,8 @@ The supply graph is kept separate from the task record: configuration changes ar
 
 SafeAgent models one user goal as a task and one agent execution as an instance. A task runs from its first turn to its close and records observations, context changes, model and tool actions, approvals, delegation and tool results. Events are organized by boundary, and each boundary corresponds to a class of state transfer that needs audit. The console places turns, agent instances, model calls and tool calls on one timeline. If the automatic grouping is wrong, an administrator can merge tasks or move one turn, call or agent instance to another task; the correction changes only what the console shows, while the signed record stays as it was, and the two are displayed together.
 
+Within one project and agent key, a continuation of a closed task starts a new task with a link to the earlier call and an independent authorization scope. The console also shows matches between distinctive values in earlier tool results and later arguments across sessions. A match alone cannot merge tasks or transfer permissions.
+
 | Boundary | Representative events | Security purpose |
 | --- | --- | --- |
 | root | task start and end | define task scope and lifecycle |
@@ -145,8 +147,6 @@ The event chain is hashed in order, each checkpoint signs a Merkle root over an 
 
 ## Operational behavior
 
-The runtime favors continuity for the client and visibility for failures. Failures at different stages are handled differently.
-
 | Situation | Behavior | Design intent |
 | --- | --- | --- |
 | Upstream fails before any content | retry the same target while attempts remain, then switch; the client sees a continuous response | preserve availability while retry is still possible |
@@ -160,7 +160,7 @@ The runtime favors continuity for the client and visibility for failures. Failur
 
 ## Scope
 
-SafeAgent is deployed on infrastructure owned by the operator. Agents access models through a single address, and the task ledger remains in the local environment. The gateway observes only the traffic and state transfers that actually reach it; coverage depends on where recorders are deployed. Tool execution that bypasses the gateway and side effects in the host environment are outside the record; the console shows an unobserved tool call instead of guessing its result.
+SafeAgent is deployed on infrastructure owned by the operator. Agents access models through a single address, and the task ledger remains in the local environment. The gateway observes only the traffic and state transfers that actually reach it; coverage depends on where recorders are deployed. Tool execution that bypasses the gateway and side effects in the host environment are outside the record. When an instance closes, the gateway marks pending tool calls without a reported result as unobserved.
 
 The gateway guarantees that behavior within the boundary is recorded, verifiable, and blockable by project policy. Model output correctness and the occurrence of prompt injection remain outside that guarantee. Endpoint security, sandboxing, and model safety training sit outside the gateway's scope. Before deployment, an operator needs to establish which traffic passes through the gateway, how far the observed lineage evidence reaches, and how much risk the project accepts when coverage is insufficient.
 
@@ -173,5 +173,3 @@ The gateway guarantees that behavior within the boundary is recorded, verifiable
 | Semantic capability | deterministic checks cover known patterns; a model can only add a veto | bounded semantic checks, annotated tasks, confidence calibration | better detection of unknown risk |
 | Scale and operations | single database for storage and query; long tasks are costly | partitioned storage, streaming projection, retention and archiving, SIEM export | support longer tasks and external audit integration |
 | Evaluation | mostly internal acceptance runs, with few cross-system or long-horizon adversarial benchmarks | a reproducible task-level benchmark, adversarial scenarios, published methods and raw results | compare security benefit against overhead |
-
-These directions do not change the basic structure of the data, control, and evidence planes, nor the deterministic-first principle. They fill in observation, policy, semantics, and scale within the existing boundary. SafeAgent does not promise formal safety; it promises that behavior within its boundary is recorded, verifiable, and blockable by policy.

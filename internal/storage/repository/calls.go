@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
@@ -101,40 +102,42 @@ func (store *Store) OpenToolCallByToolCall(ctx context.Context, projectID, taskI
 	if toolCallID == "" {
 		return nil, ErrNotFound
 	}
-	row := new(entity.ToolCall)
-	if err := store.DB.NewSelect().Model(row).
+	var rows []entity.ToolCall
+	if err := store.DB.NewSelect().Model(&rows).
 		Where("project_id = ? AND task_id = ? AND tool_call_id = ?", projectID, taskID, toolCallID).
 		Where("lifecycle IN ('proposed', 'authorized')").
-		Order("created_at DESC").Limit(1).Scan(ctx); err != nil {
-		return nil, missing(err)
+		Limit(2).Scan(ctx); err != nil {
+		return nil, err
 	}
-	return row, nil
-}
-
-func (store *Store) CallByToolCall(ctx context.Context, projectID, agentKeyID, toolCallID string) (*entity.Call, error) {
-	if toolCallID == "" {
+	switch len(rows) {
+	case 0:
 		return nil, ErrNotFound
+	case 1:
+		return &rows[0], nil
+	default:
+		return nil, ErrAmbiguousToolCall
 	}
-	row := new(entity.ToolCall)
-	if err := store.DB.NewRaw(`SELECT tc.* FROM tool_calls tc
-		JOIN model_calls mc ON mc.id = tc.model_call_id
-		WHERE tc.project_id = ? AND mc.agent_key_id = ? AND tc.tool_call_id = ?
-		ORDER BY tc.created_at DESC LIMIT 1`, projectID, agentKeyID, toolCallID).Scan(ctx, row); err != nil {
-		return nil, missing(err)
-	}
-	call := new(entity.Call)
-	if err := store.DB.NewSelect().Model(call).Where("project_id = ? AND id = ?", projectID, row.ModelCallID).Scan(ctx); err != nil {
-		return nil, missing(err)
-	}
-	return call, nil
 }
 
-func (store *Store) CallByConversationHash(ctx context.Context, agentKeyID, hash string) (*entity.Call, error) {
-	call := new(entity.Call)
-	if err := store.DB.NewSelect().Model(call).Where("agent_key_id = ? AND conversation_hash = ?", agentKeyID, hash).Order("created_at DESC").Limit(1).Scan(ctx); err != nil {
-		return nil, missing(err)
+// HistoryCandidates retains competing owners. A repeated transcript or a
+// recycled protocol id must not select the last writer by accident.
+func (store *Store) HistoryCandidates(ctx context.Context, projectID, agentKeyID, prefix string, toolIDs []string, before time.Time, limit int) ([]entity.Call, error) {
+	const selectCalls = `SELECT c.*,t.state AS task_state FROM model_calls c
+        JOIN tasks t ON t.id=c.task_id AND t.project_id=c.project_id
+        WHERE c.project_id=? AND c.agent_key_id=? AND c.created_at<? AND `
+	const order = " ORDER BY c.created_at DESC,c.id LIMIT ?"
+	var calls []entity.Call
+	if prefix != "" {
+		err := store.DB.NewRaw(selectCalls+"c.conversation_hash=?"+order, projectID, agentKeyID, before, prefix, limit).Scan(ctx, &calls)
+		if err != nil || len(calls) > 0 {
+			return calls, err
+		}
 	}
-	return call, nil
+	if len(toolIDs) > 0 {
+		err := store.DB.NewRaw(selectCalls+`c.id IN (SELECT model_call_id FROM tool_calls WHERE project_id=? AND tool_call_id IN (?))`+order, projectID, agentKeyID, before, projectID, bun.In(toolIDs), limit).Scan(ctx, &calls)
+		return calls, err
+	}
+	return calls, nil
 }
 
 // RecentCalls returns the newest calls for one project and key. CandidateCalls uses it as the
@@ -163,10 +166,12 @@ func (store *Store) RecentCalls(ctx context.Context, projectID, agentKeyID strin
 func (store *Store) CallChain(ctx context.Context, callID string) ([]entity.Call, error) {
 	rows := []entity.Call{}
 	if err := store.DB.NewRaw(`WITH RECURSIVE chain AS (
-			SELECT * FROM model_calls WHERE id = ?
+			SELECT id,parent_call_id,project_id,agent_key_id,1 AS depth FROM model_calls WHERE id = ?
 			UNION ALL
-			SELECT c.* FROM model_calls c JOIN chain p ON c.id = p.parent_call_id
-		) SELECT * FROM chain ORDER BY created_at ASC`, callID).Scan(ctx, &rows); err != nil {
+			SELECT c.id,c.parent_call_id,c.project_id,c.agent_key_id,p.depth+1
+			FROM model_calls c JOIN chain p ON c.id = p.parent_call_id
+			AND c.project_id=p.project_id AND c.agent_key_id=p.agent_key_id WHERE p.depth<200
+		) SELECT c.* FROM chain JOIN model_calls c ON c.id=chain.id ORDER BY chain.depth DESC`, callID).Scan(ctx, &rows); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -370,4 +375,16 @@ func (store *Store) ReconcileRunningCalls(ctx context.Context, olderThan time.Ti
 	}
 	affected, err := result.RowsAffected()
 	return affected, err
+}
+
+// PriorToolResults uses the same key boundary as the online lineage resolver.
+// Never substitute a newer row when several sources share the same value.
+func (store *Store) PriorToolResults(ctx context.Context, projectID, agentKeyID, callID string, keys []string, before time.Time, limit int) ([]ledger.ResultMatch, error) {
+	var matches []ledger.ResultMatch
+	err := store.DB.NewRaw(`SELECT r.task_id,r.matched_tool_call_id AS action_id,r.id AS event_id,r.result_content AS content_id
+		FROM tool_results r JOIN tasks t ON t.project_id=r.project_id AND t.id=r.task_id
+		WHERE r.project_id=? AND t.agent_key_id=? AND r.status='matched' AND (r.created_at < ? OR r.model_call_id=?)
+		AND r.result_content<>'' AND r.value_keys && ?::text[]
+		ORDER BY r.created_at DESC,r.id LIMIT ?`, projectID, agentKeyID, before, callID, pgdialect.Array(keys), limit).Scan(ctx, &matches)
+	return matches, err
 }

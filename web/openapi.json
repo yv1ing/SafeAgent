@@ -3857,6 +3857,12 @@
           "rule_version": {
             "type": "string"
           },
+          "source_event_id": {
+            "type": "string"
+          },
+          "source_task_id": {
+            "type": "string"
+          },
           "src": {
             "type": "string"
           },
@@ -3914,6 +3920,9 @@
           "kind": {
             "type": "string"
           },
+          "match_reason": {
+            "type": "string"
+          },
           "occurred_at": {
             "type": "string"
           },
@@ -3930,6 +3939,9 @@
           "principal": {
             "type": "string"
           },
+          "result_overflow": {
+            "type": "boolean"
+          },
           "seq": {
             "type": "integer"
           },
@@ -3938,6 +3950,9 @@
           },
           "turn_id": {
             "type": "string"
+          },
+          "value_index_partial": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -4314,6 +4329,75 @@
           "first_token_p95",
           "duration_p50",
           "duration_p95"
+        ],
+        "type": "object"
+      },
+      "ConsoleTrajectoryLinkView": {
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "lifecycle": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "source_event_id": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "source_task_id": {
+            "type": "string"
+          },
+          "source_tool": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "target_tool": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_task_id",
+          "task_id",
+          "event_id",
+          "source_id",
+          "target_id",
+          "relation",
+          "origin",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ConsoleTrajectoryView": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConsoleTrajectoryLinkView"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated"
         ],
         "type": "object"
       },
@@ -5112,6 +5196,12 @@
             "type": "string"
           },
           "rule_version": {
+            "type": "string"
+          },
+          "source_event_id": {
+            "type": "string"
+          },
+          "source_task_id": {
             "type": "string"
           },
           "src": {
@@ -10595,6 +10685,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConsoleRedactionIndexView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleAPIError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "tasks"
+        ],
+        "x-safeagent-role": "viewer"
+      }
+    },
+    "/console/api/projects/{project_id}/tasks/{task_id}/trajectory": {
+      "get": {
+        "operationId": "getTaskTrajectory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleTrajectoryView"
                 }
               }
             },

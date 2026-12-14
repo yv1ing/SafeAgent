@@ -1,7 +1,5 @@
 # Engineering
 
-This page describes how to build, test, and extend the repository. It assumes the architecture in [architecture](architecture.md) is known. Every command below exists in the `Makefile`; the documentation tests fail when a documented target disappears.
-
 ## Toolchain
 
 - Go 1.27.5
@@ -42,7 +40,7 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | `task_idle_seconds` | 300 | idle window before a main task is closed and its instances are ended, 1 to 86400 seconds |
 | `lab_auto_approve_tools` | `false` | skips the approval requirement; set only by the lab runner |
 
-`openssl rand -base64 32` generates the encryption key. Generate the signing pair with `openssl genpkey -algorithm ED25519 -out signing.pem` and `openssl pkey -in signing.pem -pubout -out signing.pub`, then point `signing_key_file` and `signing_public_file` at those files and set `signing_key_id` to the identifier written into checkpoints. The `keygen` command writes the same pair with owner-only permissions once a loadable configuration is present. Changing or losing the encryption key makes stored credentials and content objects undecryptable; replacing the signing key identity makes new attestations unverifiable against existing ones.
+The build example below generates both keys. Back up the encryption key and signing pair. Losing the encryption key makes stored credentials and content unreadable. A new signing key creates a new signing identity.
 
 ## Commands
 
@@ -54,7 +52,7 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | `make check` | contract freshness, the `request<` hand-written client guard, staticcheck, gofmt, `go vet`, frontend types, and formatting; fails when the contract, the client, or a reference table is stale |
 | `make contract` | render the OpenAPI document into `build/`, regenerate the client, and check the `docs/agent/reference` tables, then fail when any differs from the committed copy |
 | `make staticcheck` | run staticcheck v0.8.2 |
-| `make test` | race tests, console unit tests, agent parser tests, and report formula tests |
+| `make test` | race tests, console unit tests, protocol and agent parsers, agent runner and report tests |
 | `make integration` | repository and pipeline integration tests against `SAFEAGENT_TEST_DATABASE` |
 | `make verify` | `make check` followed by `make test` |
 | `make build` | build `build/bin/safeagent` with the console embedded |
@@ -67,12 +65,12 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | `make lab-setup` | build and start the disposable acceptance lab |
 | `make lab-restart` | rebuild the console and binary, restart the lab gateway |
 | `make lab-agents` | run the four agent CLIs through every configured route, the 16-turn long session, MCP, skills, commands, hooks, structured output, images, parallel tools, reasoning continuity and delegation |
-| `make lab-preflight` | build the agent image when missing and probe every required headless capability into `build/lab/capabilities.json` |
+| `make lab-preflight` | refresh the agent image from the pinned Dockerfile and record the CLI versions and required headless capabilities in `build/lab/capabilities.json` |
 | `make lab-fixtures` | validate the MCP server, skills, commands, hooks, image and long-session fixtures without a gateway |
 | `make lab-showcase` | capture the console example screenshots through the browser service |
 | `make lab-protocol` | live client-by-channel protocol matrix |
 | `make lab-auxiliary` | model listing, token counting, Responses lifecycle, embeddings, and WebSocket checks |
-| `make lab-task` | tool loop, task identity, edges, coverage, and chain checks |
+| `make lab-task` | cross-session links, tool loops, task isolation, projection rebuild, corrections and offline checks |
 | `make lab-control-plane` | provider connect, soft delete and restore, impact, and degraded health |
 | `make lab-observability` | metrics counters and gauges, request ids, security headers, OpenAPI and API 404 handling |
 | `make lab-policy` | request, tool-call, and tool-result enforcement |
@@ -124,7 +122,7 @@ The console is embedded only with the `embedded` build tag. `web/dist` is not co
 
 ## Release
 
-`make release VERSION=<version>` builds `build/release/safeagent_<version>_<os>_<arch>.tar.gz` for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64, embeds the console, and includes LICENSE and NOTICE; it also writes `checksums.txt`. On every `v*` tag, the [release workflow](../../.github/workflows/release.yml) runs `make verify`, `make security` and this target, then attaches the archives to the GitHub release. The binary is static (`CGO_ENABLED=0`), so a release archive needs only PostgreSQL and a `config.toml`.
+`make release VERSION=<version>` builds `build/release/safeagent_<version>_<os>_<arch>.tar.gz` for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64, embeds the console, and includes LICENSE and NOTICE; it also writes `checksums.txt`. On every `v*` tag, the [release workflow](../../.github/workflows/release.yml) runs `make verify`, `make security` and this target, then attaches the archives to the GitHub release. The binary is static (`CGO_ENABLED=0`), so a deployment needs PostgreSQL, `config.toml` and the signing key files specified in that configuration.
 
 ## Contract
 
@@ -142,7 +140,7 @@ The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output w
 | browser | `testenv/browser` | rendered console pages and flows with Playwright |
 | acceptance | `testenv` | real clients, real upstreams, agent CLIs, faults, and benchmarks |
 
-`make test` runs Go tests with the race detector, the console unit tests, the agent output parser tests, and the report formula tests. It needs no database or network. `make integration` requires `SAFEAGENT_TEST_DATABASE` and uses the `integration` build tag; it recreates the public schema, so never point it at data that matters. `make check` runs only static checks and does not execute tests. `make verify` runs both.
+`make test` runs Go tests with the race detector, the console unit tests, and the lab tests for protocol parsing, CLI execution and report calculations. It needs no database or network. `make integration` requires `SAFEAGENT_TEST_DATABASE` and uses the `integration` build tag; it recreates the public schema, so never point it at data that matters. `make check` runs only static checks and does not execute tests. `make verify` runs both.
 
 Unit tests sit beside the package that owns the behavior; run one package with `go test ./internal/pipeline`. Integration tests use the build tag and a real database. Console behavior that must render belongs in the Playwright suite, and end-to-end gateway behavior belongs in the acceptance lab; do not duplicate those layers in unit tests. Cross-package fixtures live in `internal/testkit` and may be imported only from `_test.go` files, which the architecture test enforces.
 
@@ -198,6 +196,10 @@ The [lab manual](../../testenv/README.md) covers the topology and lifecycle, the
 
 `make lab-acceptance` runs `make verify` first, then every suite, then the aggregate report; it keeps the lab on failure and tears it down on success unless `KEEP_LAB=1`. The secrets under `testenv/.env` and `testenv/runtime` are lab-only and never belong in a deployment.
 
+The cross-session path has three test layers. Header-free pipeline tests exercise long transcripts, intervening traffic, conflicting histories and matched versus unrelated arguments. The PostgreSQL integration tests exercise result ownership, lookup time and key boundaries, closed tasks and projection replay. The live task suite requires three tasks, one continuation and one result match, with stable identities from every entry point. The report rejects incomplete or pre-trajectory evidence. Use a fresh disposable schema for this version. No migration of previous schemas is supplied.
+
+For each CLI, `session-tools` and `long-session` read task details through the console API. Each generation needs an assignment. The run must contain a resolved parent link and a client tool result that points back to its proposal, with the same wire ID and a reciprocal result reference. The report shows unresolved assignments and unmatched proposals separately. Inspect those counts even for a passing run.
+
 ## Current status
 
 Implemented:
@@ -206,7 +208,7 @@ Implemented:
 - **Request path.** Four protocol codecs with bidirectional streaming conversion; reversible redaction with per-call restoration and all built-in detectors enabled by default; ingress, action and release gates; the CEL policy and approval model with approver activation; the deterministic detectors and invariants; information-flow labels, taint and provenance in [ifc](ifc.md).
 - **Supply and controls.** The provider supply graph with routing, failover, breakers and quotas.
 - **Task model.** The task and agent lineage engine with a keyed content index, recorded online evidence, duplicate-attempt counts and a read-time correction overlay; redacted task and turn goals.
-- **Console.** The task and agent console with a turn timeline, agent swimlanes, a detail panel and a project-administrator content reference view.
+- **Console.** The task timeline, agent swimlanes, related tasks, input and downstream queries, and administrator-only content bodies.
 - **Delivery.** The acceptance lab and a security scan that blocks a release on symbol-reachable vulnerabilities.
 
 Remaining work:

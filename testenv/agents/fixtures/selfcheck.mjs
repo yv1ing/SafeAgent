@@ -8,6 +8,7 @@ import process from 'node:process';
 import { agentCatalog, agentNames } from '../catalog/index.mjs';
 import { longContextFiles, longTurns, marker } from '../catalog/long.mjs';
 import { scenariosFor } from '../catalog/scenarios.mjs';
+import { agySettings } from '../runner/settings.mjs';
 import { fixtureFiles } from './index.mjs';
 
 const problems = [];
@@ -144,8 +145,9 @@ function validateFiles() {
     'the Agy subagent lacks frontmatter',
   );
   check(
-    JSON.parse(agy['.agy/settings.json']).modelConfig?.compressionThreshold === 0.15,
-    'the Agy settings lack the compression threshold',
+    JSON.parse(agySettings('probe-model')).customModelsConfig?.customModels?.safeagent
+      ?.modelName === 'gemini-api://probe-model',
+    'the agy settings do not select the requested route',
   );
   const pi = fixtureFiles('pi', ['mcp', 'skill'], '/workspace/selfcheck');
   check(pi['skill/SKILL.md']?.includes('SKILL_OK'), 'the Pi skill is empty');

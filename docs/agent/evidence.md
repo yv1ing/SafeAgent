@@ -1,12 +1,12 @@
 # Evidence
 
-The ledger is the authoritative record. Evidence is the offline proof that the record was not rewritten: keyless event hashes link each chain, an Ed25519 checkpoint signs a Merkle root over each append range, and a bundle carries the chains, checkpoints and content a reviewer needs without the database. This page describes the hash material, the checkpoint, the bundle, the verification order and the failure codes. The request path and storage layout are in [architecture](architecture.md); the security guarantees are in [security](security.md).
+Keyless event hashes link each ledger chain. An Ed25519 checkpoint signs the Merkle root of each appended range. An evidence bundle includes the chains, checkpoints and content needed to verify the signed records offline.
 
 ## Event hashes
 
 An event hash is keyless SHA-256. The material is a canonical JSON encoding of the event envelope, prefixed with the domain `SafeAgent/event` and a NUL separator. It covers the event id, task, turn, instance, project, sequence, kind, boundary, actor, principal, call and action anchors, the occurrence time in microseconds, inputs, outputs, checks, capture, payload and previous hash. The material also carries the algorithm and the event schema version, currently `2026.12`.
 
-`ledger.Seal` canonicalizes the payload (sorting object keys, normalizing numbers, removing trailing data) and computes the hash. `ledger.VerifyChain` recomputes every hash from the event bytes, checks that `prev_hash` equals the previous event hash, checks that sequence numbers start at one and are contiguous, and rejects an event whose stored schema version is not the one this build understands. It needs no key, so any reader of an exported bundle can run it.
+`ledger.Seal` canonicalizes the payload (sorting object keys, normalizing numbers, rejecting trailing data) and computes the hash. `ledger.VerifyChain` recomputes every hash from the event bytes, checks that `prev_hash` equals the previous event hash, checks that sequence numbers start at one and are contiguous, and rejects an event whose stored schema version is not the one this build understands. It needs no key, so any reader of an exported bundle can run it.
 
 A keyless hash proves that two readers see the same event bytes. It deliberately does not prove who wrote them; the checkpoint signature over a range of hashes supplies that claim.
 
@@ -112,6 +112,8 @@ The event hash is not a signature and uses no key; it prefixes its material with
 `signing.Load` reads a PEM PKCS#8 private key and its public key, refuses a private file that is group or world readable, and refuses a public key that does not match the private key. The key is loaded at startup and is never derived from the encryption key.
 
 ## Failure modes and limits
+
+- A task bundle covers one task. The signed lineage event records a predecessor task and call when available. A tool proposal can cite an earlier task's result by identifiers. These references attest to the recorded comparison. To check the source independently, verify the source bundle with a trusted key and compare task, action, event and content IDs. A missing source or a partial value index limits the claim. Neither a matching value nor a verified reply establishes an external side effect.
 
 - A bundle with an unknown version, verifier or algorithm is refused rather than partially interpreted.
 - A chain with a missing event, a changed payload, a reordered event or a changed sequence fails the hash or sequence check. A truncated tail is caught when the last checkpoint is marked final and stops short of the chain head; a chain whose last checkpoint is not final is verified against the events it carries.

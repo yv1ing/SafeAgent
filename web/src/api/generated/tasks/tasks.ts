@@ -32,6 +32,7 @@ import type {
   ConsoleTaskDetailView,
   ConsoleTaskEventView,
   ConsoleTaskPage,
+  ConsoleTrajectoryView,
   DenyApprovalParams,
   EvidenceBundle,
   ListTasksParams,
@@ -1655,6 +1656,132 @@ export function useGetTaskRedactions<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
   const queryOptions = getGetTaskRedactionsQueryOptions(projectId, taskId, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getGetTaskTrajectoryUrl = (projectId: string, taskId: string) => {
+  return `/console/api/projects/${projectId}/tasks/${taskId}/trajectory`;
+};
+
+export const getTaskTrajectory = async (
+  projectId: string,
+  taskId: string,
+  options?: Parameters<typeof request>[1],
+): Promise<ConsoleTrajectoryView> => {
+  return request<ConsoleTrajectoryView>(getGetTaskTrajectoryUrl(projectId, taskId), {
+    ...options,
+    method: 'GET',
+  });
+};
+
+export const getGetTaskTrajectoryQueryKey = (projectId: string, taskId: string) => {
+  return [`/console/api/projects/${projectId}/tasks/${taskId}/trajectory`] as const;
+};
+
+export const getGetTaskTrajectoryQueryOptions = <
+  TData = Awaited<ReturnType<typeof getTaskTrajectory>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskTrajectory>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetTaskTrajectoryQueryKey(projectId, taskId);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getTaskTrajectory>>> = ({ signal }) =>
+    getTaskTrajectory(projectId, taskId, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled:
+      projectId !== null && projectId !== undefined && taskId !== null && taskId !== undefined,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getTaskTrajectory>>, TError, TData> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+};
+
+export type GetTaskTrajectoryQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getTaskTrajectory>>
+>;
+export type GetTaskTrajectoryQueryError = ConsoleAPIError;
+
+export function useGetTaskTrajectory<
+  TData = Awaited<ReturnType<typeof getTaskTrajectory>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskTrajectory>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaskTrajectory>>,
+          TError,
+          Awaited<ReturnType<typeof getTaskTrajectory>>
+        >,
+        'initialData'
+      >;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetTaskTrajectory<
+  TData = Awaited<ReturnType<typeof getTaskTrajectory>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskTrajectory>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTaskTrajectory>>,
+          TError,
+          Awaited<ReturnType<typeof getTaskTrajectory>>
+        >,
+        'initialData'
+      >;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetTaskTrajectory<
+  TData = Awaited<ReturnType<typeof getTaskTrajectory>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskTrajectory>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+export function useGetTaskTrajectory<
+  TData = Awaited<ReturnType<typeof getTaskTrajectory>>,
+  TError = ConsoleAPIError,
+>(
+  projectId: string,
+  taskId: string,
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getTaskTrajectory>>, TError, TData>>;
+    request?: SecondParameter<typeof request>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetTaskTrajectoryQueryOptions(projectId, taskId, options);
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
     queryKey: DataTag<QueryKey, TData, TError>;

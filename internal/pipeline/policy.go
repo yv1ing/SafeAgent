@@ -280,7 +280,8 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 		return internal("approval_unavailable", "The approval state is unavailable.")
 	}
 	invocationHash := state.toolInvocationHash(tool)
-	untrusted := state.inputUntrusted(current)
+	prior := len(state.recorder.priorResults) > 0 || state.recorder.resultOverflow
+	untrusted := prior || state.inputUntrusted(current)
 	privatePublic := state.inputPrivateToPublic(current, tool)
 	coverage := current.CoverageForCall(state.record.ID)+1e-9 < state.assignment.Task.CoverageThreshold
 	findingCode := ""
@@ -306,8 +307,12 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 		state.approvalExecution = approval.ExecutionCount
 		return nil
 	}
-	code, reason := "untrusted_to_external_send", "untrusted tool output reached this action"
+	code, reason := "untrusted_to_external_send", "untrusted tool output was in the action context"
 	switch {
+	case state.recorder.resultOverflow:
+		code, reason = threat.CodeUntrustedValueReuse, "the arguments match too many earlier tool results to list individual sources"
+	case prior:
+		code, reason = threat.CodeUntrustedValueReuse, "the arguments match a distinctive value from earlier tool output"
 	case !untrusted && findingCode != "":
 		code, reason = findingCode, "a high-severity flow finding reached this action"
 	case !untrusted && privatePublic:
@@ -318,9 +323,6 @@ func (state *call) enforceToolInvariants(tool observation.ToolCall) *model.Error
 	return state.requireApproval(current, invocationHash, code, reason, checksFromFindings(state.findings))
 }
 
-// inputUntrusted reports whether a tool result this call already recorded reached the action gate.
-// System instructions and user text are context; external tool output is the untrusted influence the
-// approval rule is about.
 // inputPrivateToPublic reports whether a tool call would carry private or identity content into a
 // public sink. The invariant judges the same relation offline; this is the online equivalent for a
 // call that has not been released yet.
@@ -341,9 +343,7 @@ func (state *call) inputPrivateToPublic(current *security.State, tool observatio
 	return false
 }
 
-// inputUntrusted reports whether untrusted content can reach this action. It reads the labels the
-// recorder wrote at ingress, so a tool result observed in this call and in an earlier turn of the same
-// task is judged the same way.
+// inputUntrusted checks tool results newly observed in this request.
 func (state *call) inputUntrusted(current *security.State) bool {
 	for _, id := range state.recorder.ToolResultContents() {
 		if label, found := state.recorder.Label(id); found && label.Integrity == ifc.Untrusted {

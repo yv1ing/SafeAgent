@@ -1009,7 +1009,16 @@ async function tasks() {
     });
   await shot('56-tasks');
   await goto(`/projects/${labProjectId}/tasks/${summary.id}`);
-  await page.waitForTimeout(400);
+  await expectText('Related tasks and tool results');
+  const trajectory = await api(`/projects/${labProjectId}/tasks/${summary.id}/trajectory`);
+  if (trajectory.items.some((link) => link.relation === 'prior_result_match'))
+    await expectText('Result matches argument');
+  if (trajectory.items.some((link) => link.relation === 'continuation'))
+    await expectText('Task continuation');
+  if (!trajectory.items.length)
+    await expectText(
+      'No related tasks or earlier tool results were found in the retained records.',
+    );
   requireValue(
     (await bodyText()).toLowerCase().includes('coverage'),
     'the task page has no coverage section',
@@ -1151,20 +1160,22 @@ async function mobileCheck() {
 }
 
 async function closeAnOpenTask() {
-  const pageData = await api(`/projects/${labProjectId}/tasks?limit=100`);
+  const pageData = await api(`/projects/${labProjectId}/tasks?state=open&limit=100`);
   const open = (pageData.items ?? []).find(
-    (entry) => entry.state === 'open' && (entry.event_count ?? 0) > 0,
+    (entry) => entry.state === 'open' && entry.call_count > 0,
   );
   if (!open) {
+    if (process.env.LAB_SUITE === 'browser')
+      throw new Error('no open task available for the close check');
     console.log('task close: no open task is available');
     return;
   }
   await goto(`/projects/${labProjectId}/tasks/${open.id}`);
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: L.closeTask, exact: true }).click();
+  await confirmDialog(L.closeTask);
   const closed = await waitForApi(
     () => api(`/projects/${labProjectId}/tasks/${open.id}`),
-    (detail) => detail.state?.open === false,
+    (detail) => detail.summary?.state === 'ended',
     'the task to close',
   );
   requireValue(closed.summary?.state !== 'open', 'the task is still open');

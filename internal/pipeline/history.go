@@ -28,79 +28,36 @@ func (pipeline *Pipeline) conversation(ctx context.Context, callID string) ([]ad
 	if len(chain) == 0 {
 		return nil, false, repository.ErrNotFound
 	}
-	ids := make([]string, len(chain))
-	projectID := chain[0].ProjectID
-	for index, call := range chain {
-		ids[index] = call.ID
+	if chain[0].ParentCallID != "" || len(chain) > adapter.MaximumHistoryDepth {
+		return nil, true, nil
 	}
-	events, err := pipeline.repository.EventsOfCalls(ctx, projectID, ids)
+	ids := make([]string, 0, 2*len(chain))
+	for _, call := range chain {
+		ids = append(ids, call.RequestContent)
+		if call.ResponseContent != "" {
+			ids = append(ids, call.ResponseContent)
+		}
+	}
+	contents, err := pipeline.repository.ContentTexts(ctx, chain[0].ProjectID, ids)
 	if err != nil {
 		return nil, false, err
 	}
-	exchanges := map[string]storedExchange{}
-	for index := range events {
-		event := &events[index]
-		switch event.Kind {
-		case ledger.KindModelCallProposed:
-			proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
-			if err != nil || proposed.ActionType != ledger.ActionModel || proposed.RequestContent == "" {
-				continue
-			}
-			payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, proposed.RequestContent)
-			if err != nil {
-				continue
-			}
-			request := new(model.Request)
-			if err := json.Unmarshal(payload, request); err != nil {
-				continue
-			}
-			exchange := exchanges[event.CallID]
-			exchange.Request = request
-			exchanges[event.CallID] = exchange
-		case ledger.KindModelCallExecuted:
-			executed, err := ledger.DecodePayload[ledger.ActionExecuted](event)
-			if err != nil || executed.ActionType != ledger.ActionModel || executed.ResponseContent == "" {
-				continue
-			}
-			payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, executed.ResponseContent)
-			if err != nil {
-				continue
-			}
-			response := new(model.Response)
-			if err := json.Unmarshal(payload, response); err != nil {
-				continue
-			}
-			exchange := exchanges[event.CallID]
-			exchange.Response = response
-			exchanges[event.CallID] = exchange
-		}
-	}
-	truncated := chain[0].ParentCallID != ""
 	entries := make([]adapter.Ancestor, 0, len(chain))
 	for _, call := range chain {
-		exchange, found := exchanges[call.ID]
-		if !found || exchange.Request == nil {
+		entry := adapter.Ancestor{Found: true, CallID: call.ID}
+		if json.Unmarshal(contents[call.RequestContent], &entry.Request) != nil {
 			return nil, false, repository.ErrNotFound
 		}
-		entries = append(entries, adapter.Ancestor{Found: true, CallID: call.ID, Request: *exchange.Request, Response: exchange.Response})
+		if call.ResponseContent != "" {
+			entry.Response = new(model.Response)
+			if json.Unmarshal(contents[call.ResponseContent], entry.Response) != nil {
+				return nil, false, repository.ErrNotFound
+			}
+		}
+		entries = append(entries, entry)
 	}
-	entries, trimmed := adapter.TrimAncestors(entries)
-	return entries, truncated || trimmed, nil
-}
-
-func (pipeline *Pipeline) historyOf(ctx context.Context, callID string) ([]model.Item, []observation.Locator, bool, error) {
-	entries, truncated, err := pipeline.conversation(ctx, callID)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	if truncated {
-		return nil, nil, true, nil
-	}
-	history, origins, missing := adapter.AncestorItems(entries)
-	if missing {
-		return nil, nil, true, nil
-	}
-	return history, origins, false, nil
+	entries, truncated := adapter.TrimAncestors(entries)
+	return entries, truncated, nil
 }
 
 func (pipeline *Pipeline) attachHistory(ctx context.Context, agentKeyID string, request *model.Request) (*entity.Call, int, []observation.Locator, *model.Error) {
@@ -111,13 +68,17 @@ func (pipeline *Pipeline) attachHistory(ctx context.Context, agentKeyID string, 
 		}
 		return nil, 0, nil, internal("store_failure", "The previous response could not be loaded.")
 	}
-	history, origins, truncated, err := pipeline.historyOf(ctx, parent.ID)
+	entries, truncated, err := pipeline.conversation(ctx, parent.ID)
 	if err != nil || truncated {
 		if errors.Is(err, repository.ErrNotFound) || truncated {
 			return nil, 0, nil, failure("invalid_request", model.ClassInvalid, "previous_response_not_found", "Part of the previous conversation is unavailable.", 404)
 		}
 		pipeline.logger.Error("previous response could not be read", "error", err)
 		return nil, 0, nil, internal("store_failure", "The previous response could not be loaded.")
+	}
+	history, origins, missing := adapter.AncestorItems(entries)
+	if missing || len(entries) == 0 {
+		return nil, 0, nil, failure("invalid_request", model.ClassInvalid, "previous_response_not_found", "The previous conversation is incomplete.", 404)
 	}
 	offset := len(history)
 	if !model.RepeatsPrefix(request.Items, history) {
@@ -126,74 +87,51 @@ func (pipeline *Pipeline) attachHistory(ctx context.Context, agentKeyID string, 
 	for index := range request.Items {
 		request.Items[index].Ordinal = index
 	}
-	if settings, ok := pipeline.parentSettings(ctx, parent.ID); ok {
-		if len(request.Tools) == 0 {
-			request.Tools = settings.Tools
-		}
-		if len(request.System) == 0 {
-			request.System = append([]model.Item(nil), settings.System...)
-		}
+	settings := entries[len(entries)-1].Request
+	if len(request.Tools) == 0 {
+		request.Tools = settings.Tools
+	}
+	if len(request.System) == 0 {
+		request.System = settings.System
 	}
 	return parent, offset, origins, nil
 }
 
-func (pipeline *Pipeline) parentSettings(ctx context.Context, callID string) (*model.Request, bool) {
-	call, err := pipeline.repository.CallChain(ctx, callID)
-	if err != nil || len(call) == 0 {
-		return nil, false
+const lineageWindow = 8
+
+func (state *call) linkHistory() error {
+	var toolIDs []string
+	items := state.request.Items
+	for index := len(items) - 1; index >= 0 && len(toolIDs) < 64; index-- {
+		item := items[index]
+		if item.Kind != model.ItemToolResult && item.Kind != model.ItemServerToolResult {
+			break
+		}
+		if item.CallID != "" {
+			toolIDs = append(toolIDs, item.CallID)
+		}
 	}
-	events, err := pipeline.repository.EventsOfCalls(ctx, call[0].ProjectID, []string{callID})
+	matches, err := state.pipeline.repository.HistoryCandidates(state.ctx, state.identity.Project.ID, state.identity.AgentKey.ID, state.historyPrefix, toolIDs, state.started, lineageWindow)
 	if err != nil {
-		return nil, false
+		return err
 	}
-	for index := len(events) - 1; index >= 0; index-- {
-		event := &events[index]
-		if event.Kind != ledger.KindModelCallProposed {
-			continue
-		}
-		proposed, err := ledger.DecodePayload[ledger.ActionProposed](event)
-		if err != nil || proposed.RequestContent == "" {
-			continue
-		}
-		payload, _, err := pipeline.repository.ContentText(ctx, event.ProjectID, proposed.RequestContent)
-		if err != nil {
-			continue
-		}
-		request := new(model.Request)
-		if err := json.Unmarshal(payload, request); err != nil {
-			continue
-		}
-		return request, true
+	state.historyMatches = matches
+	if len(matches) != 1 {
+		return nil
 	}
-	return nil, false
-}
-
-func (pipeline *Pipeline) link(ctx context.Context, identity *Identity, request *model.Request) (*entity.Call, []observation.Locator, int) {
-	if id := latestToolResult(request); id != "" {
-		if found, err := pipeline.repository.CallByToolCall(ctx, identity.Project.ID, identity.AgentKey.ID, id); err == nil {
-			if history, origins, truncated, err := pipeline.historyOf(ctx, found.ID); err == nil && !truncated && model.RepeatsPrefix(request.Items, history) {
-				return found, origins, len(history)
-			}
-		}
+	parent := &matches[0]
+	entries, truncated, err := state.pipeline.conversation(state.ctx, parent.ID)
+	if errors.Is(err, repository.ErrNotFound) || truncated {
+		return nil
 	}
-	if prefix := model.HistoryPrefix(pipeline.secret, request.Items); prefix != "" {
-		if found, err := pipeline.repository.CallByConversationHash(ctx, identity.AgentKey.ID, prefix); err == nil {
-			if history, origins, truncated, err := pipeline.historyOf(ctx, found.ID); err == nil && !truncated && model.RepeatsPrefix(request.Items, history) {
-				return found, origins, len(history)
-			}
-		}
+	if err != nil {
+		return err
 	}
-	return nil, nil, 0
-}
-
-func latestToolResult(request *model.Request) string {
-	for index := len(request.Items) - 1; index >= 0; index-- {
-		item := &request.Items[index]
-		if item.Kind == model.ItemToolResult && item.CallID != "" {
-			return item.CallID
-		}
+	history, origins, missing := adapter.AncestorItems(entries)
+	if !missing && model.RepeatsPrefix(items, history) {
+		state.parent, state.origins, state.offset = parent, origins, len(history)
 	}
-	return ""
+	return nil
 }
 
 func (pipeline *Pipeline) storedExchange(ctx context.Context, identity *Identity, call *entity.Call) (*storedExchange, error) {

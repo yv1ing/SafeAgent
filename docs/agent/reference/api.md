@@ -90,6 +90,7 @@
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/events` | `getTaskEvents` | tasks |
 | POST | `/console/api/projects/{project_id}/tasks/{task_id}/rebuild` | `rebuildTask` | tasks |
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/redactions` | `getTaskRedactions` | tasks |
+| GET | `/console/api/projects/{project_id}/tasks/{task_id}/trajectory` | `getTaskTrajectory` | tasks |
 | GET | `/console/api/projects/{project_id}/tasks/{task_id}/why/{event_id}` | `getTaskWhy` | tasks |
 | GET | `/console/api/providers` | `listProviders` | providers |
 | POST | `/console/api/providers` | `createProvider` | providers |

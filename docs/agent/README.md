@@ -1,12 +1,14 @@
 # SafeAgent code guide
 
-This directory is the implementation guide for SafeAgent. It is written for engineers and coding agents who will change the repository, and it assumes no prior context. Product-level documentation lives in [docs/human](../human); this guide describes the code in the working tree.
+This guide covers the implementation. [docs/human](../human) describes the product and its architecture.
 
 ## Project positioning
 
-SafeAgent is a self-hosted security gateway for agent behavior. It sits between agent clients and model providers and exposes one endpoint for four model APIs: Chat Completions, Responses, Anthropic Messages, and Gemini. A request is decoded into one canonical wire model, redacted, checked at the ingress, routed to a provider channel, and encoded in that channel's protocol. The response is checked again, the original values are restored, and only then does it reach the client. A complete tool call is held in the gateway until the action gate releases it, blocks it, or refers it for approval.
+SafeAgent is a self-hosted security gateway for agent behavior. It sits between agent clients and model providers and supports four model APIs: Chat Completions, Responses, Anthropic Messages, and Gemini. A request is decoded into one canonical wire model, redacted, checked at the ingress, routed to a provider channel, and encoded in that channel's protocol. The gateway restores masked values before the release check. Streaming review covers the configured preview window. A complete tool call is held in the gateway until the action gate releases it, blocks it, or refers it for approval.
 
 The gateway also derives the **task** and **agent** structure from the traffic itself. It does not require a client header, an SDK, or a harness. A task is one user goal. A turn is one user input. An agent instance is one execution: the main agent of a task, one subagent per delegation, or an auxiliary call. Each agent instance owns one hash-linked event chain backed by signed checkpoints, and each task owns one authority chain over approvals, capability grants and delegations. The console reads the same record: calls, tool calls, findings, states, and verdicts are derived views.
+
+For an investigation begin with a concrete action or result. The console exposes task-local input and downstream slices plus a bounded trajectory across recorded tasks. A repeated value can prompt review but cannot assign a task, transfer approval or certify that a tool ran. All links come from existing protocol traffic within one project and agent key. The gateway has no access to the client filesystem, local tool runtime or subsequent external jobs.
 
 The gateway and console are written in Go. PostgreSQL 17 is the only durable store, and a single process owns a database at a time. The console is a React application that is compiled into the server binary with the `embedded` build tag.
 
@@ -16,9 +18,9 @@ SafeAgent provides a visible, verifiable record of what crossed which boundary, 
 
 A gateway observes individual requests and responses. That view cannot explain why an agent acted on turn 700, whether compaction removed a constraint, or whether one subagent closed another agent's tool call. These questions concern **state transfers** across the working context, tool results, delegated agents, memory, the environment, and the inference server.
 
-SafeAgent therefore treats one delegated goal as a task and one agent execution as an instance. A call is an interval within an instance, and a state transfer is the atomic audit event. The event log is authoritative; tasks, turns, instances, calls, tools, decisions, findings, edges and verdicts are projections rebuilt from it.
+SafeAgent therefore treats one user goal as a task and one agent execution as an instance. A call is an interval within an instance, and a state transfer is the atomic audit event. The event log is authoritative; tasks, turns, instances, calls, tools, decisions, findings, edges and verdicts are projections rebuilt from it.
 
-The same record serves three consumers. The online pipeline reads state to make gate decisions and appends the decisions it made. The console reads the record to explain what happened and to manage the configuration that shapes future decisions. The evidence commands read the record to prove, without the database, that a task and its instance chains were not modified after they were written.
+The online pipeline reads the current state and appends its decisions. The console displays the recorded events. Reviewers can verify an exported bundle offline against a trusted public key.
 
 ## System map
 

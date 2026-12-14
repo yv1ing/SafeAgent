@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	control "github.com/yv1ing/SafeAgent/internal/service/control"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
@@ -120,5 +121,18 @@ func TestProjectViewWithSummaryCapsQuotaAtFull(t *testing.T) {
 	})
 	if view.QuotaUsagePercent != 100 {
 		t.Fatalf("quota usage must cap at 100: %d", view.QuotaUsagePercent)
+	}
+}
+
+func TestTrajectoryFlagsAreVisibleWithoutPrivateEventPayloads(t *testing.T) {
+	result := ledger.Event{Kind: ledger.KindToolResultObserved, Payload: json.RawMessage(`{"value_keys":["private-digest"],"match_reason":"ambiguous_call_id","value_index_partial":true}`)}
+	view := taskEventView(result, false)
+	if view.MatchReason != "ambiguous_call_id" || !view.ValueIndexPartial || view.Payload != nil {
+		t.Fatal(view)
+	}
+	proposal := ledger.Event{Kind: ledger.KindToolCallProposed, Payload: json.RawMessage(`{"result_overflow":true,"value_index_partial":true}`)}
+	view = taskEventView(proposal, false)
+	if !view.ResultOverflow || !view.ValueIndexPartial || view.Payload != nil {
+		t.Fatal(view)
 	}
 }

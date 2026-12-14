@@ -194,17 +194,20 @@ func saveFindings(ctx context.Context, tx bun.Tx, projectID string, events []led
 }
 
 func saveEdges(ctx context.Context, tx bun.Tx, edges []ledger.Edge) error {
+	if len(edges) == 0 {
+		return nil
+	}
+	rows := make([]entity.Edge, 0, len(edges))
 	for _, edge := range edges {
-		row := &entity.Edge{
+		rows = append(rows, entity.Edge{
 			ProjectID: edge.ProjectID, TaskID: edge.TaskID, From: edge.From, To: edge.To,
+			SourceTaskID: edge.SourceTaskID, SourceEventID: edge.SourceEventID,
 			Relation: edge.Relation, Origin: edge.Origin, EventID: edge.EventID,
 			Confidence: edge.Confidence, RuleVersion: edge.RuleVersion, CreatedAt: edge.CreatedAt,
-		}
-		if _, err := tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
-			return err
-		}
+		})
 	}
-	return nil
+	_, err := tx.NewInsert().Model(&rows).On("CONFLICT DO NOTHING").Exec(ctx)
+	return err
 }
 
 func updateInstance(ctx context.Context, tx bun.Tx, instance *entity.AgentInstance, current *state.State) error {

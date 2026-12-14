@@ -37,12 +37,12 @@ type ResolveInput struct {
 // Resolve assigns the call to a task, turn and agent instance. It never invents a parent: when no
 // candidate wins clearly, the call becomes an unresolved new task with its candidates retained.
 func (scorer Scorer) Resolve(input ResolveInput) Resolution {
-	scorer.applyDefaults()
+	scorer = scorer.applyDefaults()
 	call := input.Call
 	candidates := make([]Candidate, 0, len(input.Candidates))
 	seen := map[string]bool{}
 	for _, parent := range input.Candidates {
-		if parent.CallID == "" || parent.CallID == call.CallID || seen[parent.CallID] {
+		if parent.ProjectID != call.ProjectID || parent.AgentKeyID != call.AgentKeyID || parent.CallID == "" || parent.CallID == call.CallID || seen[parent.CallID] {
 			continue
 		}
 		seen[parent.CallID] = true
@@ -56,18 +56,19 @@ func (scorer Scorer) Resolve(input ResolveInput) Resolution {
 		})
 	}
 	sort.SliceStable(candidates, func(left, right int) bool { return candidates[left].Score > candidates[right].Score })
-	if len(candidates) > scorer.MaxCandidates {
-		candidates = candidates[:scorer.MaxCandidates]
-	}
 	for index := range candidates {
-		next := 1.0
+		next := 0.0
 		if index+1 < len(candidates) {
 			next = candidates[index+1].Score
 		}
 		candidates[index].Lead = candidates[index].Score - next
 	}
 
-	if len(candidates) == 0 || !scorer.accepts(candidates) {
+	accepted := scorer.accepts(candidates)
+	if len(candidates) > scorer.MaxCandidates {
+		candidates = candidates[:scorer.MaxCandidates]
+	}
+	if !accepted {
 		resolution := Resolution{
 			CallID:  call.CallID,
 			NewTask: true, NewTurn: true, NewInstance: true,
@@ -85,10 +86,16 @@ func (scorer Scorer) Resolve(input ResolveInput) Resolution {
 	resolution := Resolution{
 		CallID: call.CallID,
 		TaskID: parent.TaskID, TurnID: parent.TurnID, InstanceID: parent.InstanceID,
-		ParentInstanceID: parent.InstanceID, ParentCallID: parent.CallID,
+		ParentTaskID: parent.TaskID, ParentInstanceID: parent.InstanceID, ParentCallID: parent.CallID,
 		Score: top.Score, Candidates: candidates, Reasons: top.Reasons, RuleVersion: RuleVersion,
 	}
 	resolution.Origin = originOf(top)
+	if parent.TaskState == TaskEnded {
+		resolution.TaskID, resolution.TurnID, resolution.InstanceID, resolution.ParentInstanceID = "", "", "", ""
+		resolution.NewTask, resolution.NewTurn, resolution.NewInstance = true, true, true
+		resolution.Reasons = appendReason(resolution.Reasons, Reason{Code: "task_terminal", Detail: "the previous task ended; retain its call only as evidence"})
+		return resolution
+	}
 	if top.Delegation {
 		resolution.Delegation = true
 		resolution.DelegationToolCallID = top.SpawnToolCallID
@@ -101,15 +108,6 @@ func (scorer Scorer) Resolve(input ResolveInput) Resolution {
 		return resolution
 	}
 	if newUserMessage(scorer.Secret, parent, call) {
-		if parent.TaskState == TaskEnded {
-			return Resolution{
-				CallID:  call.CallID,
-				NewTask: true, NewTurn: true, NewInstance: true,
-				Origin: OriginNone, Candidates: candidates,
-				Reasons:     appendReason(top.Reasons, Reason{Code: "task_terminal", Detail: "the linked task ended; a continuation starts a new task", Weight: 0}),
-				RuleVersion: RuleVersion,
-			}
-		}
 		resolution.NewTurn = true
 		resolution.TurnID = ""
 		return resolution
@@ -145,7 +143,7 @@ func (scorer Scorer) accepts(candidates []Candidate) bool {
 		return false
 	}
 	top := candidates[0]
-	if top.Score >= 1-1e-9 {
+	if top.Score >= 1-1e-9 && originOf(top) == OriginExact {
 		if len(candidates) > 1 && math.Abs(candidates[1].Score-top.Score) < 1e-9 {
 			return false
 		}
@@ -182,6 +180,9 @@ func (scorer Scorer) Score(parent, child CallRecord) (float64, bool, string, []R
 	if child.PreviousResponseID != "" && parent.ResponseID != "" && child.PreviousResponseID == parent.ResponseID {
 		return 1, false, "", []Reason{{Code: "exact_previous_response", Detail: parent.CallID, Weight: 1}}
 	}
+	if child.VerifiedParentID != "" && child.VerifiedParentID == parent.CallID {
+		return 1, false, "", []Reason{{Code: "exact_history", Detail: parent.CallID, Weight: 1}}
+	}
 	if parent.CallID != "" && sharedToolResult(parent, child) {
 		return 1, false, "", []Reason{{Code: "exact_tool_result", Detail: parent.CallID, Weight: 1}}
 	}
@@ -193,11 +194,12 @@ func (scorer Scorer) Score(parent, child CallRecord) (float64, bool, string, []R
 		score = 0.95
 		reasons = append(reasons, Reason{Code: "history_prefix", Detail: parent.CallID, Weight: 0.95})
 	}
-	if overlap := blockOverlap(scorer.Secret, parent, child); overlap.Score > score {
+	overlap := blockOverlap(scorer.Secret, parent, child)
+	if overlap.Score > score {
 		score = overlap.Score
 		reasons = append(reasons, overlap.Reasons...)
 	}
-	if sameNativeSession(parent, child) {
+	if sameNativeSession(parent, child) && !overlap.HistoricalOnly {
 		bonus := 0.0
 		if !newUserMessage(scorer.Secret, parent, child) {
 			// A tool or assistant continuation stays in the turn the session already opened, even
@@ -213,7 +215,7 @@ func (scorer Scorer) Score(parent, child CallRecord) (float64, bool, string, []R
 	}
 	delegationScore, delegationToolCallID, delegationReasons := scorer.delegation(parent, child)
 
-	if differentNativeSession(parent, child) && !exactConversation && !echoesOutput(scorer.Secret, parent, child) && delegationScore < 0.5 {
+	if differentNativeSession(parent, child) && !exactConversation && !overlap.Echo && delegationScore < 0.5 {
 		score -= 0.5
 		reasons = append(reasons, Reason{Code: "native_session_mismatch", Detail: parent.Native.SessionID + " != " + child.Native.SessionID, Weight: -0.5})
 	}
@@ -231,8 +233,10 @@ func (scorer Scorer) Score(parent, child CallRecord) (float64, bool, string, []R
 }
 
 type overlapScore struct {
-	Score   float64
-	Reasons []Reason
+	Score          float64
+	Reasons        []Reason
+	Echo           bool
+	HistoricalOnly bool
 }
 
 func blockOverlap(secret []byte, parent, child CallRecord) overlapScore {
@@ -243,7 +247,12 @@ func blockOverlap(secret []byte, parent, child CallRecord) overlapScore {
 		return overlapScore{}
 	}
 	retained, retainedTotal := intersection(parentRequest, childRequest)
-	output, outputTotal := intersection(parentResponse, childRequest)
+	output, outputTotal := intersection(parentResponse, weights(secret, lastAssistantBlock(child.RequestItems)))
+	historical := false
+	if output == 0 {
+		earlier, _ := intersection(parentResponse, childRequest)
+		historical = earlier > 0
+	}
 	childCovered, childTotal := covered(childRequest, parentRequest, parentResponse)
 	if childTotal == 0 {
 		return overlapScore{}
@@ -262,7 +271,10 @@ func blockOverlap(secret []byte, parent, child CallRecord) overlapScore {
 	if outputTotal > 0 {
 		reasons = append(reasons, Reason{Code: "promoted_output", Detail: percent(outputRatio), Weight: 0.45 * outputRatio})
 	}
-	return overlapScore{Score: score, Reasons: reasons}
+	if historical {
+		reasons = append(reasons, Reason{Code: "historical_output", Detail: "a later assistant block follows the replayed output"})
+	}
+	return overlapScore{Score: score, Reasons: reasons, Echo: output > 0, HistoricalOnly: historical}
 }
 
 func (scorer Scorer) delegation(parent, child CallRecord) (float64, string, []Reason) {
@@ -383,21 +395,22 @@ func percent(value float64) string {
 	return fmt.Sprintf("%.0f%%", value*100)
 }
 
-// echoesOutput reports whether the child replays a weighted block of the parent's assistant output.
-// A replayed answer is continuation evidence even when the client changed its session id; an equal
-// opening prompt alone is not.
-func echoesOutput(secret []byte, parent, child CallRecord) bool {
-	parentOutput := weights(secret, parent.ResponseItems)
-	if len(parentOutput) == 0 {
-		return false
+// Parallel calls and reasoning can split one assistant reply into several items.
+// Earlier replies explain shared context but cannot identify the immediate parent.
+func lastAssistantBlock(items []ItemFact) []ItemFact {
+	end := len(items)
+	for end > 0 && !assistantItem(items[end-1]) {
+		end--
 	}
-	childRequest := weights(secret, child.RequestItems)
-	for fingerprint := range parentOutput {
-		if _, found := childRequest[fingerprint]; found {
-			return true
-		}
+	start := end
+	for start > 0 && assistantItem(items[start-1]) {
+		start--
 	}
-	return false
+	return items[start:end]
+}
+
+func assistantItem(item ItemFact) bool {
+	return item.Role == "assistant" || item.Kind == "tool_call" || item.Kind == "server_tool_call" || item.Kind == "reasoning"
 }
 
 func sameNativeSession(parent, child CallRecord) bool {
@@ -418,8 +431,14 @@ func sharedToolResult(parent, child CallRecord) bool {
 	if len(requested) == 0 {
 		return false
 	}
-	for _, item := range child.RequestItems {
-		if item.ToolCallID != "" && (item.Kind == "tool_result" || item.Kind == "server_tool_result") && requested[item.ToolCallID] {
+	// Old results are often replayed on every turn. Only the newly added
+	// trailing block can be a reply to the immediate predecessor.
+	for index := len(child.RequestItems) - 1; index >= max(child.RequestOffset, 0); index-- {
+		item := child.RequestItems[index]
+		if item.Kind != "tool_result" && item.Kind != "server_tool_result" {
+			break
+		}
+		if requested[item.ToolCallID] {
 			return true
 		}
 	}

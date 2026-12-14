@@ -46,8 +46,6 @@ func (recorder *Recorder) recordLabelled(eventID, role string, content []byte, m
 		Assurance: "observed", RetentionClass: "task", CreatedAt: now,
 	}
 	recorder.labels[id] = label
-	if label.Integrity == ifc.Untrusted {
-	}
 	return id
 }
 
@@ -91,8 +89,6 @@ func (recorder *Recorder) OpaqueRef(eventID, role, mediaType, integrity, confide
 		Assurance: "opaque", RetentionClass: "task", CreatedAt: now,
 	}
 	recorder.labels[id] = ifc.Label{Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality)}
-	if integrity == ledger.IntegrityUntrusted {
-	}
 	return id
 }
 
@@ -213,15 +209,6 @@ func (recorder *Recorder) markToolResult(segment string) {
 	recorder.toolResults = append(recorder.toolResults, segment)
 }
 
-func (recorder *Recorder) markObserved(segment string) {
-	for _, existing := range recorder.observed {
-		if existing == segment {
-			return
-		}
-	}
-	recorder.observed = append(recorder.observed, segment)
-}
-
 func contentIDs(refs []ledger.Ref) []string {
 	ids := make([]string, 0, len(refs))
 	for _, ref := range refs {
@@ -230,9 +217,7 @@ func contentIDs(refs []ledger.Ref) []string {
 	return ids
 }
 
-// Label returns the information-flow label of one recorded reference, joined over everything that
-// shares its bytes. Two observations of the same text keep the strongest label, because the reader
-// of the second must inherit what the first proved.
+// Label returns the label for this occurrence. Equal bytes can have different sources.
 func (recorder *Recorder) Label(segment string) (ifc.Label, bool) {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()

@@ -4,6 +4,7 @@ import {
   approvalDecidable,
   coverageTone,
   laneSeconds,
+  matchedResults,
   spanPercent,
   taskStateTone,
   verdictTone,
@@ -33,4 +34,23 @@ test('lane positions clip to the visible window', () => {
   assert.equal(spanPercent(20, 30, 0, 10), 0);
   assert.equal(spanPercent(5, 15, 0, 10), 50);
   assert.equal(spanPercent(0, 10, 10, 10), 0);
+});
+
+test('the timeline uses action identity even when clients recycle a tool id', () => {
+  const result = {
+    status: 'matched',
+    tool_call_id: 'reused',
+    matched_tool_call_id: 'action1',
+    id: 'a',
+  };
+  const matches = matchedResults([
+    result,
+    { ...result, id: 'b', matched_tool_call_id: 'action2' },
+    { ...result, id: 'c', matched_tool_call_id: '', status: 'unmatched' },
+    { ...result, id: 'd', status: 'duplicate' },
+  ]);
+  assert.equal(matches.size, 2);
+  assert.equal(matches.get('action1')?.id, 'a');
+  assert.equal(matches.get('action2')?.id, 'b');
+  assert.equal(matches.get('reused'), undefined);
 });

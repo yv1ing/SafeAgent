@@ -160,24 +160,27 @@ type ApprovalView struct {
 }
 
 type TaskEventView struct {
-	ID         string          `json:"id" required:"true"`
-	TaskID     string          `json:"task_id" required:"true"`
-	TurnID     string          `json:"turn_id" required:"true"`
-	InstanceID string          `json:"agent_instance_id" required:"true"`
-	Seq        int64           `json:"seq" required:"true"`
-	Kind       string          `json:"kind" required:"true"`
-	Boundary   string          `json:"boundary" required:"true"`
-	Actor      string          `json:"actor" required:"true"`
-	Principal  string          `json:"principal" required:"true"`
-	CallID     string          `json:"call_id" required:"true"`
-	ActionID   string          `json:"action_id" required:"true"`
-	OccurredAt string          `json:"occurred_at" required:"true"`
-	Inputs     []string        `json:"inputs" required:"true"`
-	Outputs    []string        `json:"outputs" required:"true"`
-	Checks     []ledger.Check  `json:"checks" required:"true"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
-	PrevHash   string          `json:"prev_hash" required:"true"`
-	Hash       string          `json:"hash" required:"true"`
+	ValueIndexPartial bool            `json:"value_index_partial,omitempty"`
+	ResultOverflow    bool            `json:"result_overflow,omitempty"`
+	MatchReason       string          `json:"match_reason,omitempty"`
+	ID                string          `json:"id" required:"true"`
+	TaskID            string          `json:"task_id" required:"true"`
+	TurnID            string          `json:"turn_id" required:"true"`
+	InstanceID        string          `json:"agent_instance_id" required:"true"`
+	Seq               int64           `json:"seq" required:"true"`
+	Kind              string          `json:"kind" required:"true"`
+	Boundary          string          `json:"boundary" required:"true"`
+	Actor             string          `json:"actor" required:"true"`
+	Principal         string          `json:"principal" required:"true"`
+	CallID            string          `json:"call_id" required:"true"`
+	ActionID          string          `json:"action_id" required:"true"`
+	OccurredAt        string          `json:"occurred_at" required:"true"`
+	Inputs            []string        `json:"inputs" required:"true"`
+	Outputs           []string        `json:"outputs" required:"true"`
+	Checks            []ledger.Check  `json:"checks" required:"true"`
+	Payload           json.RawMessage `json:"payload,omitempty"`
+	PrevHash          string          `json:"prev_hash" required:"true"`
+	Hash              string          `json:"hash" required:"true"`
 }
 
 type TaskContentRefView struct {
@@ -203,15 +206,37 @@ type TaskContentRefContentView struct {
 	Opaque          bool   `json:"opaque"`
 }
 
+type TrajectoryLinkView struct {
+	SourceTaskID  string `json:"source_task_id" required:"true"`
+	TaskID        string `json:"task_id" required:"true"`
+	SourceEventID string `json:"source_event_id,omitempty"`
+	EventID       string `json:"event_id" required:"true"`
+	SourceID      string `json:"source_id" required:"true"`
+	TargetID      string `json:"target_id" required:"true"`
+	Relation      string `json:"relation" required:"true"`
+	Origin        string `json:"origin" required:"true"`
+	SourceTool    string `json:"source_tool,omitempty"`
+	TargetTool    string `json:"target_tool,omitempty"`
+	Lifecycle     string `json:"lifecycle,omitempty"`
+	CreatedAt     string `json:"created_at" required:"true"`
+}
+
+type TrajectoryView struct {
+	Items     []TrajectoryLinkView `json:"items" required:"true"`
+	Truncated bool                 `json:"truncated" required:"true"`
+}
+
 type TaskEdgeView struct {
-	TaskID      string  `json:"task_id" required:"true"`
-	From        string  `json:"src" required:"true"`
-	To          string  `json:"dst" required:"true"`
-	Relation    string  `json:"relation" required:"true"`
-	Origin      string  `json:"origin" required:"true"`
-	EventID     string  `json:"event_id" required:"true"`
-	Confidence  float64 `json:"confidence" required:"true"`
-	RuleVersion string  `json:"rule_version" required:"true"`
+	SourceTaskID  string  `json:"source_task_id,omitempty"`
+	SourceEventID string  `json:"source_event_id,omitempty"`
+	TaskID        string  `json:"task_id" required:"true"`
+	From          string  `json:"src" required:"true"`
+	To            string  `json:"dst" required:"true"`
+	Relation      string  `json:"relation" required:"true"`
+	Origin        string  `json:"origin" required:"true"`
+	EventID       string  `json:"event_id" required:"true"`
+	Confidence    float64 `json:"confidence" required:"true"`
+	RuleVersion   string  `json:"rule_version" required:"true"`
 }
 
 type InstanceIntegrityView struct {
@@ -425,6 +450,16 @@ func taskEventView(event ledger.Event, administrator bool) TaskEventView {
 		Inputs: refIDs(event.Inputs), Outputs: refIDs(event.Outputs), Checks: nonNil(event.Checks),
 		PrevHash: event.PrevHash, Hash: event.Hash,
 	}
+	switch event.Kind {
+	case ledger.KindToolCallProposed:
+		if payload, err := ledger.DecodePayload[ledger.ActionProposed](&event); err == nil {
+			view.ValueIndexPartial, view.ResultOverflow = payload.ValueIndexPartial, payload.ResultOverflow
+		}
+	case ledger.KindToolResultObserved:
+		if payload, err := ledger.DecodePayload[ledger.ToolResultObserved](&event); err == nil {
+			view.ValueIndexPartial, view.MatchReason = payload.ValueIndexPartial, payload.MatchReason
+		}
+	}
 	if administrator {
 		view.Payload = event.Payload
 	}
@@ -441,6 +476,7 @@ func taskContentRefView(value entity.ContentRef) TaskContentRefView {
 
 func taskEdgeView(value ledger.Edge) TaskEdgeView {
 	return TaskEdgeView{
+		SourceTaskID: value.SourceTaskID, SourceEventID: value.SourceEventID,
 		TaskID: value.TaskID, From: value.From, To: value.To, Relation: value.Relation, Origin: value.Origin,
 		EventID: value.EventID, Confidence: value.Confidence, RuleVersion: value.RuleVersion,
 	}
@@ -490,6 +526,19 @@ func (console *Console) registerTasks() {
 		return viewAll(detail.Integrity, func(value *service.InstanceIntegrity) InstanceIntegrityView {
 			return InstanceIntegrityView{InstanceID: value.InstanceID, Status: value.Report.Status, Events: value.Report.Events, Head: value.Report.Head, BrokenAt: value.Report.BrokenAt, Error: value.Report.Error}
 		}), nil
+	})
+	console.add("GET", "/projects/{project_id}/tasks/{task_id}/trajectory", "getTaskTrajectory", taskPath{}, TrajectoryView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
+		links, truncated, err := console.Task.Trajectory(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("task_id"))
+		if err != nil {
+			return nil, err
+		}
+		return TrajectoryView{Truncated: truncated, Items: viewAll(links, func(link *entity.TrajectoryLink) TrajectoryLinkView {
+			return TrajectoryLinkView{
+				SourceTaskID: link.SourceTaskID, TaskID: link.TaskID, SourceEventID: link.SourceEventID, EventID: link.EventID,
+				SourceID: link.SourceID, TargetID: link.TargetID, Relation: link.Relation, Origin: link.Origin,
+				SourceTool: link.SourceTool, TargetTool: link.TargetTool, Lifecycle: link.Lifecycle, CreatedAt: stamp(link.CreatedAt),
+			}
+		})}, nil
 	})
 	console.add("GET", "/projects/{project_id}/tasks/{task_id}/why/{event_id}", "getTaskWhy", taskEventPath{}, edgePage{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		edges, err := console.Task.Why(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), ctx.Param("task_id"), ctx.Param("event_id"))
