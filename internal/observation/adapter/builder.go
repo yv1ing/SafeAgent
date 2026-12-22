@@ -149,6 +149,8 @@ func ToolSpecOf(tool model.Tool, options Options) observation.ToolSpec {
 			var parameters any
 			if err := json.Unmarshal([]byte(shown), &parameters); err == nil {
 				spec.ParametersShown = parameters
+			} else {
+				spec.ParametersShown = map[string]any{}
 			}
 		}
 	}
@@ -234,10 +236,12 @@ func translateItem(item *model.Item, base observation.Locator, path string, role
 			Sink: SinkOf(call.Name, target, input),
 		}
 		if arguments.Shown != arguments.Raw {
-			if shownInput := parseInput(arguments.Shown); shownInput != nil {
-				toolCall.InputShown = shownInput
-				toolCall.TargetShown = TargetOf(call.Name, shownInput)
+			shownInput := parseInput(arguments.Shown)
+			if shownInput == nil {
+				shownInput = map[string]any{}
 			}
+			toolCall.InputShown = shownInput
+			toolCall.TargetShown = TargetOf(call.Name, shownInput)
 		}
 		translated := observation.Item{
 			Kind: observation.ItemToolCall, Origin: origin, Trust: trust, ToolCall: toolCall,
@@ -277,10 +281,12 @@ func translateItem(item *model.Item, base observation.Locator, path string, role
 			Sink: SinkOf(call.Name, target, input),
 		}
 		if arguments.Shown != arguments.Raw {
-			if shownInput := parseInput(arguments.Shown); shownInput != nil {
-				toolCall.InputShown = shownInput
-				toolCall.TargetShown = TargetOf(call.Name, shownInput)
+			shownInput := parseInput(arguments.Shown)
+			if shownInput == nil {
+				shownInput = map[string]any{}
 			}
+			toolCall.InputShown = shownInput
+			toolCall.TargetShown = TargetOf(call.Name, shownInput)
 		}
 		return []observation.Item{{
 			Kind: observation.ItemToolCall, Origin: origin, Trust: trust, ToolCall: toolCall,

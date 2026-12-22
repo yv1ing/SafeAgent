@@ -9,7 +9,7 @@ import { Switch } from '../ui/switch';
 export interface ImpactReport {
   routes: string[];
   projects: string[];
-  replacements: string[];
+  replacements: { id: string; label: string }[];
 }
 
 function ImpactList({ items }: { items: string[] }) {
@@ -95,7 +95,7 @@ export function ImpactDialog({
             <div className="flex flex-col gap-1">
               <dt className="text-xs font-medium text-muted">{t.impact.replacements}</dt>
               <dd>
-                <ImpactList items={report.replacements} />
+                <ImpactList items={report.replacements.map((item) => item.label)} />
               </dd>
             </div>
           </dl>
@@ -107,7 +107,7 @@ export function ImpactDialog({
                 onValueChange={setReplacement}
                 options={[
                   { value: '', label: t.impact.noReplacement },
-                  ...report.replacements.map((item) => ({ value: item, label: item })),
+                  ...report.replacements.map((item) => ({ value: item.id, label: item.label })),
                 ]}
               />
             </div>

@@ -144,7 +144,10 @@ func Authorize(token ledger.CapabilityToken, request Request, now time.Time) err
 	if err := constrain(token.Constraints, request); err != nil {
 		return err
 	}
-	if Sensitive(token.Capability) && (token.IntentHash == "" || token.IntentHash != request.IntentHash) {
+	if Sensitive(token.Capability) && token.IntentHash == "" {
+		return ErrBadIntent
+	}
+	if token.IntentHash != "" && token.IntentHash != request.IntentHash {
 		return ErrBadIntent
 	}
 	return nil
@@ -209,6 +212,9 @@ func Attenuate(parent ledger.CapabilityToken, child ledger.CapabilityToken) (led
 	}
 	if parent.IntentHash != "" && child.IntentHash != parent.IntentHash {
 		return ledger.CapabilityToken{}, ErrBadIntent
+	}
+	if parent.ApprovalID != "" && child.ApprovalID != parent.ApprovalID {
+		return ledger.CapabilityToken{}, ErrEscalation
 	}
 	child.Constraints = constraints
 	child.ParentToken = parent.ID

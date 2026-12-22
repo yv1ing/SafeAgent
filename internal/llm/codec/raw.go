@@ -66,5 +66,9 @@ func RawObjectCopy(raw *model.Raw, target model.Format) map[string]any {
 	if err != nil {
 		return map[string]any{}
 	}
-	return model.Object(payload)
+	decoded, err := model.DecodeObject(payload)
+	if err != nil {
+		return map[string]any{}
+	}
+	return decoded
 }

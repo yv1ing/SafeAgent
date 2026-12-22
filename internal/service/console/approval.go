@@ -72,6 +72,9 @@ func (service *ApprovalService) Decide(ctx context.Context, actor access.Actor, 
 	if err != nil {
 		return access.Translate(err)
 	}
+	if version.Hash != approval.InvocationHash {
+		return access.Conflict("approval_hash_mismatch")
+	}
 	if err := actor.RequireDecider(version.CreatedBy); err != nil {
 		return err
 	}

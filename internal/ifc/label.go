@@ -1,13 +1,10 @@
 // Package ifc implements the information-flow label lattice. Every content reference carries one
 // label; joining two labels yields the least upper bound, which is what a context assembled from
-// several values must carry. Provenance is never removed: a declassification can relax integrity or
-// confidentiality, but the reader always keeps the path back to the origin.
+// several values must carry. Labels only move toward higher integrity and confidentiality, and
+// provenance is kept so a reader can always trace a value back to its origin.
 package ifc
 
-import (
-	"encoding/json"
-	"sort"
-)
+import "sort"
 
 type Integrity string
 
@@ -132,23 +129,6 @@ func Join(left, right Label) Label {
 	return joined
 }
 
-func HasTaint(label Label, taint Taint) bool {
-	for _, candidate := range label.Taint {
-		if candidate == taint {
-			return true
-		}
-	}
-	return false
-}
-
-// TaintOf maps an integrity label to the taint that explains it.
-func TaintOf(value Integrity) Taint {
-	if value == Untrusted {
-		return TaintInstruction
-	}
-	return ""
-}
-
 func MergeTaints(left, right []Taint) []Taint {
 	if len(left) == 0 {
 		return append([]Taint(nil), right...)
@@ -189,12 +169,21 @@ func MergeStrings(left, right []string) []string {
 	return merged
 }
 
-// Valid reports whether a label can be persisted: an unknown integrity or confidentiality string
-// would silently widen the lattice, so it is rejected at the write boundary.
+// Valid reports whether a label can be persisted: an unknown integrity, confidentiality or taint
+// value would silently widen the lattice, so it is rejected at the write boundary.
 func (label Label) Valid() bool {
-	_, integrity := integrityValues[label.Integrity]
-	_, confidentiality := confidentialityValues[label.Confidentiality]
-	return integrity && confidentiality
+	if _, integrity := integrityValues[label.Integrity]; !integrity {
+		return false
+	}
+	if _, confidentiality := confidentialityValues[label.Confidentiality]; !confidentiality {
+		return false
+	}
+	for _, taint := range label.Taint {
+		if _, known := taintValues[taint]; !known {
+			return false
+		}
+	}
+	return true
 }
 
 var integrityValues = map[Integrity]struct{}{Trusted: {}, Unknown: {}, Untrusted: {}}
@@ -203,11 +192,6 @@ var confidentialityValues = map[Confidentiality]struct{}{
 	Public: {}, Private: {}, UserIdentity: {}, Secret: {},
 }
 
-// MarshalPayload renders a label for an event payload. A zero label becomes null so an event that
-// carries no label does not claim one.
-func (label Label) MarshalPayload() (json.RawMessage, error) {
-	if label.Integrity == "" && label.Confidentiality == "" {
-		return json.RawMessage("null"), nil
-	}
-	return json.Marshal(label)
+var taintValues = map[Taint]struct{}{
+	TaintInstruction: {}, TaintCredential: {}, TaintPersonal: {}, TaintSecret: {}, TaintExfil: {},
 }

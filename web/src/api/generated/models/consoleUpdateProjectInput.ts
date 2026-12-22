@@ -13,11 +13,17 @@ export interface ConsoleUpdateProjectInput {
    */
   auxiliary_retention_days?: number | null;
   concurrency: number;
-  /** Minimum observed-boundary coverage for a safe verdict */
-  coverage_threshold?: number;
+  /**
+   * Minimum observed-boundary coverage for a safe verdict; omitted keeps the stored value
+   * @nullable
+   */
+  coverage_threshold?: number | null;
   daily_token_quota: number;
-  /** Applied when an upstream requires an output limit and the client omits one */
-  default_max_output_tokens?: number;
+  /**
+   * Applied when an upstream requires an output limit and the client omits one; omitted keeps the stored value
+   * @nullable
+   */
+  default_max_output_tokens?: number | null;
   /**
    * Route that serves side and auxiliary calls whose model has no route; empty clears it; omitted keeps the stored value
    * @nullable
@@ -26,9 +32,15 @@ export interface ConsoleUpdateProjectInput {
   name: string;
   requests_per_minute: number;
   retention_days: number;
-  /** Leading streaming text bytes reviewed before the first byte; 0 disables review */
-  stream_review_bytes?: number;
-  /** Delay before a partially filled review window is checked on the next frame */
-  stream_review_timeout_ms?: number;
+  /**
+   * Leading streaming text bytes reviewed before the first byte; 0 disables review; omitted keeps the stored value
+   * @nullable
+   */
+  stream_review_bytes?: number | null;
+  /**
+   * Delay before a partially filled review window is checked on the next frame; omitted keeps the stored value
+   * @nullable
+   */
+  stream_review_timeout_ms?: number | null;
   version: number;
 }

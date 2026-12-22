@@ -207,9 +207,19 @@ func decodeParts(role model.Role, values []any, ids *codec.CallIDs, pending map[
 			result := model.Object(entry["functionResponse"])
 			name := model.String(result["name"])
 			id := model.String(result["id"])
-			if id == "" && pending != nil {
-				if queue := pending[name]; len(queue) > 0 {
-					id, pending[name] = queue[0], queue[1:]
+			if pending != nil {
+				queue := pending[name]
+				if id == "" {
+					if len(queue) > 0 {
+						id, pending[name] = queue[0], queue[1:]
+					}
+				} else {
+					for position, queued := range queue {
+						if queued == id {
+							pending[name] = append(queue[:position:position], queue[position+1:]...)
+							break
+						}
+					}
 				}
 			}
 			if id == "" {
@@ -520,6 +530,14 @@ func encodeFunctionResponse(item *model.Item, callNames map[string]string, path 
 	}
 	if item.IsError {
 		response = map[string]any{"error": text}
+		if decoded, err := model.DecodeJSON([]byte(text)); err == nil {
+			switch value := decoded.(type) {
+			case map[string]any:
+				response = map[string]any{"error": value}
+			case string:
+				response = map[string]any{"error": value}
+			}
+		}
 	}
 	fr := map[string]any{"name": name, "response": response}
 	var losses []model.Loss

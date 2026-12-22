@@ -169,3 +169,25 @@ func TestArgumentsAreFlattenedForRules(t *testing.T) {
 		t.Fatal("flattened arguments did not match")
 	}
 }
+
+func TestDisabledRulesStillCompile(t *testing.T) {
+	document := policy.Document{Rules: []policy.Rule{{
+		ID: "disabled-typo", Enabled: false, Phase: policy.PhaseRequest, When: "principal.missing_field == 1", Action: policy.ActionBlock,
+	}}}
+	if _, err := policy.Compile(document); err == nil {
+		t.Fatal("a disabled rule with an invalid expression compiled")
+	}
+}
+
+func TestPolicyEvaluationHonorsDeadlinesWithoutRules(t *testing.T) {
+	compiled, err := policy.Compile(policy.Document{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	<-ctx.Done()
+	if _, err := compiled.Evaluate(ctx, policy.Input{Phase: policy.PhaseRequest}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("an empty phase must still respect the deadline: %v", err)
+	}
+}

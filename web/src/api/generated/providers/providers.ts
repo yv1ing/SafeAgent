@@ -26,6 +26,7 @@ import type {
   ConsoleProviderInput,
   ConsoleProviderView,
   ConsoleUpdateProviderInput,
+  DeleteProviderParams,
   ListProvidersParams,
 } from '../models';
 
@@ -281,15 +282,28 @@ export const useCreateProvider = <TError = ConsoleAPIError, TContext = unknown>(
 > => {
   return useMutation(getCreateProviderMutationOptions(options), queryClient);
 };
-export const getDeleteProviderUrl = (providerId: string) => {
-  return `/console/api/providers/${providerId}`;
+export const getDeleteProviderUrl = (providerId: string, params?: DeleteProviderParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/console/api/providers/${providerId}?${stringifiedParams}`
+    : `/console/api/providers/${providerId}`;
 };
 
 export const deleteProvider = async (
   providerId: string,
+  params?: DeleteProviderParams,
   options?: Parameters<typeof request>[1],
 ): Promise<void> => {
-  return request<void>(getDeleteProviderUrl(providerId), {
+  return request<void>(getDeleteProviderUrl(providerId, params), {
     ...options,
     method: 'DELETE',
   });
@@ -325,9 +339,9 @@ export const getDeleteProviderMutationOptions = <
     Awaited<ReturnType<typeof deleteProvider>>,
     DeleteProviderMutationVariables
   > = (props) => {
-    const { providerId } = props ?? {};
+    const { providerId, params } = props ?? {};
 
-    return deleteProvider(providerId, requestOptions);
+    return deleteProvider(providerId, params, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -336,7 +350,7 @@ export const getDeleteProviderMutationOptions = <
 export type DeleteProviderMutationResult = NonNullable<Awaited<ReturnType<typeof deleteProvider>>>;
 
 export type DeleteProviderMutationError = ConsoleAPIError;
-export type DeleteProviderMutationVariables = { providerId: string };
+export type DeleteProviderMutationVariables = { providerId: string; params?: DeleteProviderParams };
 
 export const useDeleteProvider = <TError = ConsoleAPIError, TContext = unknown>(
   options?: {

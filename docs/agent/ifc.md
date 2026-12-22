@@ -1,6 +1,6 @@
 # Information flow
 
-A label records the integrity, confidentiality, origin and taints of a content reference. The gateway assigns it at observation time. The reducer retains it for later gate decisions.
+A label records the integrity, confidentiality, taints and provenance of a content reference. The gateway assigns it at observation time; the reducer retains integrity, confidentiality and taint for later gate decisions, while provenance remains on the content reference and its event label.
 
 ## Labels
 
@@ -16,7 +16,7 @@ Integrity ranks `untrusted` above `unknown` above `trusted`. Confidentiality ran
 
 Taint names the reason a value must stay data: `instruction` explains untrusted text, `credential`, `personal`, `secret` and `exfil` name the material that must not cross a boundary. Taint is sticky: a join keeps every taint from both sides.
 
-Provenance records where the value came from: an origin label, the content references a join consumed, the call and instance that observed it, and a derivation depth. Provenance is never discarded.
+Provenance records where the value came from: an origin label, the content references a join consumed, the call and instance that observed it, and a derivation depth. Provenance is never discarded from content references or event labels.
 
 ## Join
 

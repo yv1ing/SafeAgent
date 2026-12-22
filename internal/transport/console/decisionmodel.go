@@ -28,6 +28,7 @@ type DecisionModelInput struct {
 	Endpoint         string  `json:"endpoint"`
 	Model            string  `json:"model" required:"true"`
 	APIKey           string  `json:"api_key"`
+	ClearAPIKey      bool    `json:"clear_api_key" description:"Remove the stored API key"`
 	TimeoutSeconds   int     `json:"timeout_seconds"`
 	AllowPrivate     bool    `json:"allow_private"`
 	DailyTokenBudget int64   `json:"daily_token_budget"`
@@ -67,7 +68,7 @@ func (console *Console) registerDecisionModel() {
 			TimeoutSeconds: input.TimeoutSeconds, AllowPrivate: input.AllowPrivate,
 			DailyTokenBudget: input.DailyTokenBudget, AuthorizeBelow: input.AuthorizeBelow,
 		}
-		saved, err := console.Guard.SaveDecisionConfig(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), config, input.APIKey)
+		saved, err := console.Guard.SaveDecisionConfig(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), config, input.APIKey, input.ClearAPIKey)
 		if err != nil {
 			if errors.Is(err, guard.ErrInvalidDecisionConfig) {
 				return nil, access.Invalid("invalid_decision_model")

@@ -232,6 +232,9 @@ func (service *Service) Connect(ctx context.Context, actor access.Actor, input C
 	if len(input.Keys) == 0 || len(input.Keys) > MaximumKeysPerChannel {
 		return nil, access.Invalid("invalid_secret")
 	}
+	if len(input.Models) > MaximumBatchModels {
+		return nil, access.Invalid("invalid_model")
+	}
 	keys := make([]entity.ChannelKey, 0, len(input.Keys))
 	for _, secret := range input.Keys {
 		plain := strings.TrimSpace(secret)

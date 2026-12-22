@@ -36,8 +36,7 @@ type ProjectService struct {
 
 func NewProjectService(store *repository.Store) *ProjectService { return &ProjectService{store: store} }
 
-// ProjectInput is a full project definition. Limits and retention belong to administrators; a member's
-// update may carry them only unchanged.
+// ProjectInput is a full, normalized project definition.
 type ProjectInput struct {
 	Name                   string
 	RetentionDays          int
@@ -215,40 +214,77 @@ func defaultRules() []entity.Rule {
 	return rules
 }
 
-// inherit fills the fields a partial transport update omits, so an omitted auxiliary retention or
-// default route keeps its stored value instead of clearing it.
-func (input ProjectInput) inherit(existing *entity.Project) ProjectInput {
+func pointer(value int) *int { return &value }
+
+// ProjectUpdateInput is a project edit. Required fields carry the full replacement value; optional
+// fields keep the stored value when omitted.
+type ProjectUpdateInput struct {
+	Name                   string
+	RetentionDays          int
+	AuxiliaryRetentionDays *int
+	DefaultRouteID         *string
+	RequestsPerMinute      int
+	Concurrency            int
+	DailyTokenQuota        int64
+	DefaultMaxOutputTokens *int
+	StreamReviewBytes      *int
+	StreamReviewTimeoutMS  *int
+	CoverageThreshold      *float64
+	Version                int64
+}
+
+func (input ProjectUpdateInput) resolve(existing *entity.Project) ProjectInput {
+	resolved := ProjectInput{
+		Name: input.Name, RetentionDays: input.RetentionDays,
+		AuxiliaryRetentionDays: input.AuxiliaryRetentionDays,
+		DefaultRouteID:         input.DefaultRouteID,
+		RequestsPerMinute:      input.RequestsPerMinute, Concurrency: input.Concurrency,
+		DailyTokenQuota:        input.DailyTokenQuota,
+		Version:                input.Version,
+		CoverageThreshold:      existing.CoverageThreshold,
+		DefaultMaxOutputTokens: existing.DefaultMaxOutputTokens,
+		StreamReviewBytes:      existing.StreamReviewBytes,
+		StreamReviewTimeoutMS:  existing.StreamReviewTimeoutMS,
+	}
 	if input.AuxiliaryRetentionDays == nil {
 		value := existing.AuxiliaryRetentionDays
-		input.AuxiliaryRetentionDays = &value
+		resolved.AuxiliaryRetentionDays = &value
 	}
 	if input.DefaultRouteID == nil {
 		value := existing.DefaultRouteID
-		input.DefaultRouteID = &value
+		resolved.DefaultRouteID = &value
 	}
-	return input
+	if input.DefaultMaxOutputTokens != nil {
+		resolved.DefaultMaxOutputTokens = *input.DefaultMaxOutputTokens
+	}
+	if input.StreamReviewBytes != nil {
+		resolved.StreamReviewBytes = *input.StreamReviewBytes
+	}
+	if input.StreamReviewTimeoutMS != nil {
+		resolved.StreamReviewTimeoutMS = *input.StreamReviewTimeoutMS
+	}
+	if input.CoverageThreshold != nil {
+		resolved.CoverageThreshold = *input.CoverageThreshold
+	}
+	return resolved
 }
 
-func pointer(value int) *int { return &value }
-
-// Update changes a project. Members may rename it; limits and retention stay
-// with administrators, and a member who submits a different value for them is refused.
-func (service *ProjectService) Update(ctx context.Context, actor access.Actor, projectID string, input ProjectInput) (*entity.Project, error) {
+// Update changes a project. Every setting is administrator-only.
+func (service *ProjectService) Update(ctx context.Context, actor access.Actor, projectID string, input ProjectUpdateInput) (*entity.Project, error) {
 	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
 	}
 	if err := access.RequireVersion(input.Version); err != nil {
 		return nil, err
 	}
-	normalized, err := input.normalize()
-	if err != nil {
-		return nil, err
-	}
 	existing, err := service.store.Project(ctx, projectID)
 	if err != nil {
 		return nil, access.Translate(err)
 	}
-	normalized = normalized.inherit(existing)
+	normalized, err := input.resolve(existing).normalize()
+	if err != nil {
+		return nil, err
+	}
 	updated, err := service.store.UpdateProject(ctx, projectID, normalized.entity(), normalized.Version)
 	return updated, access.Translate(err)
 }

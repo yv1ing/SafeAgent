@@ -188,6 +188,9 @@ var taskProtectedActors = map[ledger.Kind]map[ledger.Actor]bool{
 // ValidateTaskDraft exposes the actor rule to the in-memory test store, which keeps the same
 // authority transitions as production.
 func ValidateTaskDraft(_ ledger.Batch, draft ledger.Draft) error {
+	if draft.Boundary == "" || draft.Actor == "" {
+		return fmt.Errorf("a task authority event is missing kind, boundary or actor")
+	}
 	return validateTaskDraftActor(draft)
 }
 
@@ -264,17 +267,23 @@ func projectAuthorityEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) 
 		if err != nil {
 			return err
 		}
-		_, err = tx.NewInsert().Model(row).On("CONFLICT DO NOTHING").Exec(ctx)
+		_, err = tx.NewInsert().Model(row).Exec(ctx)
 		return err
 	case ledger.KindCapabilityConsumed:
 		payload, err := ledger.DecodePayload[ledger.CapabilityConsumed](event)
 		if err != nil {
 			return err
 		}
-		_, err = tx.NewUpdate().Model((*entity.CapabilityGrant)(nil)).
+		result, err := tx.NewUpdate().Model((*entity.CapabilityGrant)(nil)).
 			Where("id = ? AND project_id = ? AND task_id = ?", payload.TokenID, event.ProjectID, event.TaskID).
 			Set("used = ?", payload.Uses).Exec(ctx)
-		return err
+		if err != nil {
+			return err
+		}
+		if affected, _ := result.RowsAffected(); affected == 0 {
+			return fmt.Errorf("capability token %s is not projected", payload.TokenID)
+		}
+		return nil
 	case ledger.KindDelegationGranted:
 		payload, err := ledger.DecodePayload[ledger.DelegationGranted](event)
 		if err != nil {
@@ -437,13 +446,57 @@ func closeTaskChain(ctx context.Context, tx bun.Tx, projectID, taskID string, ke
 	return err
 }
 
-func (store *Store) verifyAuthority(ctx context.Context, projectID, taskID string) (ledger.ChainReport, error) {
-	events, err := authorityEvents(ctx, store.DB, projectID, taskID)
+// VerifyAuthority verifies the task authority chain, its checkpoints, token signatures and reduced
+// state from one repeatable-read snapshot. When the task has ended, the last checkpoint must be
+// final and cover the chain head.
+func (store *Store) VerifyAuthority(ctx context.Context, projectID, taskID string) (ledger.ChainReport, error) {
+	var report ledger.ChainReport
+	err := store.DB.RunInTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(ctx context.Context, tx bun.Tx) error {
+		var verifyErr error
+		report, verifyErr = store.verifyAuthority(ctx, tx, projectID, taskID)
+		return verifyErr
+	})
+	return report, err
+}
+
+func (store *Store) verifyAuthority(ctx context.Context, db bun.IDB, projectID, taskID string) (ledger.ChainReport, error) {
+	var taskState string
+	if err := db.NewRaw(`SELECT state FROM tasks WHERE id = ? AND project_id = ?`, taskID, projectID).Scan(ctx, &taskState); err != nil {
+		return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "task_unavailable"}, missing(err)
+	}
+	events, err := authorityEvents(ctx, db, projectID, taskID)
 	if err != nil {
 		return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "authority_unavailable"}, err
 	}
+	rows, err := taskCheckpointsOfTask(ctx, db, taskID)
+	if err != nil {
+		return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "checkpoints_unavailable"}, err
+	}
 	if len(events) == 0 {
-		return ledger.ChainReport{Status: ledger.StatusVerified}, nil
+		if len(rows) > 0 {
+			return ledger.ChainReport{Status: ledger.StatusBroken, Error: "task_checkpoints_unexpected"}, nil
+		}
+		stored, err := taskAuthorityState(ctx, db, projectID, taskID)
+		if err == nil {
+			derivedHash, hashErr := authority.Hash(authority.New(taskID, projectID))
+			if hashErr != nil {
+				return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "authority_hash_unavailable"}, hashErr
+			}
+			storedHash, hashErr := authority.Hash(stored)
+			if hashErr != nil {
+				return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "authority_hash_unavailable"}, hashErr
+			}
+			if derivedHash != storedHash {
+				return ledger.ChainReport{Status: ledger.StatusBroken, Error: "authority_state_mismatch"}, nil
+			}
+		} else if !errors.Is(err, ErrNotFound) {
+			return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "authority_state_unavailable"}, err
+		}
+		status := ledger.StatusVerified
+		if taskState == "open" {
+			status = ledger.StatusInProgress
+		}
+		return ledger.ChainReport{Status: status}, nil
 	}
 	if events[0].Seq != 1 {
 		return ledger.ChainReport{Status: ledger.StatusIncomplete, Events: int64(len(events)), Error: "pruned_range"}, nil
@@ -451,13 +504,15 @@ func (store *Store) verifyAuthority(ctx context.Context, projectID, taskID strin
 	if chain := ledger.VerifyChain(events); chain.Status != ledger.StatusVerified {
 		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "chain:" + chain.Error}, nil
 	}
-	rows, err := taskCheckpointsOfTask(ctx, store.DB, taskID)
-	if err != nil {
-		return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "checkpoints_unavailable"}, err
-	}
 	verification := evidence.VerifyTaskCheckpoints(events, evidenceTaskCheckpoints(rows), store.Signer.Public())
 	if !verification.Valid {
 		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: verification.Failures[0]}, nil
+	}
+	if taskState == "ended" {
+		last := rows[len(rows)-1]
+		if !last.Final || last.ToSeq != int64(len(events)) {
+			return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "task_checkpoint_not_final"}, nil
+		}
 	}
 	if err := authority.VerifyTokens(events, store.Signer.Public()); err != nil {
 		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "capability_signature"}, nil
@@ -470,7 +525,7 @@ func (store *Store) verifyAuthority(ctx context.Context, projectID, taskID strin
 		}
 		derived = next
 	}
-	stored, err := taskAuthorityState(ctx, store.DB, projectID, taskID)
+	stored, err := taskAuthorityState(ctx, db, projectID, taskID)
 	if err != nil {
 		return ledger.ChainReport{Status: ledger.StatusUnavailable, Error: "authority_state_unavailable"}, err
 	}
@@ -485,19 +540,19 @@ func (store *Store) verifyAuthority(ctx context.Context, projectID, taskID strin
 	if derivedHash != storedHash {
 		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "authority_state_mismatch"}, nil
 	}
-	return ledger.ChainReport{Status: ledger.StatusVerified, Events: int64(len(events)), Head: events[len(events)-1].Hash}, nil
+	status := ledger.StatusVerified
+	if taskState == "open" {
+		status = ledger.StatusInProgress
+	}
+	return ledger.ChainReport{Status: status, Events: int64(len(events)), Head: events[len(events)-1].Hash}, nil
 }
 
 func (store *Store) CapabilitiesOfInstance(ctx context.Context, projectID, taskID, instanceID string) ([]string, error) {
-	rows := []entity.CapabilityGrant{}
-	if err := store.DB.NewSelect().Model(&rows).
-		Where("project_id = ? AND task_id = ? AND instance_id = ?", projectID, taskID, instanceID).
-		Order("created_at ASC", "capability ASC").Scan(ctx); err != nil {
+	capabilities := []string{}
+	if err := store.DB.NewRaw(`SELECT DISTINCT capability FROM capability_grants
+		WHERE project_id = ? AND task_id = ? AND instance_id = ? AND source <> 'action_authorized'
+		ORDER BY capability`, projectID, taskID, instanceID).Scan(ctx, &capabilities); err != nil {
 		return nil, err
-	}
-	capabilities := make([]string, 0, len(rows))
-	for _, row := range rows {
-		capabilities = append(capabilities, row.Capability)
 	}
 	return capabilities, nil
 }
@@ -556,6 +611,7 @@ func (binding capabilityBinding) row(eventID string, payload ledger.CapabilityGr
 		return row, nil
 	}
 	token := *payload.Token
+	row.ID = token.ID
 	constraints, err := json.Marshal(token.Constraints)
 	if err != nil {
 		return nil, err

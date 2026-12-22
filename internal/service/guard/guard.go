@@ -75,9 +75,12 @@ func (service *Service) StoredDecisionConfig(ctx context.Context, actor access.A
 	return stored, nil
 }
 
-func (service *Service) SaveDecisionConfig(ctx context.Context, actor access.Actor, projectID string, config entity.DecisionModelConfig, apiKey string) (*entity.DecisionModelConfig, error) {
+func (service *Service) SaveDecisionConfig(ctx context.Context, actor access.Actor, projectID string, config entity.DecisionModelConfig, apiKey string, clearAPIKey bool) (*entity.DecisionModelConfig, error) {
 	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, err
+	}
+	if clearAPIKey && apiKey != "" {
+		return nil, fmt.Errorf("%w: a key cannot be set and cleared at the same time", ErrInvalidDecisionConfig)
 	}
 	if config.Kind != decision.KindTypeSafe && config.Kind != decision.KindOpenAI {
 		return nil, fmt.Errorf("%w: unsupported kind", ErrInvalidDecisionConfig)
@@ -106,7 +109,7 @@ func (service *Service) SaveDecisionConfig(ctx context.Context, actor access.Act
 	}
 	config.ProjectID = projectID
 	config.APIKey = apiKey
-	if err := service.store.SaveDecisionConfig(ctx, &config); err != nil {
+	if err := service.store.SaveDecisionConfig(ctx, &config, clearAPIKey); err != nil {
 		return nil, err
 	}
 	service.mu.Lock()
@@ -212,9 +215,6 @@ func buildState(trace *observation.Trace) decision.State {
 		Tools:     make([]decision.Tool, 0, len(trace.Tools)), Turns: []decision.Turn{},
 	}
 	state.Task = trace.TaskShown
-	if state.Task == "" {
-		state.Task = trace.Task
-	}
 	for _, tool := range trace.Tools {
 		description := tool.DescriptionShown
 		parameters := tool.Parameters

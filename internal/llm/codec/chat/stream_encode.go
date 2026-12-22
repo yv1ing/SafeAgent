@@ -82,8 +82,6 @@ func (encoder *streamEncoder) Encode(event model.Event) ([]codec.Frame, []model.
 	return nil, nil, nil
 }
 
-func (encoder *streamEncoder) Resume(priorItems, priorParts int) {}
-
 func (encoder *streamEncoder) Finish() ([]codec.Frame, []model.Loss, error) {
 	return encoder.terminal(), nil, nil
 }
@@ -249,12 +247,8 @@ func (encoder *streamEncoder) terminal() []codec.Frame {
 	}
 	encoder.stopped = true
 	if encoder.failure != nil {
-		// OpenAI clients parse every frame as a chunk; an error object shaped like one carries the
-		// failure without breaking the decoder. The stream still ends with [DONE] so a client that
-		// waits for it terminates.
-		return []codec.Frame{{Data: model.Marshal(encoder.chunk(map[string]any{
-			"error": map[string]any{"message": encoder.failure.Message, "code": encoder.failure.Code},
-		}, "error"))}, {Data: []byte("[DONE]")}}
+		_, body := Codec{}.EncodeError(encoder.failure, true)
+		return []codec.Frame{{Data: body}}
 	}
 	finishKind := encoder.finish
 	if (finishKind == "" || finishKind == model.FinishStop) && encoder.tools > 0 {

@@ -38,11 +38,14 @@ import { cn } from '../../lib/cn';
 import { formatDate, formatNumber, shortId } from '../../lib/format';
 import { useConsoleMutation } from '../../lib/mutation';
 import { TaskSlice, TaskTrajectory } from './TaskTrajectory';
-import { matchedResults } from './view';
 import {
   approvalDecidable,
   coverageTone,
+  integrityEventCount,
+  integrityLabel,
+  integrityTone,
   laneSeconds,
+  matchedResults,
   spanPercent,
   taskStateTone,
   verdictTone,
@@ -656,19 +659,24 @@ function TaskDetailView({
                   {t.task.integrity}
                 </h3>
                 <ul className="flex flex-col gap-1.5">
+                  <li className="flex items-center gap-2">
+                    <Badge tone={integrityTone(detail.authority.status)}>
+                      {integrityLabel(t, detail.authority.status)}
+                    </Badge>
+                    <span>{t.task.authority}</span>
+                    <span className="ml-auto text-faint">
+                      {integrityEventCount(t, detail.authority.events)}
+                    </span>
+                  </li>
                   {detail.integrity.map((entry) => (
                     <li key={entry.agent_instance_id} className="flex items-center gap-2">
-                      <Badge
-                        tone={
-                          entry.status === 'verified' || entry.status === 'in_progress'
-                            ? 'accent'
-                            : 'warning'
-                        }
-                      >
-                        {entry.status}
+                      <Badge tone={integrityTone(entry.status)}>
+                        {integrityLabel(t, entry.status)}
                       </Badge>
                       <span className="font-mono">{shortId(entry.agent_instance_id)}</span>
-                      <span className="ml-auto text-faint">{entry.events} events</span>
+                      <span className="ml-auto text-faint">
+                        {integrityEventCount(t, entry.events)}
+                      </span>
                     </li>
                   ))}
                 </ul>

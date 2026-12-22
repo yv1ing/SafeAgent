@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1038" height="524" viewBox="0 0 1038 524" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
 <rect width="1038" height="524" fill="#ffffff"/>
 <text x="24" y="34" font-size="20" font-weight="600" fill="#24292f" text-anchor="start">Protocol checks by client and route</text>
-<text x="24" y="58" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">575 passed, 0 failed, 122 skipped overall. Cells show passes / cases and p95 case duration including retries, excluding skips.</text>
+<text x="24" y="58" font-size="12" font-weight="400" fill="#57606a" text-anchor="start">586 passed, 0 failed, 111 skipped overall. Cells show passes / cases and p95 case duration including retries, excluding skips.</text>
 <rect x="170" y="68" width="414" height="24" rx="4" fill="#f6f8fa"/>
 <text x="377" y="85" font-size="12" font-weight="600" fill="#57606a" text-anchor="middle">non-streaming</text>
 <text x="239" y="102" font-size="11" font-weight="600" fill="#57606a" text-anchor="middle">lab-chat</text>
@@ -13,83 +13,83 @@
 <text x="809" y="102" font-size="11" font-weight="600" fill="#57606a" text-anchor="middle">lab-responses</text>
 <text x="947" y="102" font-size="11" font-weight="600" fill="#57606a" text-anchor="middle">lab-messages</text>
 <text x="24" y="160" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">OpenAI Chat</text>
-<text x="24" y="176" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">147 cases</text>
-<rect x="173" y="138" width="132" height="52" rx="5" fill="hsl(67 65% 82%)" stroke="#d0d7de"/>
-<text x="239" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
-<text x="239" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.16 s</text>
-<rect x="311" y="138" width="132" height="52" rx="5" fill="hsl(49 65% 82%)" stroke="#d0d7de"/>
-<text x="377" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">23/29</text>
-<text x="377" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.25 s</text>
-<rect x="449" y="138" width="132" height="52" rx="5" fill="hsl(118 65% 82%)" stroke="#d0d7de"/>
-<text x="515" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
-<text x="515" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.91 s</text>
-<rect x="605" y="138" width="132" height="52" rx="5" fill="hsl(125 65% 82%)" stroke="#d0d7de"/>
-<text x="671" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
-<text x="671" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.87 s</text>
-<rect x="743" y="138" width="132" height="52" rx="5" fill="hsl(68 65% 82%)" stroke="#d0d7de"/>
-<text x="809" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
-<text x="809" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.16 s</text>
-<rect x="881" y="138" width="132" height="52" rx="5" fill="hsl(69 65% 82%)" stroke="#d0d7de"/>
-<text x="947" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
-<text x="947" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.15 s</text>
+<text x="24" y="176" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">149 cases</text>
+<rect x="173" y="138" width="132" height="52" rx="5" fill="hsl(114 65% 82%)" stroke="#d0d7de"/>
+<text x="239" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
+<text x="239" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.10 s</text>
+<rect x="311" y="138" width="132" height="52" rx="5" fill="hsl(116 65% 82%)" stroke="#d0d7de"/>
+<text x="377" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
+<text x="377" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.08 s</text>
+<rect x="449" y="138" width="132" height="52" rx="5" fill="hsl(111 65% 82%)" stroke="#d0d7de"/>
+<text x="515" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
+<text x="515" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.13 s</text>
+<rect x="605" y="138" width="132" height="52" rx="5" fill="hsl(43 65% 82%)" stroke="#d0d7de"/>
+<text x="671" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
+<text x="671" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.72 s</text>
+<rect x="743" y="138" width="132" height="52" rx="5" fill="hsl(132 65% 82%)" stroke="#d0d7de"/>
+<text x="809" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
+<text x="809" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.94 s</text>
+<rect x="881" y="138" width="132" height="52" rx="5" fill="hsl(90 65% 82%)" stroke="#d0d7de"/>
+<text x="947" y="162" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
+<text x="947" y="180" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.31 s</text>
 <text x="24" y="222" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">OpenAI Responses</text>
-<text x="24" y="238" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">151 cases</text>
-<rect x="173" y="200" width="132" height="52" rx="5" fill="hsl(103 65% 82%)" stroke="#d0d7de"/>
-<text x="239" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
-<text x="239" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.98 s</text>
-<rect x="311" y="200" width="132" height="52" rx="5" fill="hsl(54 65% 82%)" stroke="#d0d7de"/>
-<text x="377" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
-<text x="377" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.22 s</text>
-<rect x="449" y="200" width="132" height="52" rx="5" fill="hsl(81 65% 82%)" stroke="#d0d7de"/>
-<text x="515" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
-<text x="515" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.09 s</text>
+<text x="24" y="238" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">153 cases</text>
+<rect x="173" y="200" width="132" height="52" rx="5" fill="hsl(111 65% 82%)" stroke="#d0d7de"/>
+<text x="239" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
+<text x="239" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.13 s</text>
+<rect x="311" y="200" width="132" height="52" rx="5" fill="hsl(118 65% 82%)" stroke="#d0d7de"/>
+<text x="377" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
+<text x="377" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.07 s</text>
+<rect x="449" y="200" width="132" height="52" rx="5" fill="hsl(117 65% 82%)" stroke="#d0d7de"/>
+<text x="515" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
+<text x="515" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.08 s</text>
 <rect x="605" y="200" width="132" height="52" rx="5" fill="hsl(0 65% 82%)" stroke="#d0d7de"/>
 <text x="671" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
-<text x="671" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.49 s</text>
-<rect x="743" y="200" width="132" height="52" rx="5" fill="hsl(100 65% 82%)" stroke="#d0d7de"/>
-<text x="809" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
-<text x="809" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.99 s</text>
-<rect x="881" y="200" width="132" height="52" rx="5" fill="hsl(84 65% 82%)" stroke="#d0d7de"/>
-<text x="947" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
-<text x="947" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.08 s</text>
+<text x="671" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 2.10 s</text>
+<rect x="743" y="200" width="132" height="52" rx="5" fill="hsl(109 65% 82%)" stroke="#d0d7de"/>
+<text x="809" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
+<text x="809" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.15 s</text>
+<rect x="881" y="200" width="132" height="52" rx="5" fill="hsl(58 65% 82%)" stroke="#d0d7de"/>
+<text x="947" y="224" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">27/29</text>
+<text x="947" y="242" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.59 s</text>
 <text x="24" y="284" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">Anthropic Messages</text>
-<text x="24" y="300" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">148 cases</text>
-<rect x="173" y="262" width="132" height="52" rx="5" fill="hsl(71 65% 82%)" stroke="#d0d7de"/>
+<text x="24" y="300" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">150 cases</text>
+<rect x="173" y="262" width="132" height="52" rx="5" fill="hsl(116 65% 82%)" stroke="#d0d7de"/>
 <text x="239" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
-<text x="239" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.14 s</text>
-<rect x="311" y="262" width="132" height="52" rx="5" fill="hsl(94 65% 82%)" stroke="#d0d7de"/>
+<text x="239" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.09 s</text>
+<rect x="311" y="262" width="132" height="52" rx="5" fill="hsl(122 65% 82%)" stroke="#d0d7de"/>
 <text x="377" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
 <text x="377" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.03 s</text>
-<rect x="449" y="262" width="132" height="52" rx="5" fill="hsl(69 65% 82%)" stroke="#d0d7de"/>
-<text x="515" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">24/29</text>
-<text x="515" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.15 s</text>
-<rect x="605" y="262" width="132" height="52" rx="5" fill="hsl(80 65% 82%)" stroke="#d0d7de"/>
+<rect x="449" y="262" width="132" height="52" rx="5" fill="hsl(36 65% 82%)" stroke="#d0d7de"/>
+<text x="515" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
+<text x="515" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.78 s</text>
+<rect x="605" y="262" width="132" height="52" rx="5" fill="hsl(89 65% 82%)" stroke="#d0d7de"/>
 <text x="671" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
-<text x="671" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.09 s</text>
-<rect x="743" y="262" width="132" height="52" rx="5" fill="hsl(84 65% 82%)" stroke="#d0d7de"/>
+<text x="671" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.32 s</text>
+<rect x="743" y="262" width="132" height="52" rx="5" fill="hsl(118 65% 82%)" stroke="#d0d7de"/>
 <text x="809" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
-<text x="809" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.08 s</text>
-<rect x="881" y="262" width="132" height="52" rx="5" fill="hsl(124 65% 82%)" stroke="#d0d7de"/>
-<text x="947" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">25/29</text>
-<text x="947" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.88 s</text>
+<text x="809" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.07 s</text>
+<rect x="881" y="262" width="132" height="52" rx="5" fill="hsl(80 65% 82%)" stroke="#d0d7de"/>
+<text x="947" y="286" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">26/29</text>
+<text x="947" y="304" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.40 s</text>
 <text x="24" y="346" font-size="12" font-weight="600" fill="#24292f" text-anchor="start">Google Gemini</text>
-<text x="24" y="362" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">128 cases</text>
-<rect x="173" y="324" width="132" height="52" rx="5" fill="hsl(112 65% 82%)" stroke="#d0d7de"/>
-<text x="239" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">21/29</text>
-<text x="239" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.94 s</text>
-<rect x="311" y="324" width="132" height="52" rx="5" fill="hsl(74 65% 82%)" stroke="#d0d7de"/>
-<text x="377" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">20/29</text>
-<text x="377" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.13 s</text>
-<rect x="449" y="324" width="132" height="52" rx="5" fill="hsl(123 65% 82%)" stroke="#d0d7de"/>
-<text x="515" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">21/29</text>
-<text x="515" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.88 s</text>
-<rect x="605" y="324" width="132" height="52" rx="5" fill="hsl(140 65% 82%)" stroke="#d0d7de"/>
+<text x="24" y="362" font-size="11" font-weight="400" fill="#57606a" text-anchor="start">133 cases</text>
+<rect x="173" y="324" width="132" height="52" rx="5" fill="hsl(135 65% 82%)" stroke="#d0d7de"/>
+<text x="239" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">22/29</text>
+<text x="239" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.92 s</text>
+<rect x="311" y="324" width="132" height="52" rx="5" fill="hsl(135 65% 82%)" stroke="#d0d7de"/>
+<text x="377" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">21/29</text>
+<text x="377" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.92 s</text>
+<rect x="449" y="324" width="132" height="52" rx="5" fill="hsl(135 65% 82%)" stroke="#d0d7de"/>
+<text x="515" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">22/29</text>
+<text x="515" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.92 s</text>
+<rect x="605" y="324" width="132" height="52" rx="5" fill="hsl(119 65% 82%)" stroke="#d0d7de"/>
 <text x="671" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">23/29</text>
-<text x="671" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.80 s</text>
-<rect x="743" y="324" width="132" height="52" rx="5" fill="hsl(97 65% 82%)" stroke="#d0d7de"/>
-<text x="809" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">21/29</text>
-<text x="809" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.01 s</text>
-<rect x="881" y="324" width="132" height="52" rx="5" fill="hsl(74 65% 82%)" stroke="#d0d7de"/>
-<text x="947" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">22/29</text>
-<text x="947" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.13 s</text>
+<text x="671" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 1.06 s</text>
+<rect x="743" y="324" width="132" height="52" rx="5" fill="hsl(128 65% 82%)" stroke="#d0d7de"/>
+<text x="809" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">22/29</text>
+<text x="809" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.98 s</text>
+<rect x="881" y="324" width="132" height="52" rx="5" fill="hsl(140 65% 82%)" stroke="#d0d7de"/>
+<text x="947" y="348" font-size="13" font-weight="600" fill="#24292f" text-anchor="middle">23/29</text>
+<text x="947" y="366" font-size="10" font-weight="400" fill="#57606a" text-anchor="middle">p95 0.87 s</text>
 </svg>

@@ -672,3 +672,29 @@ func hasFatal(losses []model.Loss) bool {
 	}
 	return false
 }
+
+func TestChatCitationDecodingKeepsTheOuterShape(t *testing.T) {
+	object := map[string]any{
+		"type": "url_citation",
+		"url_citation": map[string]any{
+			"url": "https://example.com/doc", "title": "doc", "start_index": float64(1), "end_index": float64(4),
+		},
+	}
+	citation := codec.DecodeCitation(model.Chat, object)
+	if citation.Kind != "url_citation" || citation.URL != "https://example.com/doc" || citation.Title != "doc" {
+		t.Fatalf("citation = %+v", citation)
+	}
+	if citation.Start == nil || *citation.Start != 1 || citation.End == nil || *citation.End != 4 {
+		t.Fatalf("citation ranges = %v..%v", citation.Start, citation.End)
+	}
+	if citation.Raw == nil || citation.Raw.Format != model.Chat {
+		t.Fatalf("citation raw = %+v", citation.Raw)
+	}
+	var native map[string]any
+	if err := json.Unmarshal(citation.Raw.Fields["native"], &native); err != nil {
+		t.Fatal(err)
+	}
+	if native["type"] != "url_citation" || model.Object(native["url_citation"]) == nil {
+		t.Fatalf("citation raw lost its outer shape: %s", citation.Raw.Fields["native"])
+	}
+}

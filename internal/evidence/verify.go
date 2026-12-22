@@ -34,7 +34,7 @@ func Verify(bundle Bundle, public ed25519.PublicKey) Report {
 	if bundle.Manifest.Algorithm != SignatureAlg {
 		return fail("manifest_algorithm")
 	}
-	if !signingVerify(public, signing.DomainManifest, manifestPayload(bundle.Manifest), bundle.Manifest.Signature) {
+	if !signing.VerifyWith(public, signing.DomainManifest, manifestPayload(bundle.Manifest), bundle.Manifest.Signature) {
 		return fail("manifest_signature")
 	}
 	if len(bundle.Events) == 0 {
@@ -58,6 +58,9 @@ func Verify(bundle Bundle, public ed25519.PublicKey) Report {
 	report = verifyRanges(bundle.Events, bundle.Checkpoints, public, ScopeInstance, report)
 	if !report.Valid {
 		return report
+	}
+	if len(bundle.TaskEvents) == 0 && len(bundle.TaskCheckpoints) > 0 {
+		return fail("task_checkpoints_unexpected")
 	}
 	if len(bundle.TaskEvents) > 0 || bundle.Authority != nil {
 		report = verifyAuthority(bundle, public, report)
@@ -144,7 +147,7 @@ func verifyAuthority(bundle Bundle, public ed25519.PublicKey, report Report) Rep
 		return fail("authority_events_missing")
 	}
 	for _, event := range bundle.TaskEvents {
-		if event.TaskID != bundle.TaskID {
+		if event.TaskID != bundle.TaskID || event.ProjectID != bundle.ProjectID {
 			return fail("task_authority_mismatch")
 		}
 	}
@@ -300,6 +303,12 @@ func verifyRanges(events []ledger.Event, checkpoints []Checkpoint, public ed2551
 		expectedFrom := int64(1)
 		for index := range ranges {
 			checkpoint := ranges[index]
+			if checkpoint.ProjectID != chain[0].ProjectID {
+				return fail("checkpoint_project:" + key)
+			}
+			if checkpoint.TaskID != chain[0].TaskID {
+				return fail("checkpoint_task:" + key)
+			}
 			if checkpoint.Algorithm != SignatureAlg || checkpoint.MerkleAlgorithm != MerkleAlgorithm {
 				return fail("checkpoint_algorithm:" + key)
 			}
@@ -312,9 +321,6 @@ func verifyRanges(events []ledger.Event, checkpoints []Checkpoint, public ed2551
 			rangeEvents := chain[checkpoint.FromSeq-1 : checkpoint.ToSeq]
 			if checkpoint.EventCount != int64(len(rangeEvents)) {
 				return fail("checkpoint_count:" + key)
-			}
-			if int64(len(rangeEvents)) != checkpoint.ToSeq-checkpoint.FromSeq+1 {
-				return fail("checkpoint_range:" + key)
 			}
 			if MerkleRoot(rangeEvents) != checkpoint.MerkleRoot {
 				return fail("merkle_root:" + key)
@@ -336,10 +342,6 @@ func verifyRanges(events []ledger.Event, checkpoints []Checkpoint, public ed2551
 		}
 		if expectedFrom != int64(len(chain))+1 {
 			return fail("checkpoint_range:" + key)
-		}
-		last := ranges[len(ranges)-1]
-		if last.Final && last.ToSeq != int64(len(chain)) {
-			return fail("checkpoint_truncated:" + key)
 		}
 	}
 	return report

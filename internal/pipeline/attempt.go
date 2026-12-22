@@ -398,6 +398,7 @@ func (state *call) toolGate(item model.Item) *model.Error {
 		return internal("audit_unavailable", "The tool history could not be checked.")
 	}
 	state.recorder.ToolCall(item.ToolCall.ID, string(item.ToolCall.Kind), item.ToolCall.Name, item.ToolCall.Arguments, execution, target, string(translated.ToolCall.Sink), translated.ToolCall.Effects)
+	state.approvalID, state.approvalExecution = "", 0
 	if execution == "provider" {
 		// A provider-executed tool is already running upstream, so the gateway cannot stop it. It
 		// still passes the full gate: the policy, the capability and the decision model decide
@@ -405,7 +406,11 @@ func (state *call) toolGate(item model.Item) *model.Error {
 		// skip the gate would make every side effect reachable by declaring it as a server tool.
 		refusal := state.evaluateToolCall(trace, *translated.ToolCall, tags)
 		if refusal == nil {
-			state.recorder.Authorize(actionID, toolEffect(*translated.ToolCall), "", state.toolInvocationHash(*translated.ToolCall))
+			invocation := state.toolInvocationHash(*translated.ToolCall)
+			if state.approvalID != "" {
+				state.recorder.ConsumeApproval(state.approvalID, invocation, state.approvalExecution+1)
+			}
+			state.recorder.Authorize(actionID, toolEffect(*translated.ToolCall), state.approvalID, invocation)
 		} else {
 			state.recorder.ToolBlocked(actionID, refusal.Code)
 			state.recorder.GateDecision("action", "block", true, true, "", refusal.Code, threat.SeverityHigh,
@@ -417,7 +422,6 @@ func (state *call) toolGate(item model.Item) *model.Error {
 		}
 		return refusal
 	}
-	state.approvalID, state.approvalExecution = "", 0
 	refusal := state.evaluateToolCall(trace, *translated.ToolCall, tags)
 	if refusal == nil {
 		if state.approvalID != "" {

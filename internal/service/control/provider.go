@@ -111,12 +111,31 @@ func (service *Service) UpdateProvider(ctx context.Context, actor access.Actor, 
 	return &info, nil
 }
 
-func (service *Service) DeleteProvider(ctx context.Context, actor access.Actor, id string) error {
+// DeleteProvider refuses while channels or routes still depend on the provider unless the operator
+// acknowledged the impact. Built-in providers are never removable.
+func (service *Service) DeleteProvider(ctx context.Context, actor access.Actor, id string, acknowledge bool) error {
 	if err := actor.RequireAdmin(); err != nil {
 		return err
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
+	record, err := service.store.ProviderRecord(ctx, id)
+	if err != nil {
+		return access.Translate(err)
+	}
+	if record.DeletedAt != nil {
+		return access.NotFound()
+	}
+	if record.Source == entity.ProviderBuiltin {
+		return access.Conflict("builtin_provider")
+	}
+	references, err := service.store.RoutesReferencingProvider(ctx, id)
+	if err != nil {
+		return access.Translate(err)
+	}
+	if (record.ChannelCount > 0 || record.ModelCount > 0 || len(references) > 0) && !acknowledge {
+		return access.Conflict("impact_requires_acknowledge")
+	}
 	if err := service.store.DeleteProvider(ctx, id); err != nil {
 		if err == repository.ErrBuiltinProvider {
 			return access.Conflict("builtin_provider")

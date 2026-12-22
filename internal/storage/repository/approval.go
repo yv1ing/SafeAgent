@@ -71,6 +71,9 @@ func (store *Store) DecidePolicyApproval(ctx context.Context, projectID, approva
 		approvalState, versionState = "granted", "active"
 	}
 	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+		if _, err := transaction.NewRaw(`SELECT pg_advisory_xact_lock(hashtext(?))`, projectID).Exec(ctx); err != nil {
+			return err
+		}
 		approval := new(entity.Approval)
 		if err := transaction.NewSelect().Model(approval).
 			Where("id = ? AND project_id = ? AND task_id = ''", approvalID, projectID).For("UPDATE").Scan(ctx); err != nil {
@@ -83,6 +86,14 @@ func (store *Store) DecidePolicyApproval(ctx context.Context, projectID, approva
 			return ErrApprovalNotPending
 		}
 		now := time.Now().UTC()
+		if approved {
+			if _, err := transaction.NewUpdate().Model((*entity.PolicyVersion)(nil)).
+				Set("state = ?", entity.PolicyStateSuperseded).
+				Where("project_id = ? AND state = ? AND approval_id <> ?", projectID, entity.PolicyStateActive, approvalID).
+				Exec(ctx); err != nil {
+				return err
+			}
+		}
 		if _, err := transaction.NewUpdate().Model((*entity.Approval)(nil)).
 			Set("state = ?, approver = ?, updated_at = ?", approvalState, approver, now).
 			Where("id = ? AND project_id = ?", approvalID, projectID).Exec(ctx); err != nil {

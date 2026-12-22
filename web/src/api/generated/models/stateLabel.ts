@@ -9,4 +9,5 @@
 export interface StateLabel {
   confidentiality?: string;
   integrity?: string;
+  taint?: string[];
 }

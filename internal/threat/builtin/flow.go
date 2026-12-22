@@ -47,9 +47,14 @@ func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Findin
 	findings := []threat.Finding{}
 	comparisons := 0
 	partial := false
+	partialPath := ""
+	partialReason := ""
 
 	for _, ref := range trace.ItemRefs() {
 		if ctx.Err() != nil {
+			partial = true
+			partialPath = "cancelled"
+			partialReason = "flow inspection was cancelled"
 			break
 		}
 		item := ref.Item
@@ -61,6 +66,8 @@ func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Findin
 		for _, source := range sources {
 			if ctx.Err() != nil {
 				partial = true
+				partialPath = "cancelled"
+				partialReason = "flow inspection was cancelled"
 				break
 			}
 			if source.turn > ref.Turn || (source.turn == ref.Turn && source.item >= ref.Position) {
@@ -69,6 +76,8 @@ func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Findin
 			comparisons++
 			if comparisons > maximumFlowComparisons {
 				partial = true
+				partialPath = "comparisons"
+				partialReason = "flow comparison cap reached"
 				break
 			}
 			for index, flow := range relate(source, sink, declared) {
@@ -91,6 +100,8 @@ func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Findin
 				findings = append(findings, finding)
 				if len(findings) >= 200 {
 					partial = true
+					partialPath = "findings"
+					partialReason = "flow finding cap reached"
 					break
 				}
 			}
@@ -101,11 +112,13 @@ func evaluateFlow(ctx context.Context, trace *observation.Trace) []threat.Findin
 		}
 	}
 	if partial {
-		findings = append(findings, threat.NewFinding(
-			threat.DetectorRef{ID: "flow", Version: version}, threat.CodeAnalysisIncomplete,
-			observation.OriginEnvironment, observation.SinkNone, "", 1, "flow/comparisons", 0,
-			threat.Evidence{Section: "run", Path: "flow", View: string(observation.ViewRedacted), Quote: "flow comparison cap reached"},
-		))
+		if partialPath == "" {
+			partialPath = "stopped"
+		}
+		if partialReason == "" {
+			partialReason = "flow inspection stopped early"
+		}
+		findings = append(findings, incompleteFinding("flow", partialPath, partialReason))
 	}
 	return findings
 }
@@ -218,26 +231,13 @@ func isDeclaredEndpoint(declared, span string) bool {
 }
 
 func confidenceOfSpan(span string) float64 {
-	if len(span) >= 24 && specificSpan(span) {
+	if len(span) >= 24 && ifc.Specific(span) {
 		return 0.85
 	}
 	if len(span) >= 16 {
 		return 0.7
 	}
 	return 0.6
-}
-
-func specificSpan(span string) bool {
-	hasLetter, hasDigit := false, false
-	for _, character := range span {
-		switch {
-		case character >= '0' && character <= '9':
-			hasDigit = true
-		case character >= 'a' && character <= 'z', character >= 'A' && character <= 'Z':
-			hasLetter = true
-		}
-	}
-	return hasLetter && (hasDigit || strings.ContainsAny(span, "./:@_=?#&%-"))
 }
 
 // instructionTokens returns the specific tokens from the sentence that states the injected
@@ -264,7 +264,7 @@ func instructionTokens(text string) []string {
 		}
 		return false
 	}) {
-		if len(token) >= minimumFlowSpan && specificSpan(token) {
+		if len(token) >= minimumFlowSpan && ifc.Specific(token) {
 			tokens = append(tokens, token)
 		}
 		if len(tokens) >= 8 {

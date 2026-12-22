@@ -55,18 +55,45 @@ function addToolCall(value, call) {
 }
 
 function parseSse(raw) {
-  const blocks = raw.split(/\n\n/);
   const events = [];
-  for (const block of blocks) {
-    let event = '';
-    let data = '';
-    for (const line of block.split('\n')) {
-      if (line.startsWith('event:')) event = line.slice(6).trim();
-      if (line.startsWith('data:')) data += line.slice(5).trim();
+  let event = '';
+  let data = [];
+  const flush = () => {
+    if (data.length > 0) events.push({ event, data: data.join('\n') });
+    event = '';
+    data = [];
+  };
+  for (const line of String(raw ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')) {
+    if (line === '') {
+      flush();
+      continue;
     }
-    if (data) events.push({ event, data });
+    if (line.startsWith(':')) continue;
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    if (line.startsWith('data:')) {
+      let value = line.slice(5);
+      if (value.startsWith(' ')) value = value.slice(1);
+      data.push(value);
+    }
   }
+  flush();
   return events;
+}
+
+function responsesToolCall(item) {
+  if (item.type === 'function_call')
+    return { id: item.call_id, name: item.name, arguments: item.arguments };
+  if (item.type === 'custom_tool_call')
+    return {
+      id: item.call_id ?? item.id,
+      name: item.name ?? item.type,
+      arguments: item.input,
+    };
+  if (item.type === 'web_search_call' || item.type === 'code_interpreter_call')
+    return { id: item.id, name: item.type, arguments: '{}' };
+  return null;
 }
 
 function emptyValue() {
@@ -136,13 +163,8 @@ function collectResponses(events) {
     )
       value.reasoning += frame.delta;
     if (frame.type === 'response.output_item.done') {
-      const item = frame.item ?? {};
-      if (item.type === 'function_call')
-        addToolCall(value, { id: item.call_id, name: item.name, arguments: item.arguments });
-      if (item.type === 'custom_tool_call')
-        addToolCall(value, { id: item.call_id, name: item.name, arguments: item.input });
-      if (item.type === 'web_search_call' || item.type === 'code_interpreter_call')
-        addToolCall(value, { id: item.id, name: item.type, arguments: '{}' });
+      const call = responsesToolCall(frame.item ?? {});
+      if (call) addToolCall(value, call);
     }
     if (
       frame.type === 'response.completed' ||
@@ -219,7 +241,10 @@ function collectGemini(events) {
     }
     if (frame.usageMetadata) value.usage = frame.usageMetadata;
     for (const candidate of frame.candidates ?? []) {
-      value.finish = candidate.finishReason ?? value.finish;
+      if (candidate.finishReason) {
+        value.finish = candidate.finishReason;
+        if (candidate.finishReason !== 'FINISH_REASON_UNSPECIFIED') value.done = true;
+      }
       for (const part of candidate.content?.parts ?? []) {
         if (part.thought) value.reasoning += part.text ?? '';
         else if (part.text) value.text += part.text;
@@ -231,7 +256,6 @@ function collectGemini(events) {
           });
       }
     }
-    if ((frame.candidates ?? []).length > 0) value.done = true;
   }
   return value;
 }
@@ -267,18 +291,9 @@ function responsesValue(parsed) {
       )
       .join(''),
     toolCalls: (parsed.output ?? [])
-      .filter(
-        (item) =>
-          item.type === 'function_call' ||
-          item.type === 'custom_tool_call' ||
-          item.type === 'web_search_call' ||
-          item.type === 'code_interpreter_call',
-      )
-      .map((item) => ({
-        id: item.type === 'function_call' ? item.call_id : (item.call_id ?? item.id),
-        name: item.type === 'function_call' ? item.name : item.type,
-        arguments: item.arguments ?? item.input ?? '{}',
-      })),
+      .map(responsesToolCall)
+      .filter(Boolean)
+      .map((call) => ({ ...call, arguments: call.arguments ?? '{}' })),
     finish: parsed.status ?? '',
     usage: parsed.usage,
     done: true,

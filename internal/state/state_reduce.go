@@ -52,8 +52,8 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, ref := range append(append([]ledger.Ref{}, event.Inputs...), event.Outputs...) {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Content, payload.Integrity, payload.Confidentiality)
-			mergeLabel(state, ref.Content, integrity, confidentiality)
+			integrity, confidentiality, taint := eventLabel(payload.Labels, ref.Content, payload.Integrity, payload.Confidentiality, payload.Taint)
+			mergeLabel(state, ref.Content, integrity, confidentiality, taint)
 		}
 		if event.ActionID != "" {
 			markObserved(state, event.ActionID)
@@ -66,12 +66,12 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, ref := range event.Inputs {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Content, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
-			mergeLabel(state, ref.Content, integrity, confidentiality)
+			integrity, confidentiality, taint := eventLabel(payload.Labels, ref.Content, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate, nil)
+			mergeLabel(state, ref.Content, integrity, confidentiality, taint)
 		}
 		for _, ref := range event.Outputs {
-			integrity, confidentiality := eventLabel(payload.Labels, ref.Content, ledger.IntegrityUntrusted, ledger.ConfidentialityPublic)
-			mergeLabel(state, ref.Content, integrity, confidentiality)
+			integrity, confidentiality, taint := eventLabel(payload.Labels, ref.Content, ledger.IntegrityUntrusted, ledger.ConfidentialityPublic, nil)
+			mergeLabel(state, ref.Content, integrity, confidentiality, taint)
 		}
 	case ledger.KindModelCallProposed:
 		payload, err := ledger.DecodePayload[ledger.ActionProposed](event)
@@ -163,7 +163,7 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, label := range payload.Labels {
-			mergeLabel(state, label.Content, label.Integrity, label.Confidentiality)
+			mergeLabel(state, label.Content, label.Integrity, label.Confidentiality, label.Taint)
 		}
 		for _, capability := range payload.Capabilities {
 			grantCapability(state, Capability{
@@ -178,7 +178,7 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		state.Expected++
 		state.Observed++
 		for _, label := range payload.Labels {
-			mergeLabel(state, label.Content, label.Integrity, label.Confidentiality)
+			mergeLabel(state, label.Content, label.Integrity, label.Confidentiality, label.Taint)
 		}
 		kept := state.Capabilities[:0]
 		for _, capability := range state.Capabilities {

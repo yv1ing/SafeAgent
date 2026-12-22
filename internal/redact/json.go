@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/json"
+	"sort"
 	"strconv"
 
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
@@ -40,7 +41,13 @@ func (applier *applier) redactValue(value any, path string) (any, error) {
 		return result, nil
 	case map[string]any:
 		result := make(map[string]any, len(typed))
-		for key, item := range typed {
+		keys := make([]string, 0, len(typed))
+		for key := range typed {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			item := typed[key]
 			if err := applier.immutable(key); err != nil {
 				return nil, err
 			}
@@ -95,5 +102,6 @@ func (scope *Scope) ApplyAuxiliaryBody(body []byte) ([]byte, *Result, error) {
 		object["model"] = modelName
 		out = model.Marshal(object)
 	}
+	real.result.Marks = real.marks
 	return out, real.result, nil
 }

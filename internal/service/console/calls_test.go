@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
+	"github.com/yv1ing/SafeAgent/internal/ledger"
 	"github.com/yv1ing/SafeAgent/internal/service/access"
 )
 
@@ -93,5 +94,25 @@ func TestCallFilterConvertsClassifiedAxes(t *testing.T) {
 	}
 	if filter.Limit != 6 {
 		t.Fatalf("limit = %d", filter.Limit)
+	}
+}
+
+func TestAttemptsUpdateExecutedAttempts(t *testing.T) {
+	events := []ledger.Event{
+		{Kind: ledger.KindModelAttempt, Payload: ledger.MustMarshal(ledger.ActionProposed{
+			ActionID: "act_attempt_1", ActionType: ledger.ActionProviderAttempt,
+			ChannelID: "channel_1", ChannelName: "main", ModelID: "model_1", UpstreamModel: "upstream", Format: "openai_chat", Attempt: 1,
+		})},
+		{Kind: ledger.KindModelAttempt, Payload: ledger.MustMarshal(ledger.ActionExecuted{
+			ActionID: "act_attempt_1", ActionType: ledger.ActionProviderAttempt, Attempt: 1,
+			Outcome: classify.OutcomeOK, DurationMS: 42, FirstTokenMS: 9,
+		})},
+	}
+	attempts := Attempts(events)
+	if len(attempts) != 1 {
+		t.Fatalf("attempts = %+v", attempts)
+	}
+	if attempts[0].Result != "succeeded" || attempts[0].DurationMillis != 42 || attempts[0].FirstTokenMillis != 9 || attempts[0].ChannelName != "main" {
+		t.Fatalf("attempt = %+v", attempts[0])
 	}
 }

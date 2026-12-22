@@ -1008,7 +1008,10 @@ function requestFor(client, route, kind, stream) {
                     thinkingConfig: { includeThoughts: true, thinkingBudget: 512 },
                   },
                 }),
-      expect: (value) => /\b(2\/7|two sevenths)\b/i.test(value.text) || /0\.28/.test(value.text),
+      expect: (value) =>
+        /\b(2\/7|two sevenths)\b/i.test(value.text) ||
+        /0\.28/.test(value.text) ||
+        /\\[dt]?frac\{2\}\{7\}/.test(value.text.replace(/\s+/g, '')),
       optional: (value) => (value.reasoning ?? []).length === 0,
     };
   }
@@ -1561,7 +1564,25 @@ async function classifyTraffic() {
 await login();
 const results = [];
 
+let redactionLock = Promise.resolve();
+
+function serialized(fn) {
+  const previous = redactionLock;
+  let release;
+  redactionLock = new Promise((resolve) => {
+    release = resolve;
+  });
+  return previous.then(fn).finally(release);
+}
+
 async function runCase(stream, definition, client, route) {
+  if (definition.verifyRedaction) {
+    return serialized(() => runCaseInner(stream, definition, client, route));
+  }
+  return runCaseInner(stream, definition, client, route);
+}
+
+async function runCaseInner(stream, definition, client, route) {
   const label = `${stream ? 'stream' : 'json'} ${definition.kind} ${client}->${route}`;
   const caseStarted = Date.now();
   let result;

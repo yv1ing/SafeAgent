@@ -28,6 +28,7 @@ test('Claude stream-json exposes tool results, usage, cost and MCP names', () =>
       },
     }) +
     line({ type: 'system', subtype: 'hook_started', hook_name: 'PreToolUse' }) +
+    line({ type: 'system', subtype: 'hook_response', hook_name: 'PreToolUse' }) +
     line({ type: 'system', subtype: 'compact_boundary' }) +
     line({
       type: 'result',
@@ -153,7 +154,7 @@ test('Agy stream-json exposes init, text deltas, tool steps, usage and errors', 
       event: 'step_update',
       step_update: {
         conversation_id: 'agy-session',
-        step_index: 1,
+        step_index: 2,
         state: 'DONE',
         step_type: 'tool',
         tool_info: { name: 'run_command', parameters: {}, error: { message: 'denied' } },
@@ -235,4 +236,86 @@ test('Pi JSON mode exposes tool execution, usage and compaction', () => {
   assert.equal(parsed.usage.input_tokens, 2);
   assert.equal(parsed.session_id, 'pi-session');
   assert.equal(parsed.compactions, 1);
+});
+
+test('CLI lifecycle events do not duplicate tools or hooks', () => {
+  const claude = parseAgent(
+    'claude',
+    line({ type: 'system', subtype: 'hook_started', hook_name: 'PreToolUse' }) +
+      line({ type: 'system', subtype: 'hook_response', hook_name: 'PreToolUse' }) +
+      line({
+        type: 'assistant',
+        message: { id: 'm1', content: [{ type: 'tool_use', name: 'Read', input: {} }] },
+      }) +
+      line({
+        type: 'user',
+        message: { content: [{ type: 'tool_result', content: 'ok' }] },
+      }),
+  );
+  assert.equal(claude.hooks, 1);
+  assert.deepEqual(
+    claude.tools.map((tool) => tool.ok),
+    [true],
+  );
+
+  const codex = parseAgent(
+    'codex',
+    line({
+      type: 'item.started',
+      item: { id: 'i1', type: 'command_execution', status: 'in_progress' },
+    }) +
+      line({
+        type: 'item.completed',
+        item: { id: 'i1', type: 'command_execution', status: 'completed', exit_code: 0 },
+      }),
+  );
+  assert.equal(codex.tools.length, 1);
+  assert.equal(codex.tools[0].ok, true);
+  assert.equal(codex.parallel_groups, 1);
+  assert.equal(toolSucceeded(codex, 'shell_command'), true);
+
+  const pendingCodex = parseAgent(
+    'codex',
+    line({
+      type: 'item.started',
+      item: { id: 'i2', type: 'command_execution', status: 'in_progress' },
+    }),
+  );
+  assert.equal(toolSucceeded(pendingCodex, 'shell_command'), false);
+
+  const agy = parseAgent(
+    'agy',
+    line({
+      event: 'step_update',
+      step_update: {
+        conversation_id: 'a',
+        step_index: 4,
+        state: 'ACTIVE',
+        step_type: 'tool',
+        tool_info: { name: 'read_file', parameters: {} },
+      },
+    }) +
+      line({
+        event: 'step_update',
+        step_update: {
+          conversation_id: 'a',
+          step_index: 4,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_info: { name: 'read_file', output: 'ok' },
+        },
+      }),
+  );
+  assert.equal(agy.tools.length, 1);
+  assert.equal(agy.tools[0].ok, true);
+  assert.equal(agy.parallel_groups, 1);
+
+  const pi = parseAgent(
+    'pi',
+    line({ type: 'tool_execution_start', toolName: 'read', args: {} }) +
+      line({ type: 'tool_execution_end', toolName: 'read', isError: false, result: 'ok' }),
+  );
+  assert.equal(pi.tools.length, 1);
+  assert.equal(pi.tools[0].ok, true);
+  assert.equal(toolSucceeded(pi, 'read'), true);
 });

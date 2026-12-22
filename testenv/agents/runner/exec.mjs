@@ -168,11 +168,39 @@ export async function snapshot(keyID) {
   return new Set((page.items ?? []).map((call) => call.id));
 }
 
+export async function newCalls(keyID, before, get = consoleGet) {
+  const calls = [];
+  let path = `/projects/${project}/calls?agent_key_id=${keyID}&limit=100`;
+  for (let page = 0; page < 100 && path; page += 1) {
+    const response = await get(path);
+    let reachedSnapshot = false;
+    for (const call of response.items ?? []) {
+      if (before.has(call.id)) {
+        reachedSnapshot = true;
+        break;
+      }
+      calls.push(call);
+    }
+    if (reachedSnapshot) return calls;
+    if (!response.next) return calls;
+    if (response.next.before == null || response.next.before_id == null) {
+      throw new Error('call pagination returned an incomplete cursor');
+    }
+    const query = new URLSearchParams({
+      agent_key_id: keyID,
+      limit: '100',
+      before: response.next.before,
+      before_id: response.next.before_id,
+    });
+    path = `/projects/${project}/calls?${query.toString()}`;
+  }
+  throw new Error('call pagination did not reach the snapshot within 100 pages');
+}
+
 export async function callsSince(keyID, before) {
   let calls = [];
   for (let attempt = 0; attempt < 20; attempt++) {
-    const page = await consoleGet(`/projects/${project}/calls?agent_key_id=${keyID}&limit=100`);
-    calls = (page.items ?? []).filter((call) => !before.has(call.id));
+    calls = await newCalls(keyID, before);
     if (calls.length > 0 && calls.every((call) => call.state !== 'running')) break;
     await sleep(250);
   }

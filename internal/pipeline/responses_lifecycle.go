@@ -58,11 +58,13 @@ func (pipeline *Pipeline) InputItems(ctx context.Context, key, responseID string
 	if auditFailure != nil {
 		return nil, nil, auditFailure
 	}
-	_, items, failure := pipeline.storedResponse(ctx, identity, responseID)
+	response, items, failure := pipeline.storedResponse(ctx, identity, responseID)
 	if failure != nil {
 		return nil, nil, pipeline.endAuxiliary(ctx, auxiliary, failure)
 	}
-	encoded, losses, err := responses.EncodeInputItems(items)
+	peer := codec.Peer{Side: codec.Client, Vendor: model.VendorOpenAI, Model: response.Meta.Model,
+		Envelope: Envelope{Secret: pipeline.secret, Binding: identity.AgentKey.ID}}
+	encoded, losses, err := responses.EncodeInputItems(items, peer)
 	if err != nil {
 		failure := internal("encode_failed", "The input items could not be encoded.")
 		return nil, nil, pipeline.endAuxiliary(ctx, auxiliary, failure)

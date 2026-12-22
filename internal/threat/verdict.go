@@ -1,4 +1,4 @@
-// Package threat owns findings, the three-axis catalogue, deterministic detectors, the ten
+// Package threat owns findings, the three-axis catalogue, deterministic detectors, the six
 // task invariants and the preview verdict rules used by the policy tester.
 package threat
 

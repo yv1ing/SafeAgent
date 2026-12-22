@@ -307,3 +307,29 @@ func TestThoughtSignatureForDifferentTextIsReportedAsDropped(t *testing.T) {
 		t.Fatalf("a signature covering the part must be sent: %q", sealed)
 	}
 }
+
+func TestExplicitFunctionResponseIDConsumesItsPendingCall(t *testing.T) {
+	body := []byte(`{"contents":[
+		{"role":"model","parts":[
+			{"functionCall":{"name":"read","args":{"p":1},"id":"call_1"}},
+			{"functionCall":{"name":"read","args":{"p":2},"id":"call_2"}}
+		]},
+		{"role":"user","parts":[
+			{"functionResponse":{"name":"read","id":"call_2","response":{"result":"two"}}},
+			{"functionResponse":{"name":"read","response":{"result":"one"}}}
+		]}
+	]}`)
+	request, _, err := gemini.New().DecodeRequest(body, nil, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results []string
+	for _, item := range request.Items {
+		if item.Kind == model.ItemToolResult {
+			results = append(results, item.CallID)
+		}
+	}
+	if len(results) != 2 || results[0] != "call_2" || results[1] != "call_1" {
+		t.Fatalf("function results paired with the wrong calls: %v", results)
+	}
+}

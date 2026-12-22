@@ -23,19 +23,20 @@ func DecodeCitations(entry map[string]any) []model.Citation {
 }
 
 func DecodeCitation(kind model.Format, object map[string]any) model.Citation {
+	source := object
 	if kind == model.Chat {
 		if nested := model.Object(object["url_citation"]); nested != nil {
-			object = nested
+			source = nested
 		}
 	}
 	citation := model.Citation{
-		Kind: model.String(object["type"]), CitedText: model.String(object["cited_text"]),
-		URL: model.String(object["url"]), Title: model.String(object["title"]),
+		Kind: model.String(object["type"]), CitedText: model.String(source["cited_text"]),
+		URL: model.String(source["url"]), Title: model.String(source["title"]),
 		Raw: &model.Raw{Format: kind, Fields: map[string]json.RawMessage{"native": model.Marshal(object)}},
 	}
-	start, end := object["start_char_index"], object["end_char_index"]
+	start, end := source["start_char_index"], source["end_char_index"]
 	if kind == model.Responses || kind == model.Chat {
-		start, end = object["start_index"], object["end_index"]
+		start, end = source["start_index"], source["end_index"]
 	}
 	if value, ok := model.Integer(start); ok {
 		citation.Start = &value

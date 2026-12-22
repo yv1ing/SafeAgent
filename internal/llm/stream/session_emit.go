@@ -30,8 +30,9 @@ func (session *Session) emit(event model.Event) *model.Error {
 			return nil
 		}
 		state := &itemState{item: stripItemContent(*event.Item), parts: map[int]*partState{}}
-		state.tool = state.item.Kind == model.ItemToolCall || state.item.Kind == model.ItemServerToolCall
-		if state.tool {
+		call := state.item.Kind == model.ItemToolCall || state.item.Kind == model.ItemServerToolCall
+		state.tool = call || state.item.Kind == model.ItemServerToolResult
+		if call {
 			session.toolItems++
 		}
 		if state.item.ToolCall != nil {
@@ -140,7 +141,7 @@ func (session *Session) emit(event model.Event) *model.Error {
 		session.materialize(state)
 		session.normalizeTool(&state.item)
 		event.Item = &state.item
-		if (state.tool || state.item.Kind == model.ItemServerToolResult) && !state.judged {
+		if state.tool && !state.judged {
 			state.judged = true
 			if session.gate != nil {
 				if failure := session.judge(event.ItemIndex, state); failure != nil {

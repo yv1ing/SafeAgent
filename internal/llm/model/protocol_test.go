@@ -345,3 +345,47 @@ func TestMissingToolReasoningOnlyAppliesWithoutReasoning(t *testing.T) {
 		t.Fatal("a tool call without reasoning must be detected")
 	}
 }
+
+func TestReasoningAndRepairCoverSystemItems(t *testing.T) {
+	request := &model.Request{Source: model.Messages, System: []model.Item{
+		{Kind: model.ItemReasoning, Role: model.RoleSystem, Parts: []model.Part{{Kind: model.PartReasoningText, Text: "system thought"}}, Reasoning: &model.Reasoning{Visibility: "full", Signature: &model.Signature{Vendor: model.VendorAnthropic, Blob: "a"}}},
+		{Kind: model.ItemMessage, Role: model.RoleSystem, Parts: []model.Part{{Kind: model.PartText, Text: ""}}},
+	}}
+	losses := model.AdaptReasoning(request, model.VendorGoogle, model.Gemini)
+	if len(losses) != 1 || request.System[0].Reasoning.Signature != nil {
+		t.Fatalf("system reasoning was not adapted: %+v %+v", losses, request.System)
+	}
+	repairs := model.RepairRequest(request, model.Gemini)
+	if len(repairs) != 1 || len(request.System) != 1 {
+		t.Fatalf("an empty system item was not repaired: %+v %+v", repairs, request.System)
+	}
+}
+
+func TestResponsesCannotCarryNonTextSystemContent(t *testing.T) {
+	request := &model.Request{Source: model.Chat, System: []model.Item{{Kind: model.ItemMessage, Role: model.RoleSystem,
+		Parts: []model.Part{{Kind: model.PartMedia, Media: &model.Media{Kind: "image", MIMEType: "image/png", URL: "https://example.com/a.png"}}}}}}
+	for _, loss := range model.ValidateRequestCapability(request, model.Capability{Format: model.Responses}) {
+		if loss.Fatal() {
+			return
+		}
+	}
+	t.Fatal("non-text system content for Responses was not fatal")
+}
+
+func TestNonMessageSystemItemsAreFatal(t *testing.T) {
+	request := &model.Request{Source: model.Messages, System: []model.Item{{
+		Kind: model.ItemToolCall, Role: model.RoleSystem,
+		ToolCall: &model.ToolCall{Kind: model.ToolFunction, ID: "call_1", Name: "read", Arguments: "{}"},
+	}}}
+	for _, cap := range []model.Capability{{Format: model.Responses}, {Format: model.Messages}, {Format: model.Chat}} {
+		fatal := false
+		for _, loss := range model.ValidateRequestCapability(request, cap) {
+			if loss.Fatal() {
+				fatal = true
+			}
+		}
+		if !fatal {
+			t.Fatalf("non-message system item was accepted for %s", cap.Format)
+		}
+	}
+}

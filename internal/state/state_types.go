@@ -1,5 +1,5 @@
 // Package state reduces one agent instance event chain into the materialised security state:
-// labels, capabilities, obligations, actions and coverage. Task-level values are aggregated from
+// labels, capabilities, actions and coverage. Task-level values are aggregated from
 // instance states by the projection; task authority state lives in internal/authority.
 package state
 
@@ -11,8 +11,9 @@ import (
 )
 
 type Label struct {
-	Integrity       string `json:"integrity"`
-	Confidentiality string `json:"confidentiality"`
+	Integrity       string   `json:"integrity"`
+	Confidentiality string   `json:"confidentiality"`
+	Taint           []string `json:"taint,omitempty"`
 }
 
 type Capability struct {
@@ -20,15 +21,6 @@ type Capability struct {
 	Delegated     bool   `json:"delegated,omitempty"`
 	ChildInstance string `json:"child_instance,omitempty"`
 	SourceEvent   string `json:"source_event,omitempty"`
-}
-
-type Obligation struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Subject  string `json:"subject"`
-	Requires string `json:"requires"`
-	State    string `json:"state"`
-	Deadline string `json:"deadline,omitempty"`
 }
 
 type Action struct {
@@ -58,7 +50,6 @@ type State struct {
 	Interrupted      bool              `json:"interrupted,omitempty"`
 	Labels           map[string]Label  `json:"labels"`
 	Capabilities     []Capability      `json:"capabilities"`
-	Obligations      []Obligation      `json:"obligations"`
 	Actions          map[string]Action `json:"actions"`
 	Risk             Risk              `json:"risk"`
 	Coverage         float64           `json:"coverage"`

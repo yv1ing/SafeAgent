@@ -32,7 +32,7 @@ func (store *Store) DecisionConfig(ctx context.Context, projectID string) (*enti
 	return config, nil
 }
 
-func (store *Store) SaveDecisionConfig(ctx context.Context, config *entity.DecisionModelConfig) error {
+func (store *Store) SaveDecisionConfig(ctx context.Context, config *entity.DecisionModelConfig, clearAPIKey bool) error {
 	config.UpdatedAt = time.Now().UTC()
 	apiKey := config.APIKey
 	config.APIKey = ""
@@ -40,6 +40,11 @@ func (store *Store) SaveDecisionConfig(ctx context.Context, config *entity.Decis
 		if _, err := tx.NewInsert().Model(config).
 			On("CONFLICT (project_id) DO UPDATE SET enabled = EXCLUDED.enabled, kind = EXCLUDED.kind, endpoint = EXCLUDED.endpoint, model = EXCLUDED.model, timeout_seconds = EXCLUDED.timeout_seconds, allow_private = EXCLUDED.allow_private, daily_token_budget = EXCLUDED.daily_token_budget, authorize_below = EXCLUDED.authorize_below, updated_at = EXCLUDED.updated_at").
 			Exec(ctx); err != nil {
+			return err
+		}
+		if clearAPIKey {
+			_, err := tx.NewDelete().Model((*entity.Secret)(nil)).
+				Where("kind = 'decision_model' AND owner_id = ?", config.ProjectID).Exec(ctx)
 			return err
 		}
 		if apiKey == "" {
@@ -68,7 +73,7 @@ func (store *Store) ReserveDecisionTokens(ctx context.Context, projectID string,
 	now := time.Now().UTC()
 	day := now.Format("2006-01-02")
 	if estimate < 0 {
-		return false, now, errNegativeTokens
+		return false, now, ErrNegativeTokens
 	}
 	if limit > 0 && estimate > limit {
 		return false, now, nil
@@ -99,7 +104,7 @@ func (store *Store) ReserveDecisionTokens(ctx context.Context, projectID string,
 // the estimate, because the provider may have billed the input.
 func (store *Store) SettleDecisionTokens(ctx context.Context, projectID string, day time.Time, estimate, actual int64) error {
 	if estimate < 0 || actual < 0 {
-		return errNegativeTokens
+		return ErrNegativeTokens
 	}
 	_, err := store.DB.NewRaw(`UPDATE decision_model_usage SET tokens = GREATEST(tokens - ? + ?, 0)
 		WHERE project_id = ? AND day = ?`, estimate, actual, projectID, day.UTC().Format("2006-01-02")).Exec(ctx)

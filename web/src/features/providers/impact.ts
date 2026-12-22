@@ -25,7 +25,7 @@ export function impactReport(
       (route) => `${route.route_name} (${projectName(route.project_id)}) × ${route.target_count}`,
     ),
     projects: impact.projects.map(projectName),
-    replacements: replacements.map((replacement) => replacement.label),
+    replacements: replacements.map((replacement) => ({ ...replacement })),
   };
 }
 
@@ -37,4 +37,11 @@ export function replacementOptions<T extends { id: string }>(
   return items
     .filter((item) => item.id !== excludeId)
     .map((item) => ({ id: item.id, label: label(item) }));
+}
+
+export function providerReferenceCounts(provider: {
+  channel_count?: number;
+  model_count?: number;
+}): { channels: number; models: number } {
+  return { channels: provider.channel_count ?? 0, models: provider.model_count ?? 0 };
 }

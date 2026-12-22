@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -64,10 +65,46 @@ func (service *Service) channelSecret(ctx context.Context, channelID string) (st
 	return "", access.Invalid("invalid_secret")
 }
 
-func fetchModels(ctx context.Context, endpoint provider.EndpointSpec, url, secret string, channelHeaders map[string]string, allowPrivate bool) ([]string, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+const maximumDiscoveryPages = 20
+
+func fetchModels(ctx context.Context, endpoint provider.EndpointSpec, discoveryURL, secret string, channelHeaders map[string]string, allowPrivate bool) ([]string, error) {
+	seen := map[string]bool{}
+	unique := []string{}
+	visited := map[string]bool{}
+	nextURL := discoveryURL
+	for page := 0; page < maximumDiscoveryPages; page++ {
+		if visited[nextURL] {
+			return nil, access.Invalid("upstream_listing_incomplete")
+		}
+		visited[nextURL] = true
+		names, next, err := fetchModelPage(ctx, endpoint, nextURL, secret, channelHeaders, allowPrivate)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			name = strings.TrimSpace(name)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			unique = append(unique, name)
+		}
+		if len(next) == 0 {
+			return unique, nil
+		}
+		following, err := withQuery(nextURL, next)
+		if err != nil {
+			return nil, access.Invalid("invalid_endpoint")
+		}
+		nextURL = following
+	}
+	return nil, access.Invalid("upstream_listing_incomplete")
+}
+
+func fetchModelPage(ctx context.Context, endpoint provider.EndpointSpec, discoveryURL, secret string, channelHeaders map[string]string, allowPrivate bool) ([]string, url.Values, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.ApplyQuery(discoveryURL, secret), nil)
 	if err != nil {
-		return nil, access.Invalid("invalid_endpoint")
+		return nil, nil, access.Invalid("invalid_endpoint")
 	}
 	for name, value := range channelHeaders {
 		request.Header.Set(name, value)
@@ -80,31 +117,37 @@ func fetchModels(ctx context.Context, endpoint provider.EndpointSpec, url, secre
 	request.Header.Set("Accept", "application/json")
 	response, err := netguard.Client(allowPrivate, 15*time.Second).Do(request)
 	if err != nil {
-		return nil, access.Invalid("upstream_unreachable")
+		return nil, nil, access.Invalid("upstream_unreachable")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, access.Invalid("upstream_rejected")
+		return nil, nil, access.Invalid("upstream_rejected")
 	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
-		return nil, access.Invalid("upstream_unreachable")
+		return nil, nil, access.Invalid("upstream_unreachable")
 	}
-	names, err := provider.ParseModels(endpoint.Discovery.Shape, payload)
+	page, err := provider.ParseModelPage(endpoint.Discovery.Shape, payload)
 	if err != nil {
-		return nil, access.Invalid("upstream_rejected")
+		return nil, nil, access.Invalid("upstream_rejected")
 	}
-	seen := map[string]bool{}
-	unique := make([]string, 0, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
+	return page.Names, page.Next, nil
+}
+
+func withQuery(address string, next url.Values) (string, error) {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return "", err
+	}
+	query := parsed.Query()
+	for name, values := range next {
+		if len(values) == 0 {
 			continue
 		}
-		seen[name] = true
-		unique = append(unique, name)
+		query.Set(name, values[0])
 	}
-	return unique, nil
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
 }
 
 // ImportModelsResult reports what a discovery import changed. Existing catalog models are skipped,

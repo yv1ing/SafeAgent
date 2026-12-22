@@ -325,7 +325,6 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 	for index := offset; index < len(items); index++ {
 		item := items[index]
 		first := len(refs)
-		integrity, confidentiality := labelsForItem(item)
 		label := recorder.LabelFor(item, "client")
 		for partIndex := range item.Parts {
 			part := &item.Parts[partIndex]
@@ -337,15 +336,15 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 				if part.Media != nil && part.Media.MIMEType != "" {
 					mediaType = part.Media.MIMEType
 				}
-				content := recorder.OpaqueRef(eventID, "observation", mediaType, integrity, confidentiality)
+				content := recorder.OpaqueRef(eventID, "observation", mediaType, label)
 				refs = append(refs, ledger.Ref{Content: content, Role: "observation"})
-				labels = append(labels, ledger.LabelRef{Content: content, Integrity: integrity, Confidentiality: confidentiality})
+				labels = append(labels, ledger.LabelRef{Content: content, Integrity: string(label.Integrity), Confidentiality: string(label.Confidentiality), Taint: taintStrings(label.Taint)})
 				continue
 			}
 			content := recorder.recordLabelled(eventID, "observation", []byte(part.Text), "text/plain", label)
 			if content != "" {
 				refs = append(refs, ledger.Ref{Content: content, Role: "observation"})
-				labels = append(labels, ledger.LabelRef{Content: content, Integrity: integrity, Confidentiality: confidentiality})
+				labels = append(labels, ledger.LabelRef{Content: content, Integrity: string(label.Integrity), Confidentiality: string(label.Confidentiality), Taint: taintStrings(label.Taint)})
 				recorder.observedText[content] = part.Text
 			}
 		}
@@ -362,7 +361,10 @@ func (recorder *Recorder) ObserveRequest(items []model.Item, offset int, hits []
 			ID: eventID, Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress,
 			Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
 			At: time.Now().UTC(), Outputs: refs, Capture: captureFor(ledger.BoundaryIngress),
-			Payload: ledger.ContentObserved{Source: "client", Integrity: integrity, Confidentiality: confidentiality, Labels: labels, CallID: recorder.call.ID, Redactions: hits},
+			Payload: ledger.ContentObserved{
+				Source: "client", Integrity: integrity, Confidentiality: confidentiality,
+				Taint: strongestTaints(labels), Labels: labels, CallID: recorder.call.ID, Redactions: hits,
+			},
 		})
 	}
 	return refs
@@ -375,20 +377,21 @@ func (recorder *Recorder) ObserveSystem(text string) {
 		return
 	}
 	eventID := ledger.NewID("evt")
-	content := recorder.ContentRef(eventID, "system", []byte(text), "text/plain", ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	label := contentLabel("system", recorder.call.ID, recorder.instanceID, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	content := recorder.recordLabelled(eventID, "system", []byte(text), "text/plain", label)
 	if content == "" {
 		return
 	}
 	recorder.observedText[content] = text
 	ref := ledger.Ref{Content: content, Role: "system"}
+	labels := []ledger.LabelRef{{Content: content, Integrity: string(label.Integrity), Confidentiality: string(label.Confidentiality), Taint: taintStrings(label.Taint)}}
 	recorder.append(ledger.Draft{
 		ID: eventID, Kind: ledger.KindContentObserved, Boundary: ledger.BoundaryIngress,
 		Actor: ledger.ActorGateway, Principal: recorder.principal, CallID: recorder.call.ID,
 		At: time.Now().UTC(), Outputs: []ledger.Ref{ref}, Capture: captureFor(ledger.BoundaryIngress),
 		Payload: ledger.ContentObserved{
 			Source: "client", Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate,
-			Labels: []ledger.LabelRef{{Content: content, Integrity: ledger.IntegrityTrusted, Confidentiality: ledger.ConfidentialityPrivate}},
-			CallID: recorder.call.ID,
+			Taint: strongestTaints(labels), Labels: labels, CallID: recorder.call.ID,
 		},
 	})
 }
@@ -406,10 +409,11 @@ func (recorder *Recorder) AssembleTools(tools []model.Tool) {
 		if tool.Description == "" {
 			continue
 		}
-		content := recorder.ContentRef(eventID, "tool_description", []byte(tool.Description), "text/plain", ledger.IntegrityUntrusted, ledger.ConfidentialityPublic)
+		label := contentLabel("tool_description", recorder.call.ID, recorder.instanceID, ledger.IntegrityUntrusted, ledger.ConfidentialityPublic)
+		content := recorder.recordLabelled(eventID, "tool_description", []byte(tool.Description), "text/plain", label)
 		if content != "" {
 			refs = append(refs, ledger.Ref{Content: content, Role: "tool_description"})
-			labels = append(labels, ledger.LabelRef{Content: content, Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPublic})
+			labels = append(labels, ledger.LabelRef{Content: content, Integrity: string(label.Integrity), Confidentiality: string(label.Confidentiality), Taint: taintStrings(label.Taint)})
 		}
 	}
 	recorder.append(ledger.Draft{
@@ -425,9 +429,8 @@ func (recorder *Recorder) ToolCall(toolCallID, kind, name, arguments, execution,
 	eventID := ledger.NewID("evt")
 	used := recorder.usedSegments(arguments, target)
 	inputs := make([]ledger.Ref, 0, len(used)+len(recorder.toolResults))
-	label := ifc.Label{Integrity: ifc.Trusted, Confidentiality: ifc.Private, Provenance: ifc.Provenance{
-		Origin: "tool_arguments", CallID: recorder.call.ID, InstanceID: recorder.instanceID, SourceRefs: used,
-	}}
+	label := contentLabel("tool_arguments", recorder.call.ID, recorder.instanceID, ledger.IntegrityTrusted, ledger.ConfidentialityPrivate)
+	label.Provenance.SourceRefs = used
 	for _, content := range used {
 		inputs = append(inputs, ledger.Ref{Content: content, Role: ledger.RoleTextMatch})
 		if source, ok := recorder.Label(content); ok {
@@ -465,11 +468,7 @@ func (recorder *Recorder) ToolResultContent(eventID, content string) (string, le
 	if content == "" {
 		return "", ledger.ContentRef{}, ledger.ContentObject{}, false
 	}
-	label := ifc.Label{
-		Integrity: ifc.Untrusted, Confidentiality: ifc.Private,
-		Provenance: ifc.Provenance{Origin: "tool_result", CallID: recorder.call.ID, InstanceID: recorder.instanceID},
-		Taint:      []ifc.Taint{ifc.TaintInstruction},
-	}
+	label := contentLabel("tool_result", recorder.call.ID, recorder.instanceID, ledger.IntegrityUntrusted, ledger.ConfidentialityPrivate)
 	contentID := recorder.recordLabelled(eventID, "tool_result", []byte(content), "text/plain", label)
 	reference, found := recorder.refs[contentID]
 	if !found {

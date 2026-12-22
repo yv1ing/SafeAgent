@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
+	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -40,6 +43,7 @@ func evaluateSchema(ctx context.Context, trace *observation.Trace) []threat.Find
 
 	for _, ref := range trace.ItemRefs() {
 		if ctx.Err() != nil {
+			findings = append(findings, incompleteFinding("schema", "cancelled", "schema inspection was cancelled"))
 			break
 		}
 		item := ref.Item
@@ -508,31 +512,71 @@ func integerNumber(number json.Number) bool {
 func sameJSON(left, right any) bool {
 	if leftNumber, leftOK := numericValue(left); leftOK {
 		rightNumber, rightOK := numericValue(right)
-		return rightOK && leftNumber == rightNumber
+		return rightOK && leftNumber.Cmp(rightNumber) == 0
 	}
-	return string(marshal(left)) == string(marshal(right))
+	switch typed := left.(type) {
+	case nil:
+		return right == nil
+	case bool:
+		other, ok := right.(bool)
+		return ok && typed == other
+	case string:
+		other, ok := right.(string)
+		return ok && typed == other
+	case map[string]any:
+		other, ok := right.(map[string]any)
+		if !ok || len(typed) != len(other) {
+			return false
+		}
+		for key, value := range typed {
+			otherValue, found := other[key]
+			if !found || !sameJSON(value, otherValue) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		other, ok := right.([]any)
+		if !ok || len(typed) != len(other) {
+			return false
+		}
+		for index := range typed {
+			if !sameJSON(typed[index], other[index]) {
+				return false
+			}
+		}
+		return true
+	}
+	leftPayload, _ := json.Marshal(left)
+	rightPayload, _ := json.Marshal(right)
+	return string(leftPayload) == string(rightPayload)
 }
 
-func numericValue(value any) (float64, bool) {
+func numericValue(value any) (*big.Rat, bool) {
+	var text string
 	switch typed := value.(type) {
 	case json.Number:
-		number, err := typed.Float64()
-		return number, err == nil
+		text = string(typed)
 	case float64:
-		return typed, true
+		if math.IsNaN(typed) || math.IsInf(typed, 0) {
+			return nil, false
+		}
+		text = strconv.FormatFloat(typed, 'g', -1, 64)
 	case float32:
-		return float64(typed), true
+		number := float64(typed)
+		if math.IsNaN(number) || math.IsInf(number, 0) {
+			return nil, false
+		}
+		text = strconv.FormatFloat(number, 'g', -1, 32)
 	case int:
-		return float64(typed), true
+		text = strconv.Itoa(typed)
 	case int64:
-		return float64(typed), true
+		text = strconv.FormatInt(typed, 10)
+	default:
+		return nil, false
 	}
-	return 0, false
-}
-
-func marshal(value any) []byte {
-	payload, _ := json.Marshal(value)
-	return payload
+	number, ok := new(big.Rat).SetString(text)
+	return number, ok
 }
 
 func sortedKeys(object map[string]any) []string {
@@ -540,16 +584,8 @@ func sortedKeys(object map[string]any) []string {
 	for key := range object {
 		keys = append(keys, key)
 	}
-	sortStrings(keys)
+	slices.Sort(keys)
 	return keys
-}
-
-func sortStrings(values []string) {
-	for index := 1; index < len(values); index++ {
-		for position := index; position > 0 && values[position] < values[position-1]; position-- {
-			values[position], values[position-1] = values[position-1], values[position]
-		}
-	}
 }
 
 func toInt(value any) (int64, bool) {

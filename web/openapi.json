@@ -2884,7 +2884,8 @@
             "enum": [
               "pending",
               "active",
-              "rejected"
+              "rejected",
+              "superseded"
             ],
             "type": "string"
           },
@@ -3107,6 +3108,9 @@
           "label": {
             "type": "string"
           },
+          "model_count": {
+            "type": "integer"
+          },
           "seed_version": {
             "type": "integer"
           },
@@ -3132,6 +3136,7 @@
           "seed_version",
           "version",
           "channel_count",
+          "model_count",
           "formats",
           "endpoints",
           "created_at",
@@ -3750,6 +3755,9 @@
             },
             "type": "array"
           },
+          "authority": {
+            "$ref": "#/components/schemas/ConsoleIntegrityView"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/ConsoleCallView"
@@ -3833,7 +3841,8 @@
           "assignments",
           "annotations",
           "corrected",
-          "integrity"
+          "integrity",
+          "authority"
         ],
         "type": "object"
       },
@@ -4561,6 +4570,10 @@
             "minimum": 0,
             "type": "number"
           },
+          "clear_api_key": {
+            "description": "Remove the stored API key",
+            "type": "boolean"
+          },
           "daily_token_budget": {
             "type": "integer"
           },
@@ -4596,6 +4609,8 @@
             "type": "integer"
           },
           "enabled": {
+            "description": "Omitted keeps the stored value",
+            "nullable": true,
             "type": "boolean"
           },
           "label": {
@@ -4648,14 +4663,16 @@
             "type": "integer"
           },
           "coverage_threshold": {
-            "description": "Minimum observed-boundary coverage for a safe verdict",
+            "description": "Minimum observed-boundary coverage for a safe verdict; omitted keeps the stored value",
+            "nullable": true,
             "type": "number"
           },
           "daily_token_quota": {
             "type": "integer"
           },
           "default_max_output_tokens": {
-            "description": "Applied when an upstream requires an output limit and the client omits one",
+            "description": "Applied when an upstream requires an output limit and the client omits one; omitted keeps the stored value",
+            "nullable": true,
             "type": "integer"
           },
           "default_route_id": {
@@ -4673,11 +4690,13 @@
             "type": "integer"
           },
           "stream_review_bytes": {
-            "description": "Leading streaming text bytes reviewed before the first byte; 0 disables review",
+            "description": "Leading streaming text bytes reviewed before the first byte; 0 disables review; omitted keeps the stored value",
+            "nullable": true,
             "type": "integer"
           },
           "stream_review_timeout_ms": {
-            "description": "Delay before a partially filled review window is checked on the next frame",
+            "description": "Delay before a partially filled review window is checked on the next frame; omitted keeps the stored value",
+            "nullable": true,
             "type": "integer"
           },
           "version": {
@@ -5376,29 +5395,12 @@
           },
           "integrity": {
             "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "StateObligation": {
-        "properties": {
-          "deadline": {
-            "type": "string"
           },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "requires": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "subject": {
-            "type": "string"
+          "taint": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -5472,12 +5474,6 @@
           },
           "next_call_seq": {
             "type": "integer"
-          },
-          "obligations": {
-            "items": {
-              "$ref": "#/components/schemas/StateObligation"
-            },
-            "type": "array"
           },
           "observed_boundaries": {
             "type": "integer"
@@ -10938,6 +10934,13 @@
       "delete": {
         "operationId": "deleteProvider",
         "parameters": [
+          {
+            "in": "query",
+            "name": "acknowledge",
+            "schema": {
+              "type": "boolean"
+            }
+          },
           {
             "in": "path",
             "name": "provider_id",

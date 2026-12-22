@@ -45,7 +45,7 @@ func TestChannelViewMasksCredentialsAndCarriesReferences(t *testing.T) {
 	}
 }
 
-func TestProviderViewCarriesFormatsAndChannelCount(t *testing.T) {
+func TestProviderViewCarriesFormatsAndReferenceCounts(t *testing.T) {
 	view := providerView(&control.ProviderInfo{
 		Provider: entity.Provider{
 			ID: "openai", Source: entity.ProviderBuiltin, Label: "OpenAI", Enabled: true, Version: 1,
@@ -53,12 +53,13 @@ func TestProviderViewCarriesFormatsAndChannelCount(t *testing.T) {
 		},
 		Formats:      []string{"openai_chat", "openai_responses"},
 		ChannelCount: 2,
+		ModelCount:   3,
 	})
 	if len(view.Formats) != 2 || view.Formats[0] != "openai_chat" || view.Formats[1] != "openai_responses" {
 		t.Fatalf("provider formats = %+v", view.Formats)
 	}
-	if view.ChannelCount != 2 {
-		t.Fatalf("provider channel count = %d", view.ChannelCount)
+	if view.ChannelCount != 2 || view.ModelCount != 3 {
+		t.Fatalf("provider reference counts = channels %d models %d", view.ChannelCount, view.ModelCount)
 	}
 }
 

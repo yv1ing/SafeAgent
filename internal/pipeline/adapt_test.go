@@ -150,3 +150,13 @@ func TestUnsealReportsForeignSignatureAndClearsIt(t *testing.T) {
 		t.Fatal("the foreign signature was not cleared")
 	}
 }
+
+func TestRequestHasSignatureChecksSystemItems(t *testing.T) {
+	request := &model.Request{System: []model.Item{{
+		Kind: model.ItemReasoning, Role: model.RoleSystem,
+		Reasoning: &model.Reasoning{Signature: &model.Signature{Vendor: model.VendorAnthropic, Blob: "sealed"}},
+	}}}
+	if !requestHasSignature(request) {
+		t.Fatal("a sealed system reasoning signature was not detected")
+	}
+}

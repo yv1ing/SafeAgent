@@ -67,7 +67,7 @@ cmd/docsgen                  renders the reference tables under docs/agent/refer
 internal/classify            call classification: operation, purpose, purpose source and lane
 internal/lineage             deterministic task, turn, agent-definition and agent-instance resolution
 internal/ledger              event types, payloads, canonical keyless hashing and the per-instance chain
-internal/state               per-instance reducer: labels, capability effects, obligations, actions, coverage and risk
+internal/state               per-instance reducer: labels, capability effects, actions, coverage and risk
 internal/authority           task authority reducer: approvals, signed capability tokens and delegations
 internal/ifc                 information-flow labels, provenance, taint and provenance spans
 internal/capability          signed capability tokens, constraints, attenuation and authorization

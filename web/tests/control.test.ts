@@ -8,11 +8,16 @@ import type {
   ConsoleRouteView,
 } from '../src/api/generated/models/index.ts';
 import { channelInput } from '../src/features/channels/channel.ts';
-import { groupModelsByProvider, modelBatchInputs } from '../src/features/models/models.ts';
+import {
+  groupModelsByProvider,
+  modelBatchInputs,
+  modelInput,
+} from '../src/features/models/models.ts';
 import {
   catalogNeedsHost,
   discoveryFormats,
   endpointHosts,
+  endpointsToText,
   formatsForKind,
   parseEndpointCatalog,
   providerFormats,
@@ -22,6 +27,7 @@ import {
 import {
   impactReport,
   projectNameMap,
+  providerReferenceCounts,
   replacementOptions,
 } from '../src/features/providers/impact.ts';
 import {
@@ -38,14 +44,14 @@ const catalog: EndpointCatalog = {
     BaseURL: 'https://api.anthropic.com',
     Path: '/v1/messages',
     Discovery: { Path: '/v1/models', Shape: 'anthropic' },
-    Auxiliary: [{ Kind: 'moderation', Path: '/v1/moderations' }],
+    Auxiliary: [{ Kind: 'moderations', Path: '/v1/moderations' }],
   },
   openai_chat: {
     Format: 'openai_chat',
     Path: '/chat/completions',
     Auth: 'bearer',
     Discovery: { Path: '/models', Shape: 'openai' },
-    Auxiliary: [{ Kind: 'embedding', Path: '/embeddings' }],
+    Auxiliary: [{ Kind: 'embeddings', Path: '/embeddings' }],
   },
   openai_responses: {
     Format: 'openai_responses',
@@ -79,6 +85,12 @@ test('model kinds derive formats from the declared auxiliary endpoints', () => {
   assert.deepEqual(formatsForKind(catalog, 'embedding'), ['openai_chat']);
   assert.deepEqual(formatsForKind(catalog, 'moderation'), ['anthropic_messages']);
   assert.deepEqual(formatsForKind(catalog, 'unknown'), []);
+  const singular: EndpointCatalog = {
+    openai_chat: { Auxiliary: [{ Kind: 'embedding' }] },
+    anthropic_messages: { Auxiliary: [{ Kind: 'moderation' }] },
+  };
+  assert.deepEqual(formatsForKind(singular, 'embedding'), ['openai_chat']);
+  assert.deepEqual(formatsForKind(singular, 'moderation'), ['anthropic_messages']);
 });
 
 test('only endpoints with a discovery path are discoverable', () => {
@@ -99,6 +111,7 @@ test('the endpoint editor rejects a malformed catalog', () => {
   assert.deepEqual(validateEndpointCatalog('[]'), { problem: 'catalog' });
   assert.deepEqual(validateEndpointCatalog('{}'), { problem: 'empty' });
   assert.deepEqual(validateEndpointCatalog('{" ": {}}'), { problem: 'format' });
+  assert.deepEqual(validateEndpointCatalog('{"unknown_format": {}}'), { problem: 'format' });
   assert.deepEqual(validateEndpointCatalog('{"openai_chat": "x"}'), { problem: 'endpoint' });
   assert.deepEqual(
     validateEndpointCatalog('{"openai_chat":{"Format":"openai_responses","Path":"/chat"}}'),
@@ -142,7 +155,7 @@ test('an impact report names routes and projects, falling back to the id', () =>
   ]);
   assert.deepEqual(report.routes, ['gpt-5 (Assistants) × 2', 'claude (project-missing) × 1']);
   assert.deepEqual(report.projects, ['Assistants', 'project-missing']);
-  assert.deepEqual(report.replacements, ['backup']);
+  assert.deepEqual(report.replacements, [{ id: 'channel-2', label: 'backup' }]);
 });
 
 test('replacement candidates exclude the record being removed', () => {
@@ -411,4 +424,83 @@ test('batch model inputs share the selected kind and currency', () => {
       },
     ],
   );
+});
+
+test('provider delete references include catalog models', () => {
+  assert.deepEqual(providerReferenceCounts({ channel_count: 2, model_count: 3 }), {
+    channels: 2,
+    models: 3,
+  });
+  assert.deepEqual(providerReferenceCounts({ model_count: 1 }), { channels: 0, models: 1 });
+  assert.deepEqual(providerReferenceCounts({}), { channels: 0, models: 0 });
+});
+
+test('the endpoint editor rejects oversized or whitespace base URLs', () => {
+  const long = `https://example.com/${'a'.repeat(2048)}`;
+  assert.deepEqual(validateEndpointCatalog(JSON.stringify({ openai_chat: { BaseURL: long } })), {
+    problem: 'endpoint',
+  });
+  assert.deepEqual(
+    validateEndpointCatalog('{"openai_chat":{"BaseURL":"https://example.com/a b"}}'),
+    { problem: 'endpoint' },
+  );
+});
+
+test('model edits keep null defaults and their version', () => {
+  assert.deepEqual(
+    modelInput({
+      provider_id: 'openai',
+      upstream_name: 'gpt-5',
+      display_name: null,
+      kind: 'generation',
+      input_price: null,
+      output_price: null,
+      cache_read_price: null,
+      cache_write_price: null,
+      currency: 'USD',
+      enabled: null,
+      version: 4,
+    } as never),
+    {
+      provider_id: 'openai',
+      upstream_name: 'gpt-5',
+      display_name: '',
+      kind: 'generation',
+      input_price: 0,
+      output_price: 0,
+      cache_read_price: 0,
+      cache_write_price: 0,
+      currency: 'USD',
+      enabled: true,
+      version: 4,
+    },
+  );
+});
+
+test('endpoint catalogs format as stored JSON', () => {
+  assert.equal(
+    endpointsToText('{"openai_chat":{"Path":"/chat"}}'),
+    JSON.stringify({ openai_chat: { Path: '/chat' } }, null, 2),
+  );
+  assert.equal(endpointsToText(catalog), JSON.stringify(catalog, null, 2));
+});
+
+test('rewiring clears an unsupported format pin', () => {
+  const targets = [target('channel-1', 'model-1', { format: 'openai_chat' })];
+  const rewired = rewireTargets(targets, 'model_id', 'model-1', 'model-2', ['openai_responses']);
+  assert.equal(rewired[0].model_id, 'model-2');
+  assert.equal(rewired[0].format, undefined);
+  const kept = rewireTargets(targets, 'model_id', 'model-1', 'model-2', ['openai_chat']);
+  assert.equal(kept[0].format, 'openai_chat');
+});
+
+test('provider replacement labels may duplicate without losing identity', () => {
+  const report = impactReport({ routes: [], projects: [] }, new Map(), [
+    { id: 'one', label: 'backup' },
+    { id: 'two', label: 'backup' },
+  ]);
+  assert.deepEqual(report.replacements, [
+    { id: 'one', label: 'backup' },
+    { id: 'two', label: 'backup' },
+  ]);
 });

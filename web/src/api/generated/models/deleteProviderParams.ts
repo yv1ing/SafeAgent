@@ -6,11 +6,6 @@
  * OpenAPI spec version: 0.2.0
  */
 
-export interface StateObligation {
-  deadline?: string;
-  id?: string;
-  kind?: string;
-  requires?: string;
-  state?: string;
-  subject?: string;
-}
+export type DeleteProviderParams = {
+  acknowledge?: boolean;
+};

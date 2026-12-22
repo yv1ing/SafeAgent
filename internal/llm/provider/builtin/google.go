@@ -27,7 +27,6 @@ func Google() provider.ProviderSpec {
 						ToolResultMedia: true,
 					},
 					Tools: model.ToolCapability{
-						Parallel:           true,
 						ServerCapabilities: []string{"web_search", "code_execution", "urlContext"},
 					},
 					Reasoning:     model.ReasoningCapability{Full: true, Summary: true, Signatures: true},

@@ -18,7 +18,7 @@ function selectedTools(options) {
   return options.tools ?? [];
 }
 
-function claudeCommand(options, model, session, prompt, image, container) {
+function claudeCommand(options, model, session, prompt, image) {
   const args = [
     'claude',
     '--output-format',
@@ -124,7 +124,7 @@ function piCommand(options, model, key, session, prompt, image, container) {
 }
 
 function commandFor(agent, options, model, key, session, prompt, image, container) {
-  if (agent === 'claude') return claudeCommand(options, model, session, prompt, image, container);
+  if (agent === 'claude') return claudeCommand(options, model, session, prompt, image);
   if (agent === 'codex') return codexCommand(options, model, session, prompt, container);
   if (agent === 'agy') return agyCommand(options, agent, model, session, prompt, image, container);
   return piCommand(options, model, key, session, prompt, image, container);

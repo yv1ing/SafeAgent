@@ -15,6 +15,7 @@ type ProviderView struct {
 	SeedVersion  int             `json:"seed_version" required:"true"`
 	Version      int64           `json:"version" required:"true"`
 	ChannelCount int             `json:"channel_count" required:"true"`
+	ModelCount   int             `json:"model_count" required:"true"`
 	Formats      []string        `json:"formats" required:"true"`
 	Endpoints    json.RawMessage `json:"endpoints" required:"true" description:"Endpoint catalog keyed by wire format"`
 	CreatedAt    string          `json:"created_at" required:"true"`
@@ -42,6 +43,11 @@ type updateProviderInput struct {
 	ProviderInput
 }
 
+type providerDeleteInput struct {
+	providerPath
+	Acknowledge bool `query:"acknowledge" json:"-"`
+}
+
 func (input ProviderInput) service() control.ProviderInput {
 	return control.ProviderInput{Label: input.Label, Endpoints: input.Endpoints, Enabled: input.Enabled, Version: input.Version}
 }
@@ -50,7 +56,8 @@ func providerView(value *control.ProviderInfo) ProviderView {
 	return ProviderView{
 		ID: value.ID, Source: value.Source, Label: value.Label, Enabled: value.Enabled,
 		SeedVersion: value.SeedVersion, Version: value.Version, ChannelCount: value.ChannelCount,
-		Formats: nonNil(value.Formats), Endpoints: value.Endpoints,
+		ModelCount: value.ModelCount,
+		Formats:    nonNil(value.Formats), Endpoints: value.Endpoints,
 		CreatedAt: stamp(value.CreatedAt), UpdatedAt: stamp(value.UpdatedAt), DeletedAt: stampOptional(value.DeletedAt),
 	}
 }
@@ -93,8 +100,9 @@ func (console *Console) registerProviders() {
 		}
 		return providerView(updated), nil
 	})
-	console.add("DELETE", "/providers/{provider_id}", "deleteProvider", providerPath{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
-		return nil, console.Control.DeleteProvider(ctx.Request.Context(), identity.actor(), ctx.Param("provider_id"))
+	console.add("DELETE", "/providers/{provider_id}", "deleteProvider", providerDeleteInput{}, nil, func(ctx *gin.Context, identity *Identity) (any, error) {
+		acknowledge := ctx.Query("acknowledge") == "true"
+		return nil, console.Control.DeleteProvider(ctx.Request.Context(), identity.actor(), ctx.Param("provider_id"), acknowledge)
 	})
 	console.add("POST", "/providers/{provider_id}/reset", "resetProvider", providerPath{}, ProviderView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		reset, err := console.Control.ResetProvider(ctx.Request.Context(), identity.actor(), ctx.Param("provider_id"))

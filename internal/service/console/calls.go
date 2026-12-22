@@ -174,17 +174,8 @@ func Attempts(events []ledger.Event) []CallAttempt {
 	for _, event := range events {
 		switch event.Kind {
 		case ledger.KindModelAttempt:
-			var proposed ledger.ActionProposed
-			if err := json.Unmarshal(event.Payload, &proposed); err == nil && proposed.ActionID != "" && proposed.ActionType == ledger.ActionProviderAttempt {
-				current[proposed.ActionID] = len(attempts)
-				attempts = append(attempts, CallAttempt{
-					Index: len(attempts), ChannelID: proposed.ChannelID, ChannelName: proposed.ChannelName,
-					ModelID: proposed.ModelID, UpstreamModel: proposed.UpstreamModel, Format: proposed.Format, Result: "running",
-				})
-				continue
-			}
 			var executed ledger.ActionExecuted
-			if err := json.Unmarshal(event.Payload, &executed); err == nil && executed.ActionID != "" {
+			if err := json.Unmarshal(event.Payload, &executed); err == nil && executed.ActionID != "" && executed.ActionType == ledger.ActionProviderAttempt && executed.Outcome != "" {
 				index, found := current[executed.ActionID]
 				if !found {
 					continue
@@ -193,6 +184,15 @@ func Attempts(events []ledger.Event) []CallAttempt {
 				attempts[index].Code = executed.ErrorCode
 				attempts[index].DurationMillis = executed.DurationMS
 				attempts[index].FirstTokenMillis = executed.FirstTokenMS
+				continue
+			}
+			var proposed ledger.ActionProposed
+			if err := json.Unmarshal(event.Payload, &proposed); err == nil && proposed.ActionID != "" && proposed.ActionType == ledger.ActionProviderAttempt {
+				current[proposed.ActionID] = len(attempts)
+				attempts = append(attempts, CallAttempt{
+					Index: len(attempts), ChannelID: proposed.ChannelID, ChannelName: proposed.ChannelName,
+					ModelID: proposed.ModelID, UpstreamModel: proposed.UpstreamModel, Format: proposed.Format, Result: "running",
+				})
 			}
 		}
 	}

@@ -86,7 +86,7 @@ function result(agent) {
 }
 
 function addTool(value, tool) {
-  const id = tool.id ?? `${tool.name}-${value.tools.length}`;
+  const id = tool.id ?? `${tool.name ?? 'tool'}-${value.tools.length}`;
   const existing = value.tools.find((entry) => entry.id === id);
   if (existing) {
     existing.name = tool.name ?? existing.name;
@@ -106,10 +106,14 @@ function addTool(value, tool) {
   return entry;
 }
 
-function finishTool(value, id, ok, output) {
-  const tool = value.tools.find((entry) => entry.id === id) ?? addTool(value, { id });
+function finishTool(value, id, ok, output, name = '') {
+  let tool = id ? value.tools.find((entry) => entry.id === id) : null;
+  if (!tool && name) tool = value.tools.find((entry) => entry.name === name && entry.ok === null);
+  if (!tool && !id) tool = value.tools.find((entry) => entry.ok === null);
+  if (!tool) tool = addTool(value, { id: id || undefined, name, ok, output });
   tool.ok = ok;
   tool.output = output;
+  return tool;
 }
 
 function compactEvent(event) {
@@ -117,18 +121,23 @@ function compactEvent(event) {
   return /compact|compress/.test(type);
 }
 
-function isHookEvent(event) {
+function hookStage(event) {
   const type = `${event.type ?? ''} ${event.event ?? ''} ${event.subtype ?? ''}`.toLowerCase();
-  return type.includes('hook');
+  if (!type.includes('hook')) return '';
+  if (/start|begin/.test(type)) return 'start';
+  if (/response|complete|end|finish|result/.test(type)) return 'response';
+  return 'other';
 }
 
 function parseClaude(raw) {
   const value = result('claude');
   const toolBatches = new Map();
+  const hookStages = { start: 0, response: 0, other: 0 };
   let assistantText = '';
   let resultText = '';
   for (const event of records(raw)) {
-    if (isHookEvent(event)) value.hooks += 1;
+    const hook = hookStage(event);
+    if (hook) hookStages[hook] += 1;
     if (compactEvent(event)) value.compactions += 1;
     if (event.type === 'system' && event.subtype === 'init') {
       value.models = [event.model].filter(Boolean);
@@ -177,6 +186,7 @@ function parseClaude(raw) {
       }
     }
   }
+  value.hooks = Math.max(hookStages.start, hookStages.response) + hookStages.other;
   value.text = (resultText || assistantText).trim();
   if (!value.usage) {
     for (const event of records(raw)) {
@@ -191,7 +201,7 @@ function parseClaude(raw) {
 function parseCodex(raw) {
   const value = result('codex');
   let finalText = '';
-  let batch = 0;
+  const batch = new Set();
   for (const event of records(raw)) {
     if (compactEvent(event)) value.compactions += 1;
     if (event.type === 'thread.started') {
@@ -201,11 +211,10 @@ function parseCodex(raw) {
     }
     if (event.type === 'item.started' || event.type === 'item.completed') {
       const item = event.item ?? {};
-      const id = item.id ?? `${item.type}-${value.tools.length}`;
       const completed = event.type === 'item.completed';
       if (item.type === 'agent_message') {
         if (item.text) finalText = item.text;
-        batch = 0;
+        batch.clear();
         continue;
       }
       if (item.type === 'reasoning') continue;
@@ -230,11 +239,16 @@ function parseCodex(raw) {
         name = `mcp__${item.server ?? 'unknown'}__${item.tool ?? 'unknown'}`;
         ok = completed && !item.error;
       }
-      batch += 1;
-      value.parallel_groups = Math.max(value.parallel_groups, batch);
-      const entry = addTool(value, { id, name, input: item });
-      entry.ok = ok;
+      const explicitID = item.id ?? item.call_id;
+      let entry = explicitID ? value.tools.find((tool) => tool.id === explicitID) : null;
+      if (!entry && !explicitID && completed)
+        entry = value.tools.find((tool) => tool.name === name && tool.ok === null);
+      if (!entry)
+        entry = addTool(value, { id: explicitID || undefined, name, input: item, ok: null });
+      if (completed) entry.ok = ok;
       entry.output = valueOf(item.aggregated_output ?? item.output ?? item.changes ?? item.query);
+      batch.add(entry.id);
+      value.parallel_groups = Math.max(value.parallel_groups, batch.size);
       continue;
     }
     if (event.type === 'turn.completed') value.usage = usageOf(event.usage);
@@ -272,9 +286,8 @@ function parseAgy(raw) {
     return value;
   }
   let text = '';
-  let batch = 0;
+  const batch = new Set();
   let textStep = '';
-  let sawToolStep = false;
   for (const event of events) {
     if (compactEvent(event)) value.compactions += 1;
     const kind = event.event;
@@ -291,25 +304,35 @@ function parseAgy(raw) {
         const index = step.step_index ?? 0;
         if (index !== textStep) {
           textStep = index;
-          batch = 0;
-          sawToolStep = false;
+          batch.clear();
         }
         if (typeof step.text_delta === 'string') text += step.text_delta;
       }
       if (step.step_type === 'tool') {
         const info = step.tool_info ?? {};
         const name = agyToolName(info, step.tool_name);
-        const id = info.id ?? `${name}-${value.tools.length}`;
-        if (!sawToolStep) {
-          batch = 0;
-          sawToolStep = true;
-        }
-        batch += 1;
-        value.parallel_groups = Math.max(value.parallel_groups, batch);
-        addTool(value, { id, name, input: info.parameters });
+        const explicitID = info.id ?? (step.step_index != null ? `step-${step.step_index}` : '');
+        let entry = explicitID ? value.tools.find((tool) => tool.id === explicitID) : null;
+        if (!entry && !explicitID)
+          entry = value.tools.find((tool) => tool.name === name && tool.ok === null);
+        if (!entry)
+          entry = addTool(value, {
+            id: explicitID || undefined,
+            name,
+            input: info.parameters,
+            ok: null,
+          });
+        batch.add(entry.id);
+        value.parallel_groups = Math.max(value.parallel_groups, batch.size);
         if (step.state === 'DONE') {
           const failed = info.error != null;
-          finishTool(value, id, !failed, failed ? valueOf(info.error) : (info.output ?? ''));
+          finishTool(
+            value,
+            entry.id,
+            !failed,
+            failed ? valueOf(info.error) : (info.output ?? ''),
+            name,
+          );
         }
       }
       continue;
@@ -336,7 +359,7 @@ function parseAgy(raw) {
 function parsePi(raw) {
   const value = result('pi');
   let text = '';
-  let batch = 0;
+  const batch = new Set();
   for (const event of records(raw)) {
     if (compactEvent(event)) value.compactions += 1;
     if (event.type === 'session') {
@@ -344,23 +367,18 @@ function parsePi(raw) {
       continue;
     }
     if (event.type === 'tool_execution_start') {
-      batch += 1;
-      value.parallel_groups = Math.max(value.parallel_groups, batch);
-      addTool(value, {
+      const entry = addTool(value, {
         id: event.toolCallId,
         name: event.toolName,
         ok: null,
         input: event.args,
       });
+      batch.add(entry.id);
+      value.parallel_groups = Math.max(value.parallel_groups, batch.size);
       continue;
     }
     if (event.type === 'tool_execution_end') {
-      addTool(value, {
-        id: event.toolCallId,
-        name: event.toolName,
-        ok: !event.isError,
-        output: event.result,
-      });
+      finishTool(value, event.toolCallId, !event.isError, event.result, event.toolName);
       continue;
     }
     if (event.type === 'message_end' && event.message?.role === 'assistant') {
@@ -369,7 +387,7 @@ function parsePi(raw) {
       value.usage = usageOf(message.usage) ?? value.usage;
       if (message.model) value.models = [message.model];
       if (message.errorMessage) value.error = message.errorMessage;
-      batch = 0;
+      batch.clear();
     }
     if (event.type === 'agent_end' && event.errorMessage) value.error = event.errorMessage;
   }
@@ -395,7 +413,7 @@ export function parseAgent(agent, raw) {
 export function toolSucceeded(value, names) {
   const expected = Array.isArray(names) ? names : [names];
   return expected.every((name) =>
-    value.tools.some((tool) => tool.name === name && tool.ok !== false),
+    value.tools.some((tool) => tool.name === name && tool.ok === true),
   );
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/yv1ing/SafeAgent/internal/llm/codec"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
@@ -112,6 +113,26 @@ func (Codec) DecodeRequest(body []byte, header http.Header, peer codec.Peer) (*m
 	return request, nil, nil
 }
 
+func includeValues(values []string) []any {
+	result := make([]any, 0, len(values))
+	for _, value := range values {
+		result = append(result, value)
+	}
+	return result
+}
+
+func needsEncryptedReasoning(request *model.Request, peer codec.Peer) bool {
+	if request.Reasoning != nil || peer.Profile.Capability.Reasoning.Signatures {
+		return true
+	}
+	for _, item := range append(append([]model.Item(nil), request.System...), request.Items...) {
+		if item.Kind == model.ItemReasoning || item.Reasoning != nil && item.Reasoning.Signature != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func namesProviderTool(value any) bool {
 	switch model.String(model.Object(value)["type"]) {
 	case "", "function", "custom", "allowed_tools":
@@ -121,15 +142,21 @@ func namesProviderTool(value any) bool {
 }
 
 func (Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byte, http.Header, []model.Loss, error) {
-	include := []any{"reasoning.encrypted_content"}
-	for _, item := range request.Include {
-		if item != "reasoning.encrypted_content" {
-			include = append(include, item)
-		}
+	root := map[string]any{"model": peer.Model, "stream": request.Stream, "store": false}
+	include := append([]any{}, includeValues(request.Include)...)
+	if needsEncryptedReasoning(request, peer) && !slices.Contains(request.Include, "reasoning.encrypted_content") {
+		include = append(include, "reasoning.encrypted_content")
 	}
-	root := map[string]any{"model": peer.Model, "stream": request.Stream, "store": false, "include": include}
+	if len(include) > 0 {
+		root["include"] = include
+	}
+	var losses []model.Loss
 	if instructions := model.SystemText(request.System); instructions != "" {
 		root["instructions"] = instructions
+		if len(request.System) > 1 {
+			losses = append(losses, model.Loss{Path: "system", Code: model.LossSystemBlocksMerged, Class: model.LossDegraded,
+				Detail: "several system blocks became one instructions string", To: model.Responses})
+		}
 	}
 	if request.Truncation != "" {
 		root["truncation"] = request.Truncation
@@ -143,14 +170,7 @@ func (Codec) EncodeRequest(request *model.Request, peer codec.Peer) ([]byte, htt
 	if request.PromptCacheRetention != "" {
 		root["prompt_cache_retention"] = request.PromptCacheRetention
 	}
-	var losses []model.Loss
-	toolKinds := map[string]model.ToolKind{}
-	for index := range request.Items {
-		item := &request.Items[index]
-		if item.ToolCall != nil {
-			toolKinds[item.ToolCall.ID] = item.ToolCall.Kind
-		}
-	}
+	toolKinds := toolKindsOf(request.Items)
 	input := make([]any, 0, len(request.Items))
 	for index := range request.Items {
 		item := &request.Items[index]
@@ -209,7 +229,7 @@ func encodeItem(item *model.Item, ordinal int, context codec.PartContext) (map[s
 		losses = append(losses, codec.RawFields(entry, item.Raw, model.Responses, "raw")...)
 		return entry, losses, nil
 	case model.ItemReasoning:
-		return encodeReasoningItem(item, context)
+		return encodeReasoningItem(item, ordinal, context)
 	case model.ItemToolCall:
 		if item.ToolCall == nil || item.ToolCall.Kind == model.ToolServer {
 			return nil, []model.Loss{codec.Degraded("item", "provider-executed tool call cannot be replayed as a client tool call", model.Responses)}, nil
@@ -300,7 +320,7 @@ func encodeMessageParts(item *model.Item, input bool, context codec.PartContext)
 	return parts, losses, nil
 }
 
-func encodeReasoningItem(item *model.Item, context codec.PartContext) (map[string]any, []model.Loss, error) {
+func encodeReasoningItem(item *model.Item, ordinal int, context codec.PartContext) (map[string]any, []model.Loss, error) {
 	entry := map[string]any{"type": "reasoning"}
 	var summary, content []any
 	var losses []model.Loss
@@ -323,13 +343,15 @@ func encodeReasoningItem(item *model.Item, context codec.PartContext) (map[strin
 	if content != nil {
 		entry["content"] = content
 	}
-	if item.Reasoning != nil && item.Reasoning.Signature != nil &&
-		codec.SignatureCoversText(item.Reasoning.Signature, model.PartReasoningText, item.Text()) {
-		if blob := context.Peer.WireSignature(item.Reasoning.Signature, item.Text()); blob != "" {
-			entry["encrypted_content"] = blob
+	if item.Reasoning != nil && item.Reasoning.Signature != nil {
+		text := model.ReasoningSignatureText(*item)
+		if codec.SignatureCoversText(item.Reasoning.Signature, model.PartReasoningText, text) {
+			if blob := context.Peer.WireSignature(item.Reasoning.Signature, text); blob != "" {
+				entry["encrypted_content"] = blob
+			}
 		}
 	}
-	if applyItemID(entry, item, model.ItemReasoning, item.Ordinal) {
+	if applyItemID(entry, item, model.ItemReasoning, ordinal) {
 		losses = append(losses, model.Loss{Path: "id", Code: model.LossItemIDMapped, Class: model.LossDegraded, Detail: "the source item id was replaced by a Responses id", To: model.Responses})
 	}
 	losses = append(losses, codec.RawFields(entry, item.Raw, model.Responses, "raw")...)

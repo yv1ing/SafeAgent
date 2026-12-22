@@ -9,7 +9,11 @@ import type { ConsoleUpdateKeyInputRole } from './consoleUpdateKeyInputRole.ts';
 
 export interface ConsoleUpdateKeyInput {
   concurrency?: number;
-  enabled?: boolean;
+  /**
+   * Omitted keeps the stored value
+   * @nullable
+   */
+  enabled?: boolean | null;
   label: string;
   requests_per_minute?: number;
   role?: ConsoleUpdateKeyInputRole;

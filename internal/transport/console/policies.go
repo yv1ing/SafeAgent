@@ -20,7 +20,7 @@ type PolicyVersionView struct {
 	Note       string          `json:"note" required:"true"`
 	CreatedBy  string          `json:"created_by" required:"true"`
 	ApprovalID string          `json:"approval_id" required:"true"`
-	State      string          `json:"state" required:"true" enum:"pending,active,rejected"`
+	State      string          `json:"state" required:"true" enum:"pending,active,rejected,superseded"`
 	CreatedAt  string          `json:"created_at" required:"true"`
 }
 

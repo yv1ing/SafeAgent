@@ -88,7 +88,7 @@ func Translate(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, repository.ErrNotFound):
+	case errors.Is(err, repository.ErrNotFound), errors.Is(err, repository.ErrTaskNotFound):
 		return NotFound()
 	case errors.Is(err, repository.ErrVersionConflict):
 		return Conflict("version_conflict")

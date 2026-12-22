@@ -38,7 +38,7 @@ cleanup() {
     api_delete "/models/$id?acknowledge=true&detach_targets=true"
   done
   for id in "${providers[@]}"; do
-    api_delete "/providers/$id"
+    api_delete "/providers/$id?acknowledge=true"
   done
   rm -f "$CONSOLE_JAR"
 }

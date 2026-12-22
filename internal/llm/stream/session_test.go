@@ -614,3 +614,23 @@ func TestReviewSeesTheFlushedRestorerTail(t *testing.T) {
 		t.Fatalf("the release review missed the flushed tail: %q", reviewed)
 	}
 }
+
+func TestServerToolResultIsHeldUntilItsGatePasses(t *testing.T) {
+	response := &model.Response{
+		Meta: model.ResponseMeta{ID: "resp_1", Model: "m"},
+		Items: []model.Item{{
+			Kind: model.ItemServerToolResult, Role: model.RoleTool, CallID: "call_1", Name: "web_search",
+			Parts: []model.Part{{Kind: model.PartText, Text: "secret-result"}},
+		}},
+	}
+	session, writer := newSession(t, response, passthrough{}, func(model.Item) *model.Error {
+		return &model.Error{Kind: "blocked", Class: model.ClassPolicy, Code: "tool_result_blocked", Message: "blocked", Status: 403}
+	}, 1<<20, false)
+	failure := feed(t, session, response)
+	if failure == nil || failure.Code != "tool_result_blocked" {
+		t.Fatalf("server tool result was not gated: %+v", failure)
+	}
+	if strings.Contains(writer.body.String(), "secret-result") {
+		t.Fatalf("blocked server tool result leaked before its verdict: %s", writer.body.String())
+	}
+}

@@ -12,9 +12,8 @@ import (
 )
 
 func (recorder *Recorder) recordContent(eventID, role string, content []byte, mediaType, integrity, confidentiality string) string {
-	return recorder.recordLabelled(eventID, role, content, mediaType, ifc.Label{
-		Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality),
-	})
+	return recorder.recordLabelled(eventID, role, content, mediaType,
+		contentLabel(role, recorder.call.ID, recorder.instanceID, integrity, confidentiality))
 }
 
 // recordLabelled stores one content reference with its full information-flow label. Provenance records
@@ -55,9 +54,13 @@ func (recorder *Recorder) recordLabelled(eventID, role string, content []byte, m
 // value reached a sink.
 func (recorder *Recorder) LabelFor(item model.Item, origin string) ifc.Label {
 	integrity, confidentiality := labelsForItem(item)
+	return contentLabel(origin, recorder.call.ID, recorder.instanceID, integrity, confidentiality)
+}
+
+func contentLabel(origin, callID, instanceID, integrity, confidentiality string) ifc.Label {
 	label := ifc.Label{
 		Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality),
-		Provenance: ifc.Provenance{Origin: origin, CallID: recorder.call.ID, InstanceID: recorder.instanceID},
+		Provenance: ifc.Provenance{Origin: origin, CallID: callID, InstanceID: instanceID},
 	}
 	if label.Integrity == ifc.Untrusted {
 		label.Taint = []ifc.Taint{ifc.TaintInstruction}
@@ -68,27 +71,51 @@ func (recorder *Recorder) LabelFor(item model.Item, origin string) ifc.Label {
 	return label
 }
 
+func taintStrings(taint []ifc.Taint) []string {
+	if len(taint) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(taint))
+	for _, value := range taint {
+		result = append(result, string(value))
+	}
+	return result
+}
+
+func strongestTaints(labels []ledger.LabelRef) []string {
+	var merged []ifc.Taint
+	for _, label := range labels {
+		for _, value := range label.Taint {
+			merged = ifc.MergeTaints(merged, []ifc.Taint{ifc.Taint(value)})
+		}
+	}
+	return taintStrings(merged)
+}
+
 func (recorder *Recorder) ContentRef(eventID, role string, content []byte, mediaType, integrity, confidentiality string) string {
 	return recorder.recordContent(eventID, role, content, mediaType, integrity, confidentiality)
 }
 
 // OpaqueRef records content the gateway cannot extract as text, such as an image or a provider-native
 // object. It has no object bytes but still carries the boundary, origin and labels.
-func (recorder *Recorder) OpaqueRef(eventID, role, mediaType, integrity, confidentiality string) string {
+func (recorder *Recorder) OpaqueRef(eventID, role, mediaType string, label ifc.Label) string {
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
 	id := ledger.NewID("cnt")
 	now := time.Now().UTC()
+	provenance, _ := json.Marshal(label.Provenance)
+	taint, _ := json.Marshal(label.Taint)
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	recorder.refs[id] = ledger.ContentRef{
 		ID: id, ProjectID: recorder.call.ProjectID, TaskID: recorder.taskID,
 		InstanceID: recorder.instanceID, EventID: eventID, Role: role, MediaType: mediaType,
-		Integrity: integrity, Confidentiality: confidentiality,
+		Integrity: string(label.Integrity), Confidentiality: string(label.Confidentiality),
+		Provenance: provenance, Taint: taint,
 		Assurance: "opaque", RetentionClass: "task", CreatedAt: now,
 	}
-	recorder.labels[id] = ifc.Label{Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality)}
+	recorder.labels[id] = label
 	return id
 }
 

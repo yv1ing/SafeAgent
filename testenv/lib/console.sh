@@ -45,18 +45,13 @@ api_get() {
 # Follows the before/before_id cursor of a list endpoint and prints one item per line. The path must
 # already carry its filter query (limit included); the cursor is appended with &.
 api_get_pages() {
-  local path=$1 max=${2:-50} page next query="" index skip=""
+  local path=$1 max=${2:-50} page next query="" index
   for index in $(seq 1 "$max"); do
     page=$(api_get "$path$query") || return 1
-    if [ -n "$skip" ]; then
-      jq -c --arg skip "$skip" '.items[] | select(.id != $skip)' <<<"$page"
-    else
-      jq -c '.items[]' <<<"$page"
-    fi
+    jq -c '.items[]' <<<"$page"
     next=$(jq -c '.next // empty' <<<"$page")
     [ -z "$next" ] && break
-    skip=$(jq -r '.before_id' <<<"$next")
-    query="&before=$(jq -rj '.before' <<<"$next" | jq -sRr @uri)&before_id=$skip"
+    query="&before=$(jq -rj '.before' <<<"$next" | jq -sRr @uri)&before_id=$(jq -r '.before_id' <<<"$next")"
   done
 }
 

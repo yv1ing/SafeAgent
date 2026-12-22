@@ -12,29 +12,16 @@ import { Input } from '../../../components/ui/input';
 import { Select } from '../../../components/ui/select';
 import { Switch } from '../../../components/ui/switch';
 import { useLocale } from '../../../i18n';
+import { ruleInput, rulePayload } from '../rule';
 import { RuleTester } from './RuleTester';
 
 const kinds: ConsoleRuleInputKind[] = ['builtin', 'regex'];
 const actions: ConsoleRuleInputAction[] = ['replace', 'block', 'alert'];
 
-export function ruleInput(rule: ConsoleRuleView): ConsoleRuleInput {
-  return {
-    kind: rule.kind,
-    detector: rule.detector,
-    pattern: rule.pattern,
-    capture: rule.capture,
-    action: rule.action,
-    label: rule.label,
-    enabled: rule.enabled,
-    version: rule.version,
-  };
-}
-
 export function RuleDialog({
   projectId,
   rule,
   detectors,
-  administrator,
   pending,
   onSubmit,
   onClose,
@@ -42,13 +29,11 @@ export function RuleDialog({
   projectId: string;
   rule: ConsoleRuleView | null;
   detectors: ConsoleDetectorView[];
-  administrator: boolean;
   pending: boolean;
   onSubmit: (input: ConsoleRuleInput) => void;
   onClose: () => void;
 }) {
   const { t } = useLocale();
-  const actionOptions = administrator ? actions : actions.filter((action) => action !== 'block');
   const [draft, setDraft] = useState<ConsoleRuleInput>(
     rule
       ? ruleInput(rule)
@@ -61,10 +46,7 @@ export function RuleDialog({
         },
   );
   const set = (patch: Partial<ConsoleRuleInput>) => setDraft({ ...draft, ...patch });
-  const submitted: ConsoleRuleInput =
-    draft.kind === 'builtin'
-      ? { ...draft, pattern: undefined, capture: undefined }
-      : { ...draft, detector: undefined };
+  const submitted = rulePayload(draft);
   return (
     <FormDialog
       open
@@ -143,7 +125,7 @@ export function RuleDialog({
               <Select
                 id={id}
                 value={draft.action}
-                options={actionOptions.map((action) => ({
+                options={actions.map((action) => ({
                   value: action,
                   label: t.redaction.actions[action],
                 }))}

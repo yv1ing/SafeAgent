@@ -297,6 +297,7 @@ type TaskDetailView struct {
 	Annotations []AnnotationView        `json:"annotations" required:"true"`
 	Corrected   bool                    `json:"corrected" required:"true"`
 	Integrity   []InstanceIntegrityView `json:"integrity" required:"true"`
+	Authority   IntegrityView           `json:"authority" required:"true"`
 }
 
 type LineageHealthView struct {
@@ -675,6 +676,10 @@ func taskDetailView(detail *service.TaskDetail, administrator bool) TaskDetailVi
 		Annotations: viewAll(detail.Annotations, func(value *entity.Annotation) AnnotationView { return annotationView(*value) }),
 		Corrected:   detail.Corrected,
 		Integrity:   integrity,
+		Authority: IntegrityView{
+			Status: detail.Authority.Status, Events: detail.Authority.Events, Head: detail.Authority.Head,
+			BrokenAt: detail.Authority.BrokenAt, Error: detail.Authority.Error,
+		},
 	}
 }
 

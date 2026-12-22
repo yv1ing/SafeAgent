@@ -3,10 +3,7 @@
 // produced it. The gateway writes the facts; this package names the structure above them.
 package lineage
 
-import (
-	"crypto/rand"
-	"encoding/base64"
-)
+import "github.com/yv1ing/SafeAgent/internal/ledger"
 
 // RuleVersion identifies the deterministic rules that produced a resolution. A projection records
 // it so a later re-read can explain why an assignment changed.
@@ -145,10 +142,4 @@ type Resolution struct {
 	RuleVersion    string
 }
 
-func NewID(prefix string) string {
-	value := make([]byte, 12)
-	if _, err := rand.Read(value); err != nil {
-		panic(err)
-	}
-	return prefix + "_" + base64.RawURLEncoding.EncodeToString(value)
-}
+func NewID(prefix string) string { return ledger.NewID(prefix) }

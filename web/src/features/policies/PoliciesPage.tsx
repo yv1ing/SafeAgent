@@ -179,7 +179,7 @@ export function PoliciesPage() {
                         size="sm"
                         variant="ghost"
                         className="self-start"
-                        disabled={!admin || current || version.state !== 'active'}
+                        disabled={!admin || current || version.state === 'pending'}
                         loading={rollback.isPending}
                         onClick={async () => {
                           try {

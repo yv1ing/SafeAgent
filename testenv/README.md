@@ -233,19 +233,19 @@ Suites that only assert a gate decision (`policy`, `redaction`, `threat` and `se
 
 ### verify
 
-`make verify` is `check` plus `test`: gofmt, staticcheck, `go vet`, console type checking and formatting, contract freshness, Go race tests, console unit tests, and lab tests for protocol parsing, CLI execution and report calculations. The acceptance runner runs it first so a formatting or contract regression fails before any provider spend.
+`make verify` is `check` plus `test`: gofmt, staticcheck, `go vet`, console type checking and formatting, contract freshness, Go race tests, frontend unit tests, and lab unit tests for protocol client parsing, agent event parsing, script rendering, call accounting, and report formulas and criteria. The acceptance runner runs it first so a formatting or contract regression fails before any provider spend.
 
 ### integration
 
-Creates `safeagent_integration` in the lab database, then runs `go test -tags integration -count=1 ./internal/storage/repository/` against it. The repository tests own that database; the lab `safeagent` database is untouched.
+Creates `safeagent_integration` in the lab database, then runs `go test -tags integration -count=1 ./internal/storage/repository/` and `go test -tags integration -count=1 ./internal/pipeline/` against it. The integration tests own that database; the lab `safeagent` database is untouched.
 
 ### control plane
 
-Creates its own project and provider graph. The checks cover the connect wizard (provider, channel and catalog models in one call, readable back through each endpoint), route aliases on create and rename, channel impact, soft delete and restore of channels and models with acknowledgment, target degradation, configuration health warnings for disabled channels and models, a gateway restart on a degraded graph with a warning in the log, warning cleanup after repair, custom provider deletion and the reset of a built-in provider. It restarts the gateway, so it must not overlap another suite.
+Creates its own project and provider graph. The checks cover the connect wizard (provider, channel and catalog models in one call, readable back through each endpoint), route aliases on create and rename, channel impact, acknowledged soft delete and restore of channels and models, acknowledged deletion of custom providers, target degradation, configuration health warnings for disabled channels and models, a gateway restart on a degraded graph with a warning in the log, warning cleanup after repair, and the reset of a built-in provider. It restarts the gateway, so it must not overlap another suite.
 
 ### observability
 
-Enables and checks the process signals an operator uses to separate a healthy gateway from a silently failing one. The suite reads the expvar listener, asserts every gateway counter and gauge exists, and proves the deltas for one successful failover call (one call, two upstream attempts), one policy-blocked call (one blocked terminal call, one gate decision) and no audit failure. It then checks that the metrics listener is not reachable through the API origin, that in-flight returns to zero, that the goroutine gauge is populated, that gateway and console responses carry a request id and the security headers, that the OpenAPI document is readable without a session and not cached, that an unknown console API path returns a JSON 404, and that `/health` reports ok.
+Enables and checks the process signals an operator uses to separate a healthy gateway from a silently failing one. The suite reads the expvar listener, asserts every published process counter and gauge exists, and proves the deltas for one successful failover call (one call, two upstream attempts), one policy-blocked call (one blocked terminal call, one gate decision) and no audit failure. It then checks that the metrics listener is not reachable through the API origin, that in-flight returns to zero, that the goroutine gauge is populated, that gateway responses carry a request id and the framing and content-type protections, that console API responses are not cached and set a referrer policy, that the OpenAPI document is readable without a session and not cached, that an unknown console API path returns a JSON 404, and that `/health` reports ok.
 
 ### protocol matrix
 
@@ -498,8 +498,8 @@ The lab uses real provider credentials. Keep its configuration separate from pro
 | Material | Where | Note |
 | --- | --- | --- |
 | provider credentials | `testenv/.env` | spend money; gitignored |
-| encryption key | `testenv/runtime/encryption.key` and the lab config | decrypts stored content and credentials; recreate only via `FRESH=1` |
-| signing key | `testenv/runtime/signing.pem` and the lab config | attests checkpoints and evidence bundles; recreate only via `FRESH=1` |
+| encryption key | `testenv/runtime/encryption.key` and the lab config | decrypts stored content and credentials; reused while `testenv/runtime` survives and regenerated after `make lab-down` removes it |
+| signing key | `testenv/runtime/signing.pem` and the lab config | attests checkpoints and evidence bundles; reused while `testenv/runtime` survives and regenerated after `make lab-down` removes it |
 | administrator password | `testenv/runtime/env` and `state.json` | generated unless supplied |
 | agent and matrix keys | `testenv/runtime/env` and `state.json` | enough to call the lab project |
 | database credentials | `testenv/docker-compose.yml` | fixed lab-only password, published on loopback only |
@@ -514,7 +514,6 @@ The lab uses a fixed database password, private upstreams, HTTP cookies and auto
 - The fault upstream also serves provider-shaped success endpoints. Pointing `testenv/.env` at it makes the seeded routes usable for offline development, but such a lab is a smoke test: the protocol, agent, browser traffic and benchmark results are only meaningful against the real providers the acceptance run expects.
 - Model behavior varies. The matrix retries a bounded number of times, optional cases are skipped when they cannot complete, and the agent suite allows a small number of optional skips. A green run is therefore strong evidence, not a deterministic proof.
 - The configured upstream decides which agent capabilities are representable. A channel without tool-result media rejects an image inside a tool result, so the Codex `view_image` case is skipped with the gateway's explicit 422 rather than losing the image silently; Codex `web_search` needs the hosted OpenAI backend, and agy `search_web` depends on the provider's search backend. These are capability boundaries of the configured route, not gateway failures.
-- There is no migration path. A schema change costs the database and the stored tasks, and setup refuses to reuse a database with an existing administrator.
 - One lab per host. The ports, the `safeagent-testenv` compose project, the volume and the container names are fixed, so two runs collide.
 - The gateway runs on the host, so the containers rely on `host.docker.internal` and `host-gateway`; a non-Linux Docker host needs the same mapping.
 - The agent CLIs and Playwright are pinned in the image files. The first build needs network access; `make lab-preflight` records the exact versions and fails when a required headless flag disappears.

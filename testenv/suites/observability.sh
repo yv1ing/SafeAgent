@@ -48,7 +48,7 @@ cleanup() {
     api_delete "/models/$id?acknowledge=true&detach_targets=true"
   done
   for id in "${providers[@]}"; do
-    api_delete "/providers/$id"
+    api_delete "/providers/$id?acknowledge=true"
   done
   rm -f "$CONSOLE_JAR"
 }
@@ -73,7 +73,10 @@ pass "the metrics listener answers at $metrics_url"
 
 metrics=$(metrics_get)
 for name in safeagent_calls_total safeagent_blocked_total safeagent_gate_decisions_total \
-  safeagent_audit_failures_total safeagent_upstream_attempts_total safeagent_in_flight safeagent_goroutines; do
+  safeagent_audit_failures_total safeagent_upstream_attempts_total \
+  safeagent_lineage_assignments_total safeagent_lineage_resolved_total \
+  safeagent_lineage_unresolved_total safeagent_lineage_corrections_total \
+  safeagent_lineage_resolution_nanoseconds_total safeagent_in_flight safeagent_goroutines; do
   if jq -e --arg name "$name" 'has($name)' <<<"$metrics" >/dev/null; then
     pass "the metrics listener exposes $name"
   else
@@ -122,7 +125,6 @@ attempts_before=$(counter safeagent_upstream_attempts_total)
 blocked_before=$(counter safeagent_blocked_total)
 decisions_before=$(counter safeagent_gate_decisions_total)
 audit_before=$(counter safeagent_audit_failures_total)
-request_flags=()
 http=$(gateway_send chat "$route" "$key" "$LAB_RUNTIME/observability/failover.json" "$body" true 60 -D "$LAB_RUNTIME/observability/failover.headers")
 if [ "$http" = "200" ] && grep -q "FAULT_OK" "$LAB_RUNTIME/observability/failover.json"; then
   pass "a successful failover call is answered"

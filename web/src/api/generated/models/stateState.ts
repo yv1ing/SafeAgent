@@ -6,7 +6,6 @@
  * OpenAPI spec version: 0.2.0
  */
 import type { StateCapability } from './stateCapability.ts';
-import type { StateObligation } from './stateObligation.ts';
 import type { StateRisk } from './stateRisk.ts';
 import type { StateStateActions } from './stateStateActions.ts';
 import type { StateStateDeletedResponses } from './stateStateDeletedResponses.ts';
@@ -28,7 +27,6 @@ export interface StateState {
   labels?: StateStateLabels;
   model?: string;
   next_call_seq?: number;
-  obligations?: StateObligation[];
   observed_boundaries?: number;
   open?: boolean;
   policy_hash?: string;

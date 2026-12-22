@@ -34,7 +34,7 @@ func Spans(text string, minimum int) []string {
 		}
 		return false
 	}) {
-		if specific(field) {
+		if Specific(field) {
 			add(field)
 		}
 		if len(result) >= 64 {
@@ -44,7 +44,7 @@ func Spans(text string, minimum int) []string {
 	return result
 }
 
-func specific(token string) bool {
+func Specific(token string) bool {
 	hasLetter, hasDigit := false, false
 	for _, character := range token {
 		switch {

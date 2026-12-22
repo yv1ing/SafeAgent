@@ -134,7 +134,7 @@ export function verifyScenario({
   const toolsAnyMode = verify.toolsAny === true;
   if (verify.tools && !toolsAnyMode) {
     for (const name of verify.tools) {
-      if (!tools.some((tool) => tool.name === name && tool.ok !== false)) {
+      if (!toolSucceeded({ tools }, name)) {
         problems.push(`tool ${name} was not observed`);
       }
     }
@@ -155,7 +155,7 @@ export function verifyScenario({
   }
   if (verify.toolsContain) {
     const matched = tools.some(
-      (tool) => tool.name.toLowerCase().includes(verify.toolsContain) && tool.ok !== false,
+      (tool) => tool.name.toLowerCase().includes(verify.toolsContain) && tool.ok === true,
     );
     if (!matched) {
       problems.push(

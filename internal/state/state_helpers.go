@@ -3,6 +3,7 @@ package state
 import (
 	"encoding/json"
 	"math"
+	"sort"
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/ifc"
@@ -12,9 +13,9 @@ import (
 func clone(state *State) *State {
 	clone := *state
 	clone.Capabilities = append([]Capability(nil), state.Capabilities...)
-	clone.Obligations = append([]Obligation(nil), state.Obligations...)
 	clone.Labels = make(map[string]Label, len(state.Labels))
 	for key, value := range state.Labels {
+		value.Taint = append([]string(nil), value.Taint...)
 		clone.Labels[key] = value
 	}
 	clone.Actions = make(map[string]Action, len(state.Actions))
@@ -28,7 +29,7 @@ func clone(state *State) *State {
 	return &clone
 }
 
-func mergeLabel(state *State, contentID, integrity, confidentiality string) {
+func mergeLabel(state *State, contentID, integrity, confidentiality string, taint []string) {
 	if contentID == "" {
 		return
 	}
@@ -42,6 +43,19 @@ func mergeLabel(state *State, contentID, integrity, confidentiality string) {
 		if label.Confidentiality == "" || ConfidentialityRank(confidentiality) > ConfidentialityRank(label.Confidentiality) {
 			label.Confidentiality = confidentiality
 		}
+	}
+	if len(taint) > 0 {
+		seen := make(map[string]bool, len(label.Taint)+len(taint))
+		merged := make([]string, 0, len(label.Taint)+len(taint))
+		for _, value := range append(append([]string(nil), label.Taint...), taint...) {
+			if value == "" || seen[value] {
+				continue
+			}
+			seen[value] = true
+			merged = append(merged, value)
+		}
+		sort.Strings(merged)
+		label.Taint = merged
 	}
 	state.Labels[contentID] = label
 }
@@ -98,13 +112,13 @@ func (state *State) CoverageForCall(callID string) float64 {
 	return math.Max(0, math.Min(1, float64(state.Observed)/float64(expected)))
 }
 
-func eventLabel(labels []ledger.LabelRef, contentID, integrity, confidentiality string) (string, string) {
+func eventLabel(labels []ledger.LabelRef, contentID, integrity, confidentiality string, taint []string) (string, string, []string) {
 	for _, label := range labels {
 		if label.Content == contentID {
-			return label.Integrity, label.Confidentiality
+			return label.Integrity, label.Confidentiality, label.Taint
 		}
 	}
-	return integrity, confidentiality
+	return integrity, confidentiality, taint
 }
 
 func coverageOf(state *State) float64 {
@@ -134,20 +148,3 @@ func Hash(current *State) (string, error) {
 }
 
 func (state *State) Label(contentID string) Label { return state.Labels[contentID] }
-
-func (state *State) Action(id string) (Action, bool) {
-	action, found := state.Actions[id]
-	return action, found
-}
-
-func (state *State) CapabilityAllowed(name string) bool {
-	if name == "" {
-		return false
-	}
-	for _, capability := range state.Capabilities {
-		if capability.ID == name {
-			return true
-		}
-	}
-	return false
-}

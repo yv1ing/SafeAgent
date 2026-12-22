@@ -201,3 +201,14 @@ func TestViewerCannotReadContent(t *testing.T) {
 		t.Fatal("an administrator must satisfy the content requirement")
 	}
 }
+
+func TestTranslateMapsTaskNotFound(t *testing.T) {
+	err := access.Translate(repository.ErrTaskNotFound)
+	if !isKind(err, access.KindNotFound) {
+		t.Fatalf("ErrTaskNotFound translated to %v", err)
+	}
+	var failure *access.Failure
+	if !errors.As(err, &failure) || failure.Error() != "not_found" {
+		t.Fatalf("failure = %+v", err)
+	}
+}

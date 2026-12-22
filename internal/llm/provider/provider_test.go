@@ -175,14 +175,14 @@ func TestCountTokensURLs(t *testing.T) {
 	}
 }
 
-func TestParseModelsShapes(t *testing.T) {
-	openai, err := provider.ParseModels(provider.DiscoveryOpenAI, []byte(`{"data":[{"id":"a"},{"id":"b"}]}`))
-	if err != nil || len(openai) != 2 || openai[1] != "b" {
-		t.Fatalf("openai shape: %v %v", openai, err)
+func TestParseModelPageShapes(t *testing.T) {
+	openaiPage, err := provider.ParseModelPage(provider.DiscoveryOpenAI, []byte(`{"data":[{"id":"a"},{"id":"b"}]}`))
+	if err != nil || len(openaiPage.Names) != 2 || openaiPage.Names[1] != "b" {
+		t.Fatalf("openai shape: %v %v", openaiPage, err)
 	}
-	gemini, err := provider.ParseModels(provider.DiscoveryGemini, []byte(`{"models":[{"name":"models/gemini-pro"}]}`))
-	if err != nil || len(gemini) != 1 || gemini[0] != "gemini-pro" {
-		t.Fatalf("gemini shape: %v %v", gemini, err)
+	geminiPage, err := provider.ParseModelPage(provider.DiscoveryGemini, []byte(`{"models":[{"name":"models/gemini-pro"}]}`))
+	if err != nil || len(geminiPage.Names) != 1 || geminiPage.Names[0] != "gemini-pro" {
+		t.Fatalf("gemini shape: %v %v", geminiPage, err)
 	}
 }
 
@@ -232,5 +232,20 @@ func TestFormatsForKindAuxiliaryKindsNeedAnAuxiliaryEndpoint(t *testing.T) {
 func TestFormatsForKindUnknownKindHasNoFormats(t *testing.T) {
 	if formats := provider.FormatsForKind(spec(t, "openai").Endpoints, "video"); len(formats) != 0 {
 		t.Fatalf("unknown kind formats = %v", formatStrings(formats))
+	}
+}
+
+func TestParseModelPageReturnsContinuationQueries(t *testing.T) {
+	gemini, err := provider.ParseModelPage(provider.DiscoveryGemini, []byte(`{"models":[{"name":"models/a"}],"nextPageToken":"next"}`))
+	if err != nil || len(gemini.Names) != 1 || gemini.Next.Get("pageToken") != "next" {
+		t.Fatalf("gemini page = %+v err=%v", gemini, err)
+	}
+	anthropic, err := provider.ParseModelPage(provider.DiscoveryAnthropic, []byte(`{"data":[{"id":"a"}],"has_more":true,"last_id":"a"}`))
+	if err != nil || anthropic.Next.Get("after_id") != "a" {
+		t.Fatalf("anthropic page = %+v err=%v", anthropic, err)
+	}
+	openai, err := provider.ParseModelPage(provider.DiscoveryOpenAI, []byte(`{"data":[{"id":"b"}],"has_more":true}`))
+	if err != nil || openai.Next.Get("after") != "b" {
+		t.Fatalf("openai page = %+v err=%v", openai, err)
 	}
 }

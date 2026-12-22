@@ -62,9 +62,7 @@ export function DeleteImpactDialog({
       report={report}
       confirmLabel={confirmLabel}
       pending={pending}
-      onConfirm={(label) =>
-        onConfirm(replacements.find((replacement) => replacement.label === label)?.id)
-      }
+      onConfirm={(replacementId) => onConfirm(replacementId)}
     />
   );
 }

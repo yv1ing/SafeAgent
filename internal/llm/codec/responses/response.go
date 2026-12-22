@@ -145,7 +145,7 @@ func encodeOutputItem(item *model.Item, ordinal int, context codec.PartContext) 
 		losses = append(losses, codec.RawFields(entry, item.Raw, model.Responses, "raw")...)
 		return entry, losses, nil
 	case model.ItemReasoning:
-		return encodeReasoningItem(item, context)
+		return encodeReasoningItem(item, ordinal, context)
 	case model.ItemToolCall:
 		entry, losses, err := encodeItem(item, ordinal, context)
 		if err != nil || entry == nil {

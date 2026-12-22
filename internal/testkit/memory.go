@@ -26,6 +26,11 @@ import (
 // fixture value and never names a real deployment.
 const InstanceSecret = "0123456789abcdef0123456789abcdef"
 
+type MemoryQuota struct {
+	Used     int64
+	Reserved int64
+}
+
 // Memory is a single-project, single-key in-memory store. It implements the pipeline persistence
 // port and projects calls from appended events the same way the database does.
 type Memory struct {
@@ -63,6 +68,7 @@ type Memory struct {
 	SealError    error
 	Settled      []int64
 	Reserved     []int64
+	Quota        map[string]MemoryQuota
 	FailCreate   bool
 	Policy       *entity.PolicyVersion
 }
@@ -267,17 +273,41 @@ func (store *Memory) DeleteResponse(ctx context.Context, _, responseID string) e
 func (store *Memory) ReserveTokens(_ context.Context, _ string, estimate, limit int64) (bool, time.Time, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	store.Reserved = append(store.Reserved, estimate)
-	if limit > 0 && estimate > limit {
-		return false, time.Now().UTC(), nil
+	now := time.Now().UTC()
+	if estimate < 0 {
+		return false, now, repository.ErrNegativeTokens
 	}
-	return true, time.Now().UTC(), nil
+	store.Reserved = append(store.Reserved, estimate)
+	day := now.Format("2006-01-02")
+	quota := store.Quota[day]
+	if limit > 0 && quota.Used+quota.Reserved+estimate > limit {
+		return false, now, nil
+	}
+	if store.Quota == nil {
+		store.Quota = map[string]MemoryQuota{}
+	}
+	if limit > 0 || quota.Used+quota.Reserved > 0 || estimate > 0 {
+		quota.Reserved += estimate
+		store.Quota[day] = quota
+	}
+	return true, now, nil
 }
 
-func (store *Memory) SettleTokens(_ context.Context, _ string, _ time.Time, _, actual int64) error {
+func (store *Memory) SettleTokens(_ context.Context, _ string, day time.Time, estimate, actual int64) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	if estimate < 0 || actual < 0 {
+		return repository.ErrNegativeTokens
+	}
 	store.Settled = append(store.Settled, actual)
+	key := day.UTC().Format("2006-01-02")
+	if store.Quota == nil {
+		store.Quota = map[string]MemoryQuota{}
+	}
+	quota := store.Quota[key]
+	quota.Used += actual
+	quota.Reserved = max(quota.Reserved-estimate, 0)
+	store.Quota[key] = quota
 	return nil
 }
 
@@ -293,6 +323,12 @@ func (store *Memory) EnsureAssignment(_ context.Context, projectID, agentKeyID s
 	}
 	now := time.Now().UTC()
 	task := store.Tasks[resolution.TaskID]
+	if task != nil && task.State != "open" {
+		resolution.TaskID, resolution.TurnID, resolution.InstanceID = "", "", ""
+		resolution.ParentInstanceID, resolution.Delegation, resolution.DelegationToolCallID = "", false, ""
+		resolution.NewTask, resolution.NewTurn, resolution.NewInstance = true, true, true
+		task = nil
+	}
 	if task == nil {
 		kind := "main"
 		if resolution.Auxiliary {
@@ -326,8 +362,14 @@ func (store *Memory) EnsureAssignment(_ context.Context, projectID, agentKeyID s
 	}
 	turn := store.Turns[resolution.TurnID]
 	if turn == nil {
+		var ordinal int64
+		for _, candidate := range store.Turns {
+			if candidate.TaskID == task.ID && candidate.Ordinal > ordinal {
+				ordinal = candidate.Ordinal
+			}
+		}
 		turn = &entity.Turn{
-			ID: lineage.NewID("trn"), TaskID: task.ID, ProjectID: projectID, Ordinal: int64(len(store.Turns) + 1),
+			ID: lineage.NewID("trn"), TaskID: task.ID, ProjectID: projectID, Ordinal: ordinal + 1,
 			State: "open", Goal: goal, StartedAt: now,
 		}
 		store.Turns[turn.ID] = turn
@@ -335,9 +377,15 @@ func (store *Memory) EnsureAssignment(_ context.Context, projectID, agentKeyID s
 	} else if resolution.Duplicate {
 		turn.DuplicateCount++
 	}
+	previous := store.Instances[resolution.InstanceID]
+	if previous != nil && previous.State != "open" {
+		resolution.InstanceID = ""
+		resolution.NewInstance = true
+	}
 	instance := store.Instances[resolution.InstanceID]
 	if instance == nil {
 		kind := string(lineage.InstanceKindMain)
+		parentInstanceID := resolution.ParentInstanceID
 		delegationCallID := ""
 		if resolution.Delegation {
 			delegationCallID = resolution.DelegationToolCallID
@@ -345,18 +393,28 @@ func (store *Memory) EnsureAssignment(_ context.Context, projectID, agentKeyID s
 				delegationCallID = resolution.ParentCallID
 			}
 			kind = string(lineage.InstanceKindSubagent)
+		} else if previous != nil && previous.Kind != "" {
+			kind = previous.Kind
+			if previous.Kind != string(lineage.InstanceKindMain) {
+				parentInstanceID, delegationCallID = previous.ParentInstanceID, previous.DelegationCallID
+			}
 		} else if task.Kind == "auxiliary" {
 			kind = string(lineage.InstanceKindAuxiliary)
 		}
+		origin := string(resolution.Origin)
+		if origin == "" {
+			origin = string(lineage.OriginNone)
+		}
 		instance = &entity.AgentInstance{
 			ID: lineage.NewID("agi"), ProjectID: projectID, TaskID: task.ID, TurnID: turn.ID,
-			DefinitionID: storedDefinition.ID, ParentInstanceID: resolution.ParentInstanceID,
-			DelegationCallID: delegationCallID, Kind: kind, Origin: string(resolution.Origin),
+			DefinitionID: storedDefinition.ID, ParentInstanceID: parentInstanceID,
+			DelegationCallID: delegationCallID, Kind: kind, Origin: origin,
 			State: "open", Coverage: 1, Verdict: "unknown", FirstEventAt: now, LastEventAt: now, CreatedAt: now,
 		}
 		store.Instances[instance.ID] = instance
 		store.States[instance.ID] = state.New(instance.ID, task.ID, projectID)
 		resolution.InstanceID = instance.ID
+		resolution.NewInstance = true
 		if task.RootInstanceID == "" {
 			task.RootInstanceID = instance.ID
 		}
@@ -391,6 +449,23 @@ func (store *Memory) Append(_ context.Context, batch ledger.Batch) (repository.A
 			return repository.AppendResult{}, repository.ErrInstanceNotOpen
 		}
 	}
+	for _, reference := range batch.ContentRefs {
+		if err := repository.ValidateContentRefLabel(reference.Integrity, reference.Confidentiality, reference.Taint); err != nil {
+			return repository.AppendResult{}, err
+		}
+	}
+	taskEvents, taskState, err := store.prepareTaskEvents(batch)
+	if err != nil {
+		return repository.AppendResult{}, err
+	}
+	events, err := store.prepareInstanceEvents(batch, instance)
+	if err != nil {
+		return repository.AppendResult{}, err
+	}
+	if len(taskEvents) > 0 {
+		store.TaskEvents = append(store.TaskEvents, taskEvents...)
+		store.Authority[batch.TaskID] = taskState
+	}
 	if store.Refs[batch.ProjectID] == nil {
 		store.Refs[batch.ProjectID] = map[string]ledger.ContentRef{}
 		store.Objects[batch.ProjectID] = map[string][]byte{}
@@ -401,59 +476,14 @@ func (store *Memory) Append(_ context.Context, batch ledger.Batch) (repository.A
 	for _, object := range batch.Objects {
 		store.Objects[batch.ProjectID][object.Hash] = object.Bytes
 	}
-	previous := ""
-	seq := int64(0)
-	for _, event := range store.Events {
-		if event.InstanceID == batch.InstanceID {
-			previous, seq = event.Hash, event.Seq
-		}
-	}
-	for _, draft := range batch.Events {
-		// A result may close only an open proposal. The production append rechecks this under the
-		// instance lock; the fixture applies the same rule so a unit test sees the same race outcome.
-		if draft.Kind == ledger.KindToolResultObserved && draft.ActionID != "" {
-			row := store.ToolRows[draft.ActionID]
-			if row == nil || (row.Lifecycle != "proposed" && row.Lifecycle != "authorized") {
-				return repository.AppendResult{}, repository.ErrToolAlreadyClosed
-			}
-		}
-		seq++
-		id := draft.ID
-		if id == "" {
-			id = ledger.NewID("evt")
-		}
-		payload, err := ledger.Marshal(draft.Payload)
-		if err != nil {
-			return repository.AppendResult{}, err
-		}
-		taskID, turnID := draft.TaskID, draft.TurnID
-		if taskID == "" {
-			taskID = batch.TaskID
-		}
-		if turnID == "" {
-			turnID = batch.TurnID
-		}
-		event := ledger.Event{
-			ID: id, TaskID: taskID, TurnID: turnID, InstanceID: batch.InstanceID, ProjectID: batch.ProjectID, Seq: seq,
-			Kind: draft.Kind, Boundary: draft.Boundary, Actor: draft.Actor, Principal: draft.Principal,
-			CallID: draft.CallID, ActionID: draft.ActionID, At: draft.At, Inputs: draft.Inputs,
-			Outputs: draft.Outputs, Checks: draft.Checks,
-			Capture: draft.Capture, Payload: payload, PrevHash: previous,
-		}
-		if event.At.IsZero() {
-			event.At = time.Now().UTC()
-		}
-		if err := ledger.Seal(&event); err != nil {
-			return repository.AppendResult{}, err
-		}
+	for _, event := range events {
 		store.Events = append(store.Events, event)
-		previous = event.Hash
 		if err := store.project(event); err != nil {
 			return repository.AppendResult{}, err
 		}
 	}
-	if instance != nil && len(batch.Events) > 0 {
-		instance.EventCount = int64(seq)
+	if instance != nil && len(events) > 0 {
+		instance.EventCount = int64(events[len(events)-1].Seq)
 		instance.LastEventAt = time.Now().UTC()
 	}
 	if current := store.States[batch.InstanceID]; instance != nil && current != nil {
@@ -510,26 +540,23 @@ func (store *Memory) Append(_ context.Context, batch ledger.Batch) (repository.A
 		}
 	}
 	result := repository.AppendResult{}
-	if instance != nil && len(batch.Events) > 0 {
-		result.Instance, result.Events = *instance, len(batch.Events)
+	if instance != nil && len(events) > 0 {
+		result.Instance, result.Events = *instance, len(events)
 	}
-	if err := store.appendTaskEvents(batch); err != nil {
-		return repository.AppendResult{}, err
-	}
-	result.TaskEvents = len(batch.TaskEvents)
+	result.TaskEvents = len(taskEvents)
 	return result, nil
 }
 
-func (store *Memory) appendTaskEvents(batch ledger.Batch) error {
+func (store *Memory) prepareTaskEvents(batch ledger.Batch) ([]ledger.Event, *authority.State, error) {
 	if len(batch.TaskEvents) == 0 {
-		return nil
+		return nil, nil, nil
 	}
 	task := store.Tasks[batch.TaskID]
 	if task == nil {
-		return repository.ErrNotFound
+		return nil, nil, repository.ErrNotFound
 	}
 	if task.State != "open" {
-		return repository.ErrTaskNotOpen
+		return nil, nil, repository.ErrTaskNotOpen
 	}
 	current := store.Authority[batch.TaskID]
 	if current == nil {
@@ -542,7 +569,11 @@ func (store *Memory) appendTaskEvents(batch ledger.Batch) error {
 			previous, seq = event.Hash, event.Seq
 		}
 	}
+	events := make([]ledger.Event, 0, len(batch.TaskEvents))
 	for _, draft := range batch.TaskEvents {
+		if err := repository.ValidateTaskDraft(batch, draft); err != nil {
+			return nil, nil, err
+		}
 		seq++
 		id := draft.ID
 		if id == "" {
@@ -550,7 +581,7 @@ func (store *Memory) appendTaskEvents(batch ledger.Batch) error {
 		}
 		payload, err := ledger.Marshal(draft.Payload)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		event := ledger.Event{
 			ID: id, TaskID: batch.TaskID, ProjectID: batch.ProjectID, InstanceID: batch.InstanceID, Seq: seq,
@@ -561,22 +592,88 @@ func (store *Memory) appendTaskEvents(batch ledger.Batch) error {
 		if event.At.IsZero() {
 			event.At = time.Now().UTC()
 		}
-		if err := repository.ValidateTaskDraft(batch, draft); err != nil {
-			return err
-		}
 		if err := ledger.Seal(&event); err != nil {
-			return err
+			return nil, nil, err
 		}
 		next, err := authority.Reduce(current, &event)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		current = next
-		store.TaskEvents = append(store.TaskEvents, event)
+		events = append(events, event)
 		previous = event.Hash
 	}
-	store.Authority[batch.TaskID] = current
-	return nil
+	return events, current, nil
+}
+
+func (store *Memory) prepareInstanceEvents(batch ledger.Batch, instance *entity.AgentInstance) ([]ledger.Event, error) {
+	if len(batch.Events) == 0 {
+		return nil, nil
+	}
+	current := store.States[batch.InstanceID]
+	if current == nil {
+		taskID := batch.TaskID
+		if instance != nil && instance.TaskID != "" {
+			taskID = instance.TaskID
+		}
+		current = state.New(batch.InstanceID, taskID, batch.ProjectID)
+	}
+	previous := ""
+	seq := int64(0)
+	for _, event := range store.Events {
+		if event.InstanceID == batch.InstanceID {
+			previous, seq = event.Hash, event.Seq
+		}
+	}
+	events := make([]ledger.Event, 0, len(batch.Events))
+	for _, draft := range batch.Events {
+		if err := repository.ValidateAgentDraft(batch, draft); err != nil {
+			return nil, err
+		}
+		if draft.Kind == ledger.KindToolResultObserved && draft.ActionID != "" {
+			row := store.ToolRows[draft.ActionID]
+			if row == nil || (row.Lifecycle != "proposed" && row.Lifecycle != "authorized") {
+				return nil, repository.ErrToolAlreadyClosed
+			}
+		}
+		seq++
+		id := draft.ID
+		if id == "" {
+			id = ledger.NewID("evt")
+		}
+		payload, err := ledger.Marshal(draft.Payload)
+		if err != nil {
+			return nil, err
+		}
+		taskID, turnID := draft.TaskID, draft.TurnID
+		if taskID == "" {
+			taskID = batch.TaskID
+		}
+		if turnID == "" {
+			turnID = batch.TurnID
+		}
+		event := ledger.Event{
+			ID: id, TaskID: taskID, TurnID: turnID, InstanceID: batch.InstanceID, ProjectID: batch.ProjectID, Seq: seq,
+			Kind: draft.Kind, Boundary: draft.Boundary, Actor: draft.Actor, Principal: draft.Principal,
+			CallID: draft.CallID, ActionID: draft.ActionID, At: draft.At, Inputs: draft.Inputs,
+			Outputs: draft.Outputs, Checks: draft.Checks,
+			Capture: draft.Capture, Payload: payload, PrevHash: previous,
+		}
+		if event.At.IsZero() {
+			event.At = time.Now().UTC()
+		}
+		if err := ledger.Seal(&event); err != nil {
+			return nil, err
+		}
+		next, err := state.Reduce(current, &event)
+		if err != nil {
+			return nil, err
+		}
+		current = next
+		events = append(events, event)
+		previous = event.Hash
+	}
+	return events, nil
 }
 
 func (store *Memory) project(event ledger.Event) error {
@@ -743,18 +840,6 @@ func (store *Memory) ContentTexts(_ context.Context, projectID string, contentID
 		}
 	}
 	return contents, nil
-}
-
-func (store *Memory) CallsOfInstance(_ context.Context, _, instanceID string) ([]entity.Call, error) {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	result := []entity.Call{}
-	for _, call := range store.Calls {
-		if call.AgentInstanceID == instanceID {
-			result = append(result, *call)
-		}
-	}
-	return result, nil
 }
 
 func (store *Memory) CallsOfTask(_ context.Context, _, taskID string) ([]entity.Call, error) {
@@ -959,11 +1044,15 @@ func (store *Memory) CapabilitiesOfInstance(_ context.Context, projectID, taskID
 	if current == nil {
 		return capabilities, nil
 	}
+	seen := map[string]bool{}
 	for _, capability := range current.Capabilities {
-		if capability.InstanceID == instanceID {
-			capabilities = append(capabilities, capability.ID)
+		if capability.InstanceID != instanceID || capability.Source == "action_authorized" || seen[capability.ID] {
+			continue
 		}
+		seen[capability.ID] = true
+		capabilities = append(capabilities, capability.ID)
 	}
+	sort.Strings(capabilities)
 	return capabilities, nil
 }
 

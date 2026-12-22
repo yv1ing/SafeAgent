@@ -450,3 +450,84 @@ func sealedReasoning(t *testing.T, frames []codec.Frame) string {
 	}
 	return ""
 }
+
+func TestEncodeInputItemsSealsReasoningSignatures(t *testing.T) {
+	envelope := testkit.SealingEnvelope{Secret: []byte("input-items"), Binding: "agent_1"}
+	peer := codec.Peer{Side: codec.Client, Vendor: model.VendorOpenAI, Model: "m", Envelope: envelope}
+	text := "private thought"
+	items := []model.Item{{Kind: model.ItemReasoning, Role: model.RoleAssistant,
+		Parts:     []model.Part{{Kind: model.PartReasoningText, Text: text}},
+		Reasoning: &model.Reasoning{Visibility: "full", Signature: &model.Signature{Vendor: model.VendorOpenAI, Blob: "provider-blob", TextDigest: model.TextDigest(text)}},
+	}}
+	encoded, _, err := responses.EncodeInputItems(items, peer)
+	if err != nil || len(encoded) != 1 {
+		t.Fatalf("encode input items: %v %+v", err, encoded)
+	}
+	entry := model.Object(encoded[0])
+	sealed := model.String(entry["encrypted_content"])
+	if sealed == "" || sealed == "provider-blob" {
+		t.Fatalf("the signature was not sealed: %q", sealed)
+	}
+	opened, ok := envelope.Open(sealed)
+	if !ok || opened.Blob != "provider-blob" {
+		t.Fatalf("the sealed signature did not open: %+v %v", opened, ok)
+	}
+}
+
+func TestStreamedReasoningDigestUsesCanonicalPartOrder(t *testing.T) {
+	envelope := testkit.SealingEnvelope{Secret: []byte("ordered"), Binding: "agent_1"}
+	peer := codec.Peer{Side: codec.Client, Vendor: model.VendorOpenAI, Model: "m", Envelope: envelope}
+	text := model.TextDigest("fullsum")
+	signature := &model.Signature{Vendor: model.VendorOpenAI, Blob: "enc", TextDigest: text}
+	item := model.Item{Kind: model.ItemReasoning, Role: model.RoleAssistant, Reasoning: &model.Reasoning{Visibility: "full", Signature: signature}}
+	events := []model.Event{
+		{Kind: model.EventMessageStart, Meta: &model.ResponseMeta{ID: "resp_1", Model: "m"}},
+		{Kind: model.EventItemStart, ItemIndex: 0, Item: &item},
+		{Kind: model.EventPartStart, ItemIndex: 0, PartIndex: 0, Part: &model.Part{Kind: model.PartReasoningSummary}},
+		{Kind: model.EventPartDelta, ItemIndex: 0, PartIndex: 0, Delta: "sum"},
+		{Kind: model.EventPartStop, ItemIndex: 0, PartIndex: 0, Part: &model.Part{Kind: model.PartReasoningSummary, Text: "sum"}},
+		{Kind: model.EventPartStart, ItemIndex: 0, PartIndex: 1, Part: &model.Part{Kind: model.PartReasoningText}},
+		{Kind: model.EventPartDelta, ItemIndex: 0, PartIndex: 1, Delta: "full"},
+		{Kind: model.EventPartStop, ItemIndex: 0, PartIndex: 1, Part: &model.Part{Kind: model.PartReasoningText, Text: "full"}},
+		{Kind: model.EventItemStop, ItemIndex: 0, Item: &item},
+	}
+	output, _ := testkit.EncodeEvents(t, responses.New().NewStreamEncoder(model.ResponseMeta{ID: "resp_1", Model: "m"}, peer), events)
+	if sealed := sealedReasoning(t, output); sealed == "" {
+		t.Fatal("a signature covering the canonical summary and text was omitted")
+	}
+}
+
+func TestReasoningCapabilityRequestsEncryptedContentWithoutExplicitReasoning(t *testing.T) {
+	peer := codec.Peer{Side: codec.Upstream, Vendor: model.VendorOpenAI, Model: "m",
+		Profile: model.Profile{Capability: model.Capability{Format: model.Responses, Reasoning: model.ReasoningCapability{Signatures: true}}}}
+	body, _, _, err := responses.New().EncodeRequest(&model.Request{Model: "m", Items: []model.Item{model.MessageItem(model.RoleUser, "hello")}}, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.AssertJSON(t, body, "include.0", "reasoning.encrypted_content")
+}
+
+func TestEncodeInputItemsPreservesCustomToolResultsAndOrdinals(t *testing.T) {
+	peer := codec.Peer{Side: codec.Upstream, Vendor: model.VendorOpenAI, Model: "m"}
+	items := []model.Item{
+		{Kind: model.ItemReasoning, Role: model.RoleAssistant, Parts: []model.Part{{Kind: model.PartReasoningText, Text: "think"}}},
+		{Kind: model.ItemToolCall, Role: model.RoleAssistant, ToolCall: &model.ToolCall{Kind: model.ToolCustom, ID: "call_1", Name: "apply_patch", Arguments: "patch"}},
+		{Kind: model.ItemToolResult, Role: model.RoleTool, CallID: "call_1", Name: "apply_patch", Parts: []model.Part{{Kind: model.PartText, Text: "done"}}},
+	}
+	encoded, _, err := responses.EncodeInputItems(items, peer)
+	if err != nil || len(encoded) != 3 {
+		t.Fatalf("encode input items: %v %+v", err, encoded)
+	}
+	reasoning := model.Object(encoded[0])
+	wantID, _ := model.ItemID(model.Responses, model.ItemReasoning, "", "", 0)
+	if model.String(reasoning["id"]) != wantID {
+		t.Fatalf("reasoning item id = %v, want %s", reasoning["id"], wantID)
+	}
+	call, result := model.Object(encoded[1]), model.Object(encoded[2])
+	if call["type"] != "custom_tool_call" || call["input"] != "patch" {
+		t.Fatalf("custom tool call = %+v", call)
+	}
+	if result["type"] != "custom_tool_call_output" || result["output"] != "done" {
+		t.Fatalf("custom tool result = %+v", result)
+	}
+}

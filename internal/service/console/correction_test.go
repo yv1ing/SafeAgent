@@ -20,7 +20,7 @@ func TestMergeShowsTheUnionInBothTaskViews(t *testing.T) {
 	if fromSource.requestedCanon != "tsk_b" {
 		t.Fatalf("source canonical=%s", fromSource.requestedCanon)
 	}
-	if fromSource.effectiveTask("tsk_b") != "tsk_b" {
+	if fromSource.canon("tsk_b") != "tsk_b" {
 		t.Fatal("the merged source must include the target task")
 	}
 	turn := entity.Turn{ID: "trn_b", TaskID: "tsk_b"}

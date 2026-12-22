@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/yv1ing/SafeAgent/internal/observation"
@@ -170,9 +171,10 @@ func (service *PolicyService) Test(ctx context.Context, actor access.Actor, proj
 	coverage := threat.BuildCoverage(result)
 	decisions := []policy.DecisionResult{}
 	seen := map[string]bool{}
-	evaluate := func(phase string, tool observation.ToolCall, tags observation.ToolTags) error {
+	evaluate := func(phase string, tool observation.ToolCall, tags observation.ToolTags, results []policy.ToolResult, response policy.Response) error {
 		outcome, err := compiled.Evaluate(ctx, policy.Input{
 			Phase: phase, Principal: trace.Principal, Tool: tool, Tags: tags, Trace: trace, Findings: result.Findings,
+			Results: results, Response: response,
 		})
 		if err != nil {
 			return err
@@ -187,9 +189,10 @@ func (service *PolicyService) Test(ctx context.Context, actor access.Actor, proj
 		}
 		return nil
 	}
-	if err := evaluate(policy.PhaseRequest, observation.ToolCall{}, observation.ToolTags{}); err != nil {
+	if err := evaluate(policy.PhaseRequest, observation.ToolCall{}, observation.ToolTags{}, nil, policy.Response{}); err != nil {
 		return nil, err
 	}
+	results, response := policyTraceInputs(trace)
 	for _, ref := range trace.ItemRefs() {
 		if ref.Item.ToolCall == nil {
 			continue
@@ -198,13 +201,54 @@ func (service *PolicyService) Test(ctx context.Context, actor access.Actor, proj
 		if spec, found := trace.ToolSpecByName(ref.Item.ToolCall.Name); found {
 			tags = spec.Tags
 		}
-		if err := evaluate(policy.PhaseToolCall, *ref.Item.ToolCall, tags); err != nil {
+		if err := evaluate(policy.PhaseToolCall, *ref.Item.ToolCall, tags, nil, policy.Response{}); err != nil {
 			return nil, err
 		}
+	}
+	if len(results) > 0 {
+		if err := evaluate(policy.PhaseToolResult, observation.ToolCall{}, observation.ToolTags{}, results, policy.Response{}); err != nil {
+			return nil, err
+		}
+	}
+	if err := evaluate(policy.PhaseResponse, observation.ToolCall{}, observation.ToolTags{}, nil, response); err != nil {
+		return nil, err
 	}
 	return &PolicyTestResult{
 		Findings: result.Findings, Coverage: coverage,
 		Verdict:   threat.DeriveVerdict(result.Findings, coverage),
 		Decisions: decisions,
 	}, nil
+}
+
+func policyTraceInputs(trace *observation.Trace) ([]policy.ToolResult, policy.Response) {
+	results := []policy.ToolResult{}
+	response := policy.Response{
+		Status: trace.Outcome.State, Finish: trace.Outcome.Finish,
+	}
+	seenItems := map[string]bool{}
+	for _, ref := range trace.ItemRefs() {
+		item := ref.Item
+		if item.ToolResult != nil {
+			results = append(results, policy.ToolResult{
+				CallID: item.ToolResult.CallID, Name: item.ToolResult.Name,
+				IsError: item.ToolResult.IsError, Text: observation.ToolResultText(item.ToolResult),
+				Trust: string(item.Trust),
+			})
+		}
+		if item.Locator.Section != observation.SectionResponse {
+			continue
+		}
+		key := item.Locator.CallID + "\x00" + strconv.FormatInt(int64(item.Locator.Ordinal), 10)
+		if !seenItems[key] {
+			seenItems[key] = true
+			response.ItemCount++
+		}
+		if item.Kind == observation.ItemToolCall {
+			response.ToolCalls++
+		}
+		if item.Origin != observation.OriginToolResult && item.Text.Shown != "" {
+			response.Text += item.Text.Shown
+		}
+	}
+	return results, response
 }

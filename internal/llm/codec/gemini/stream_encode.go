@@ -98,8 +98,6 @@ func (encoder *streamEncoder) Encode(event model.Event) ([]codec.Frame, []model.
 	return nil, nil, nil
 }
 
-func (encoder *streamEncoder) Resume(priorItems, priorParts int) {}
-
 func (encoder *streamEncoder) Finish() ([]codec.Frame, []model.Loss, error) {
 	frames, losses := encoder.terminal()
 	return frames, losses, nil

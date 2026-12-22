@@ -217,7 +217,7 @@ func decodeReasoningItem(entry map[string]any) *model.Item {
 	}
 	item.Reasoning = &model.Reasoning{Visibility: visibility}
 	if encrypted := model.String(entry["encrypted_content"]); encrypted != "" {
-		text := item.Text()
+		text := model.ReasoningSignatureText(*item)
 		item.Reasoning.Signature = &model.Signature{Vendor: model.VendorOpenAI, Blob: encrypted, TextDigest: model.TextDigest(text)}
 	}
 	item.Raw = CaptureRaw(model.Responses, entry, "type", "id", "summary", "content", "encrypted_content", "status")

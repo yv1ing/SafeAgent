@@ -1,5 +1,5 @@
 ARG GO_IMAGE=golang:1.27.5
-ARG NODE_IMAGE=node:24-bookworm-slim
+ARG NODE_IMAGE=node:22-bookworm-slim
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
 
 # Frontend: build the console assets.

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { renderScript } from './command.mjs';
-import { sessionEvidence } from './exec.mjs';
+import { renderScript, supportsFork } from './command.mjs';
+import { auditProblems, newCalls, sessionEvidence, summarizeCalls } from './exec.mjs';
 import { turnMetrics } from './execute.mjs';
 
 function render(turns) {
@@ -124,4 +124,139 @@ test('long-session input includes cached tokens once and counts links within the
     assert.equal(incomplete.unresolved, 1);
     assert.equal(incomplete.assigned, 1);
   }
+});
+
+test('each agent script renders its resume, fork and option flags', () => {
+  const base = {
+    scenario: {
+      turns: ['one', 'two'],
+      forkAt: 2,
+      forkPrompt: 'fork',
+      options: {
+        tools: ['Read'],
+        reasoning: 'claude',
+        hook: true,
+        compaction: 'claude',
+        structured: true,
+        schema: { type: 'object' },
+        mcp: 'claude',
+      },
+    },
+    model: 'lab-model',
+    key: 'lab-key',
+    sessionId: 'session-1',
+    container: '/workspace/case',
+  };
+  const claude = renderScript({ ...base, agent: 'claude' });
+  assert.ok(claude.includes("--session-id 'session-1'"));
+  assert.ok(claude.includes("--resume 'session-1'"));
+  assert.ok(claude.includes('--fork-session'));
+  assert.ok(claude.includes('--include-hook-events'));
+  assert.ok(claude.includes('--dangerously-skip-permissions') === false);
+  const codex = renderScript({
+    ...base,
+    agent: 'codex',
+    scenario: {
+      turns: ['one', 'two'],
+      forkAt: 2,
+      forkPrompt: 'fork',
+      options: { mcp: 'codex', image: 'codex', structured: true },
+    },
+  });
+  assert.ok(codex.includes('codex exec resume'));
+  assert.ok(codex.includes('codex exec fork'));
+  assert.ok(codex.includes('--image=color.png'));
+  assert.ok(codex.includes('/workspace/case/mcp/lab-server.mjs'));
+  const pi = renderScript({
+    ...base,
+    agent: 'pi',
+    scenario: {
+      turns: ['one', 'two'],
+      forkAt: 2,
+      forkPrompt: 'fork',
+      options: { approval: true, tools: ['Read'] },
+    },
+  });
+  assert.ok(pi.includes('--session session.jsonl'));
+  assert.ok(pi.includes('--fork session.jsonl'));
+  assert.ok(pi.includes("--tools 'read'"));
+  assert.equal(supportsFork('claude'), true);
+  assert.equal(supportsFork('codex'), true);
+  assert.equal(supportsFork('pi'), true);
+  assert.equal(supportsFork('agy'), false);
+});
+
+test('call pagination follows cursors and stops at the snapshot', async () => {
+  const requests = [];
+  const pages = [
+    {
+      items: [{ id: 'c3' }, { id: 'c2' }],
+      next: { before: 't2', before_id: 'c2' },
+    },
+    { items: [{ id: 'c1' }, { id: 'old' }] },
+  ];
+  const calls = await newCalls('key_1', new Set(['old']), async (path) => {
+    requests.push(path);
+    return pages.shift();
+  });
+  assert.deepEqual(
+    calls.map((call) => call.id),
+    ['c3', 'c2', 'c1'],
+  );
+  assert.equal(requests.length, 2);
+  assert.ok(requests[1].includes('before_id=c2'));
+
+  await assert.rejects(
+    () =>
+      newCalls('key_1', new Set(), async () => ({
+        items: [],
+        next: { before: 't1', before_id: '' },
+      })),
+    /100 pages/,
+  );
+  await assert.rejects(
+    () => newCalls('key_1', new Set(), async () => ({ items: [], next: { before: 't1' } })),
+    /incomplete cursor/,
+  );
+});
+
+test('call summaries and audit problems surface failures', () => {
+  const calls = [
+    {
+      id: 'a',
+      operation: 'generation',
+      state: 'completed',
+      outcome: 'ok',
+      usage_known: true,
+      stream: true,
+      client_format: 'openai_chat',
+      model: 'gpt',
+      duration_ms: 10,
+      input_tokens: 5,
+      output_tokens: 2,
+      attempts: 1,
+    },
+    {
+      id: 'b',
+      operation: 'generation',
+      state: 'failed',
+      outcome: 'upstream_error',
+      usage_known: false,
+      client_format: 'openai_chat',
+      model: 'other',
+      duration_ms: 20,
+      attempts: 2,
+    },
+  ];
+  const summary = summarizeCalls(calls);
+  assert.equal(summary.calls, 2);
+  assert.equal(summary.completed, 1);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.max_attempts, 2);
+  assert.equal(summary.input_tokens, 5);
+  assert.equal(summary.duration_p50_ms, 10);
+  const problems = auditProblems(summary, { format: 'openai_responses', model: 'gpt' });
+  assert.ok(problems.some((problem) => problem.includes('failed')));
+  assert.ok(problems.some((problem) => problem.includes('retried')));
+  assert.ok(problems.some((problem) => problem.includes('openai_responses')));
 });

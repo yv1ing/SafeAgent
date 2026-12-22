@@ -103,16 +103,24 @@ type call struct {
 }
 
 func requestHasSignature(request *model.Request) bool {
-	for index := range request.Items {
-		item := &request.Items[index]
-		if item.Reasoning != nil && item.Reasoning.Signature != nil {
+	for index := range request.System {
+		if itemHasSignature(&request.System[index]) {
 			return true
 		}
-		if item.ToolCall != nil && item.ToolCall.Signature != nil {
+	}
+	for index := range request.Items {
+		if itemHasSignature(&request.Items[index]) {
 			return true
 		}
 	}
 	return false
+}
+
+func itemHasSignature(item *model.Item) bool {
+	if item.Reasoning != nil && item.Reasoning.Signature != nil {
+		return true
+	}
+	return item.ToolCall != nil && item.ToolCall.Signature != nil
 }
 
 // admit authenticates, decodes, classifies, redacts, analyzes, routes, rate-limits and records the

@@ -15,7 +15,7 @@
 <text x="1178" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">structured</text>
 <text x="1282" y="84" font-size="10" font-weight="600" fill="#57606a" text-anchor="middle">subagent</text>
 <text x="24" y="120" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">claude</text>
-<text x="24" y="136" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">2.1.346 · 14/14 scenarios</text>
+<text x="24" y="136" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">2.1.355 · 14/14 scenarios</text>
 <rect x="193" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
 <text x="242" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <rect x="297" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
@@ -39,7 +39,7 @@
 <rect x="1233" y="102" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
 <text x="1282" y="128" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <text x="24" y="174" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">codex</text>
-<text x="24" y="190" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.177.4 · 9/11 scenarios</text>
+<text x="24" y="190" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">0.179.0 · 9/11 scenarios</text>
 <rect x="193" y="156" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
 <text x="242" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
 <rect x="297" y="156" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
@@ -63,7 +63,7 @@
 <rect x="1233" y="156" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
 <text x="1282" y="182" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
 <text x="24" y="228" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">agy</text>
-<text x="24" y="244" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1.5.30 · 11/12 scenarios</text>
+<text x="24" y="244" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1.6.2 · 11/12 scenarios</text>
 <rect x="193" y="210" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
 <text x="242" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
 <rect x="297" y="210" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
@@ -87,7 +87,7 @@
 <rect x="1233" y="210" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
 <text x="1282" y="236" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <text x="24" y="282" font-size="13" font-weight="600" fill="#24292f" text-anchor="start">pi</text>
-<text x="24" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1.10.0 · 10/11 scenarios</text>
+<text x="24" y="298" font-size="10" font-weight="400" fill="#57606a" text-anchor="start">1.11.0 · 11/11 scenarios</text>
 <rect x="193" y="264" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
 <text x="242" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
 <rect x="297" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
@@ -96,8 +96,8 @@
 <text x="450" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <rect x="505" y="264" width="98" height="44" rx="5" fill="#f6f8fa" stroke="#d0d7de"/>
 <text x="554" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">n/a</text>
-<rect x="609" y="264" width="98" height="44" rx="5" fill="#fff8c5" stroke="#d0d7de"/>
-<text x="658" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">skip</text>
+<rect x="609" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
+<text x="658" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <rect x="713" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>
 <text x="762" y="290" font-size="11" font-weight="600" fill="#24292f" text-anchor="middle">pass</text>
 <rect x="817" y="264" width="98" height="44" rx="5" fill="#dafbe1" stroke="#d0d7de"/>

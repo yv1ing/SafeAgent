@@ -54,7 +54,7 @@ build/bin/safeagent -config config.toml serve
 
 ## Initialize the console
 
-On the first start against an empty database, the service initializes the schema and prints the administrator account and password once. With Docker, run `docker compose -f docker-compose.prod.yml logs safeagent` to see it. The console is at <http://127.0.0.1:8080/console/>.
+On the first start against an empty database, the service initializes the schema and prints the administrator account and password once to standard output; with Docker, use `docker compose -f docker-compose.prod.yml logs safeagent` to view them. The console is at <http://127.0.0.1:8080/console/>.
 
 Sign in, change the password as prompted, and create a project. A new project enables all built-in redaction detectors and starts with an empty policy.
 

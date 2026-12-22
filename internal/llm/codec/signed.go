@@ -4,8 +4,8 @@ import "github.com/yv1ing/SafeAgent/internal/llm/model"
 
 // Unseal opens the SafeAgent envelope a client echoed back so an upstream sees the provider blob. The
 // digest recorded when the envelope was issued is kept and compared with the text now carried by the
-// item; a signature that fails either step is removed and reported, the text stays. An item without
-// text (Gemini sends the signature of a thought on an empty part) has nothing to compare.
+// item; a signature that fails either step is removed and reported, the text stays. A signature
+// issued without visible text carries no digest and has nothing to compare.
 func (peer Peer) Unseal(item *model.Item) []model.Loss {
 	if peer.Side != Client || item == nil {
 		return nil
@@ -23,9 +23,12 @@ func (peer Peer) Unseal(item *model.Item) []model.Loss {
 		clearSignature(item)
 		return []model.Loss{unverified("signature is not a SafeAgent envelope")}
 	}
-	if item.Kind == model.ItemReasoning && item.Text() != "" && opened.TextDigest != "" && opened.TextDigest != model.TextDigest(item.Text()) {
-		clearSignature(item)
-		return []model.Loss{unverified("text no longer matches the text the signature was issued for")}
+	if item.Kind == model.ItemReasoning && opened.TextDigest != "" {
+		text := model.ReasoningSignatureText(*item)
+		if opened.TextDigest != model.TextDigest(text) {
+			clearSignature(item)
+			return []model.Loss{unverified("text no longer matches the text the signature was issued for")}
+		}
 	}
 	if item.Kind == model.ItemToolCall && item.ToolCall != nil && opened.TextDigest != "" &&
 		opened.TextDigest != model.TextDigest(toolSignatureBinding(item.ToolCall.Name, item.ToolCall.Arguments)) {

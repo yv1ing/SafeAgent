@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/service/access"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/repository"
 	"github.com/yv1ing/SafeAgent/internal/threat"
@@ -169,8 +170,6 @@ func (view *correction) moveInstanceTree(instanceID, target string, children map
 	}
 }
 
-func (view *correction) effectiveTask(taskID string) string { return view.canon(taskID) }
-
 func (view *correction) effectiveCall(call entity.Call) string {
 	if target, found := view.movedCalls[call.ID]; found {
 		return view.canon(target)
@@ -220,7 +219,7 @@ type loadedTask struct {
 func (service *TaskService) correctedDetail(ctx context.Context, projectID, taskID string, annotations []entity.Annotation, verify bool) (*TaskDetail, error) {
 	task, err := service.store.Task(ctx, projectID, taskID)
 	if err != nil {
-		return nil, err
+		return nil, access.Translate(err)
 	}
 	view := newCorrection(taskID, annotations)
 	loaded := make([]loadedTask, 0, len(view.loadTasks))
@@ -360,7 +359,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 		for _, value := range row.findings {
 			include := wholeInstanceSet[value.InstanceID] || callSet[value.CallID]
 			if value.InstanceID == "" && value.CallID == "" {
-				include = view.effectiveTask(value.TaskID) == view.requestedCanon
+				include = view.canon(value.TaskID) == view.requestedCanon
 			}
 			if include && !seen["finding:"+value.ID] {
 				seen["finding:"+value.ID] = true
@@ -370,7 +369,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 		for _, value := range row.content {
 			include := wholeInstanceSet[value.InstanceID] || extraContent[value.ID]
 			if value.InstanceID == "" {
-				include = view.effectiveTask(value.TaskID) == view.requestedCanon
+				include = view.canon(value.TaskID) == view.requestedCanon
 			}
 			if include && !seen["content:"+value.ID] {
 				seen["content:"+value.ID] = true
@@ -398,7 +397,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 	}
 	for _, row := range loaded {
 		for _, value := range row.approvals {
-			if (wholeInstanceSet[value.AgentInstanceID] || actionSet[value.ActionID] || view.effectiveTask(value.TaskID) == view.requestedCanon) && !seen["approval:"+value.ID] {
+			if (wholeInstanceSet[value.AgentInstanceID] || actionSet[value.ActionID] || view.canon(value.TaskID) == view.requestedCanon) && !seen["approval:"+value.ID] {
 				seen["approval:"+value.ID] = true
 				approvals = append(approvals, value)
 			}
@@ -408,7 +407,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 			if seenEdge[key] {
 				continue
 			}
-			if view.effectiveTask(value.TaskID) == view.requestedCanon || callSet[value.From] || callSet[value.To] ||
+			if view.canon(value.TaskID) == view.requestedCanon || callSet[value.From] || callSet[value.To] ||
 				actionSet[value.From] || actionSet[value.To] ||
 				wholeInstanceSet[value.From] || wholeInstanceSet[value.To] || extraContent[value.From] || extraContent[value.To] {
 				seenEdge[key] = true
@@ -426,7 +425,7 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 			case event.InstanceID != "":
 				include = wholeInstanceSet[event.InstanceID]
 			default:
-				include = view.effectiveTask(event.TaskID) == view.requestedCanon
+				include = view.canon(event.TaskID) == view.requestedCanon
 			}
 			if include {
 				seenEvent[event.ID] = true
@@ -484,6 +483,12 @@ func (service *TaskService) correctedDetail(ctx context.Context, projectID, task
 			}
 			detail.Integrity = append(detail.Integrity, InstanceIntegrity{InstanceID: instance.ID, Report: report})
 		}
+		taskIDs := make([]string, 0, len(loaded)+1)
+		taskIDs = append(taskIDs, taskID)
+		for _, row := range loaded {
+			taskIDs = append(taskIDs, row.task.ID)
+		}
+		detail.Authority = service.verifyAuthorities(ctx, projectID, taskIDs...)
 	}
 	return detail, nil
 }

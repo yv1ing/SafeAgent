@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { en } from '../src/i18n/messages.ts';
+import { zhCN } from '../src/i18n/zh-CN.ts';
 import {
   approvalDecidable,
   coverageTone,
+  integrityEventCount,
+  integrityLabel,
+  integrityTone,
   laneSeconds,
   matchedResults,
   spanPercent,
@@ -53,4 +58,19 @@ test('the timeline uses action identity even when clients recycle a tool id', ()
   assert.equal(matches.get('action1')?.id, 'a');
   assert.equal(matches.get('action2')?.id, 'b');
   assert.equal(matches.get('reused'), undefined);
+});
+
+test('integrity statuses localize with a safe fallback', () => {
+  for (const status of ['verified', 'in_progress', 'incomplete', 'broken', 'unavailable']) {
+    assert.ok(integrityLabel(en, status).length > 0);
+    assert.ok(integrityLabel(zhCN, status).length > 0);
+  }
+  assert.equal(integrityLabel(en, 'unknown_status'), 'unknown_status');
+  assert.equal(integrityTone('verified'), 'accent');
+  assert.equal(integrityTone('in_progress'), 'accent');
+  assert.equal(integrityTone('incomplete'), 'warning');
+  assert.equal(integrityTone('broken'), 'warning');
+  assert.equal(integrityTone('unavailable'), 'warning');
+  assert.equal(integrityEventCount(en, 3), '3 events');
+  assert.equal(integrityEventCount(zhCN, 3), '3 个事件');
 });

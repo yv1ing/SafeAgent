@@ -535,6 +535,25 @@ func TestReasoningSignatureSurvivesRedactionOfTheTextItWasIssuedFor(t *testing.T
 	}
 }
 
+func TestReasoningSignatureUsesCanonicalPartOrder(t *testing.T) {
+	compiled := engine(t, builtin("email", "EMAIL"))
+	summary := "mail a@example.com"
+	full := "inspect the message"
+	canonical := full + summary
+	request := userRequest("")
+	request.Items = []model.Item{{
+		Kind: model.ItemReasoning, Role: model.RoleAssistant,
+		Parts: []model.Part{
+			{Kind: model.PartReasoningSummary, Text: summary},
+			{Kind: model.PartReasoningText, Text: full},
+		},
+		Reasoning: &model.Reasoning{Visibility: "full", Signature: &model.Signature{Blob: "b", TextDigest: model.TextDigest(canonical)}},
+	}}
+	if _, err := compiled.NewScope().ApplyRequest(request); err != nil || request.Items[0].Reasoning.Signature == nil {
+		t.Fatalf("a summary-first reasoning signature was dropped after redaction: %v", err)
+	}
+}
+
 func TestCredentialDetectors(t *testing.T) {
 	stripeKey := "sk_" + "live_" + strings.Repeat("a1B2", 3) + strings.Repeat("c3D4", 3)
 	cases := []struct {
@@ -584,6 +603,13 @@ func TestAuxiliaryBodyRedactsValuesAndPreservesModel(t *testing.T) {
 	}
 	if strings.Contains(string(out), "me@example.com") || !strings.Contains(string(out), "EMAIL") {
 		t.Fatalf("the auxiliary value must be redacted: %s", out)
+	}
+	if len(result.Marks) != 1 {
+		t.Fatalf("auxiliary marks = %+v", result.Marks)
+	}
+	mark := result.Marks[0]
+	if mark.ShownStart != 0 || mark.ShownEnd != len(mark.Placeholder) || mark.Placeholder == "" {
+		t.Fatalf("auxiliary shown range = %+v in %s", mark, out)
 	}
 }
 

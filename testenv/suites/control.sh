@@ -34,7 +34,7 @@ cleanup() {
     if [ -n "$entry" ]; then api_delete "/models/$entry?acknowledge=true&detach_targets=true"; fi
   done
   for entry in "$provider_id" "$dangling_provider"; do
-    if [ -n "$entry" ]; then api_delete "/providers/$entry"; fi
+    if [ -n "$entry" ]; then api_delete "/providers/$entry?acknowledge=true"; fi
   done
   rm -f "$CONSOLE_JAR"
 }
@@ -235,7 +235,13 @@ dangling=$(connect "Dangling")
 dangling_provider=$(jq -r '.provider.id // empty' <<<"$dangling")
 dangling_channel=$(jq -r '.channel.id // empty' <<<"$dangling")
 dangling_model=$(jq -r '.models[0].id // empty' <<<"$dangling")
-if [ "$(api_delete_status "/providers/$dangling_provider" "$delete_json")" = "204" ]; then
+if [ "$(api_delete_status "/providers/$dangling_provider" "$delete_json")" = "409" ] &&
+  [ "$(jq -r .code "$delete_json")" = "impact_requires_acknowledge" ]; then
+  pass "soft deleting a provider with live channels requires acknowledge"
+else
+  fail "provider delete without acknowledge: $(cat "$delete_json")"
+fi
+if [ "$(api_delete_status "/providers/$dangling_provider?acknowledge=true" "$delete_json")" = "204" ]; then
   dangling_provider=""
 else
   fail "deleting a custom provider: $(cat "$delete_json")"

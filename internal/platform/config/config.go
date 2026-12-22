@@ -19,6 +19,7 @@ import (
 type Config struct {
 	Listen            string   `toml:"listen"`
 	MetricsListen     string   `toml:"metrics_listen"`
+	MetricsToken      string   `toml:"metrics_token"`
 	DatabaseURL       string   `toml:"database_url"`
 	EncryptionKey     string   `toml:"encryption_key"`
 	SigningKeyFile    string   `toml:"signing_key_file"`
@@ -126,9 +127,18 @@ func Load(path string) (Config, error) {
 		return configuration, errors.New("task_idle_seconds must be between 1 and 86400")
 	}
 	if configuration.MetricsListen != "" {
-		if _, _, err := net.SplitHostPort(configuration.MetricsListen); err != nil {
+		host, _, err := net.SplitHostPort(configuration.MetricsListen)
+		if err != nil {
 			return configuration, errors.New("metrics_listen must be an address in host:port form")
 		}
+		if strings.ContainsAny(configuration.MetricsToken, " \t\r\n") {
+			return configuration, errors.New("metrics_token must not contain whitespace or control characters")
+		}
+		if configuration.MetricsToken == "" && !loopbackHost(host) {
+			return configuration, errors.New("metrics_listen must bind a loopback address unless metrics_token is set")
+		}
+	} else if configuration.MetricsToken != "" {
+		return configuration, errors.New("metrics_token requires metrics_listen")
 	}
 	for _, proxy := range configuration.TrustedProxies {
 		if net.ParseIP(proxy) == nil {
@@ -138,4 +148,12 @@ func Load(path string) (Config, error) {
 		}
 	}
 	return configuration, nil
+}
+
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	parsed := net.ParseIP(strings.Trim(host, "[]"))
+	return parsed != nil && parsed.IsLoopback()
 }

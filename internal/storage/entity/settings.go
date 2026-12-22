@@ -39,11 +39,13 @@ type PolicyVersion struct {
 }
 
 // PolicyStateActive is the only state the request path reads. A pending version waits for an
-// approver; a rejected one is kept so the submitter can see why it did not take effect.
+// approver; a rejected one is kept so the submitter can see why it did not take effect; approving
+// a newer version supersedes the previously active one.
 const (
-	PolicyStatePending  = "pending"
-	PolicyStateActive   = "active"
-	PolicyStateRejected = "rejected"
+	PolicyStatePending    = "pending"
+	PolicyStateActive     = "active"
+	PolicyStateRejected   = "rejected"
+	PolicyStateSuperseded = "superseded"
 )
 
 // Secret is one sealed value in the shared secret store. The AAD binds it to its kind and owner;

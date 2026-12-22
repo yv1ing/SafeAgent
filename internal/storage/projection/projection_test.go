@@ -6,9 +6,11 @@ import (
 
 	"github.com/yv1ing/SafeAgent/internal/classify"
 	"github.com/yv1ing/SafeAgent/internal/ledger"
+	"github.com/yv1ing/SafeAgent/internal/observation"
 	"github.com/yv1ing/SafeAgent/internal/state"
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 	"github.com/yv1ing/SafeAgent/internal/storage/projection"
+	"github.com/yv1ing/SafeAgent/internal/threat"
 )
 
 func event(kind ledger.Kind, payload any) ledger.Event {
@@ -137,5 +139,132 @@ func TestProjectionDoesNotAdvanceTheCallSequence(t *testing.T) {
 	}
 	if current.NextCallSeq != 2 {
 		t.Fatalf("projection mutated the reducer call sequence: %d", current.NextCallSeq)
+	}
+}
+
+func TestApplyCallCoversMetadataAndTerminalEvents(t *testing.T) {
+	current := state.New("agi_1", "tsk_1", "project_1")
+	proposed := event(ledger.KindModelCallProposed, ledger.ActionProposed{
+		ActionID: "act_1", ActionType: ledger.ActionModel, CallID: "call_1", PublicModel: "gpt-5",
+	})
+	call, _, err := projection.ApplyCall(nil, proposed, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := event(ledger.KindModelChange, ledger.ModelChange{RouteID: "route_1", Resolution: "exact", PublicModel: "gpt-6"})
+	call, changed, err := projection.ApplyCall(call, change, current)
+	if err != nil || !changed || call.RouteID != "route_1" || call.Resolution != "exact" || call.PublicModel != "gpt-6" {
+		t.Fatalf("model change = %+v changed=%v err=%v", call, changed, err)
+	}
+	if _, changed, _ := projection.ApplyCall(nil, change, current); changed {
+		t.Fatal("ModelChange without a call must not create one")
+	}
+	attempt := event(ledger.KindModelAttempt, ledger.ActionProposed{
+		ActionType: ledger.ActionProviderAttempt, Attempt: 2, ChannelID: "channel_2", ModelID: "model_2", UpstreamModel: "upstream_2", Format: "openai_chat",
+	})
+	call, changed, err = projection.ApplyCall(call, attempt, current)
+	if err != nil || !changed || call.Attempts != 2 || call.ChannelID != "channel_2" {
+		t.Fatalf("attempt = %+v changed=%v err=%v", call, changed, err)
+	}
+	observed := event(ledger.KindContentObserved, ledger.ContentObserved{Redactions: []ledger.RedactionHit{
+		{Label: "EMAIL", ValueID: "v1"},
+		{Label: "EMAIL", ValueID: "v1"},
+		{Label: "SECRET", ValueID: "v2"},
+	}})
+	call, changed, err = projection.ApplyCall(call, observed, current)
+	if err != nil || !changed || call.RedactionValues != 2 || len(call.RedactionLabels) != 2 {
+		t.Fatalf("redaction hits = %+v changed=%v err=%v", call, changed, err)
+	}
+	executed := event(ledger.KindModelCallExecuted, ledger.ActionExecuted{
+		ActionID: "act_1", ActionType: ledger.ActionModel, CallID: "call_1", Outcome: classify.OutcomeOK,
+		ToolCallIDs: []string{"tool_1", "tool_1", "tool_2"}, Usage: ledger.Usage{Input: 4, Output: 2, Known: true},
+	})
+	call, changed, err = projection.ApplyCall(call, executed, current)
+	if err != nil || !changed || call.State != "completed" || len(call.ToolCallIDs) != 2 || call.UsageKnown != true {
+		t.Fatalf("executed = %+v changed=%v err=%v", call, changed, err)
+	}
+	gate := event(ledger.KindGateDecision, ledger.GateDecision{Terminal: true, Blocked: true, Code: "blocked"})
+	call, changed, err = projection.ApplyCall(call, gate, current)
+	if err != nil || !changed || call.State != "completed" || call.Outcome != "blocked" || call.TerminatedAt == nil {
+		t.Fatalf("terminal gate = %+v changed=%v err=%v", call, changed, err)
+	}
+	mismatch := event(ledger.KindResponseDeleted, ledger.ResponseDeleted{ResponseID: "other"})
+	call.ResponseID = "resp_1"
+	if _, changed, err := projection.ApplyCall(call, mismatch, current); err != nil || changed {
+		t.Fatalf("mismatched response delete changed=%v err=%v", changed, err)
+	}
+	other := event(ledger.KindTurnStarted, ledger.TurnStarted{TaskID: "tsk_1"})
+	call, changed, err = projection.ApplyCall(call, other, current)
+	if err != nil || !changed || call.EventCount == 0 {
+		t.Fatalf("default event = %+v changed=%v err=%v", call, changed, err)
+	}
+	if _, changed, _ := projection.ApplyCall(nil, other, current); changed {
+		t.Fatal("unrelated event without a call must not create one")
+	}
+}
+
+func TestEdgesCoverRolesLineageAndPriorResults(t *testing.T) {
+	proposed := event(ledger.KindToolCallProposed, ledger.ActionProposed{
+		ActionID: "act_tool", ActionType: ledger.ActionTool,
+		PriorResults: []ledger.ResultMatch{{TaskID: "tsk_old", EventID: "evt_old", ContentID: "seg_prior"}},
+	})
+	proposed.ActionID = "act_tool"
+	proposed.Inputs = []ledger.Ref{{Content: "seg_text", Role: ledger.RoleTextMatch}, {Content: "seg_ctx", Role: ledger.RoleToolContext}}
+	proposed.Outputs = []ledger.Ref{{Content: "seg_out"}}
+	edges := projection.Edges(proposed)
+	relations := map[string]bool{}
+	for _, edge := range edges {
+		relations[edge.Relation] = true
+	}
+	for _, relation := range []string{ledger.RelationTextMatch, ledger.RelationToolContext, ledger.RelationDerivedFrom, ledger.RelationPriorResult} {
+		if !relations[relation] {
+			t.Fatalf("missing %s in %+v", relation, edges)
+		}
+	}
+	result := event(ledger.KindToolResultObserved, ledger.ToolResultObserved{})
+	result.ActionID = "act_tool"
+	result.Outputs = []ledger.Ref{{Content: "seg_result"}}
+	if edge := projection.Edges(result); len(edge) != 1 || edge[0].Relation != ledger.RelationReportedResult {
+		t.Fatalf("reported result edge = %+v", edge)
+	}
+	lineage := event(ledger.KindLineageResolved, ledger.LineageResolved{
+		ParentCallID: "parent", ParentTaskID: "tsk_parent", CallID: "call_1", Origin: "exact", Score: 0.9, RuleVersion: "lineage.v3",
+	})
+	lineage.ActionID = ""
+	edges = projection.Edges(lineage)
+	if len(edges) != 1 || edges[0].Relation != ledger.RelationContinuation || edges[0].To != "act_model_call_1" {
+		t.Fatalf("continuation edge = %+v", edges)
+	}
+	lineage.Payload = ledger.MustMarshal(ledger.LineageResolved{
+		ParentCallID: "parent", ParentTaskID: "tsk_parent", CallID: "call_1", Delegation: true, Origin: "native", RuleVersion: "lineage.v3",
+	})
+	if edges = projection.Edges(lineage); len(edges) != 1 || edges[0].Relation != ledger.RelationDelegation {
+		t.Fatalf("delegation edge = %+v", edges)
+	}
+}
+
+func TestGateFindingsSkipNonFindingsAndFillDefaults(t *testing.T) {
+	if findings := projection.GateFindings(&ledger.Event{Kind: ledger.KindTaskStarted}); findings != nil {
+		t.Fatalf("non-gate event produced findings: %+v", findings)
+	}
+	bad := &ledger.Event{Kind: ledger.KindGateDecision, Payload: []byte("{")}
+	if findings := projection.GateFindings(bad); findings != nil {
+		t.Fatalf("malformed gate event produced findings: %+v", findings)
+	}
+	event := &ledger.Event{
+		ID: "evt_gate", Kind: ledger.KindGateDecision,
+		Payload: ledger.MustMarshal(ledger.GateDecision{Checks: []ledger.Check{
+			{Status: "ok", Code: "ignored"},
+			{Status: "finding"},
+			{Status: "finding", Code: "prompt_injection", Detail: "detail"},
+		}}),
+	}
+	findings := projection.GateFindings(event)
+	if len(findings) != 1 {
+		t.Fatalf("findings = %+v", findings)
+	}
+	finding := findings[0]
+	if finding.Severity != threat.SeverityInfo || finding.Control != "record" || finding.Origin != observation.OriginEnvironment || finding.Sink != observation.SinkNone || finding.Fingerprint == "" {
+		t.Fatalf("finding defaults = %+v", finding)
 	}
 }

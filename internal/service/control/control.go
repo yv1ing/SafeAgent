@@ -245,7 +245,7 @@ func normalizeEndpoints(payload json.RawMessage) (json.RawMessage, map[model.For
 		return nil, nil, access.Invalid("invalid_endpoints")
 	}
 	for format, endpoint := range endpoints {
-		if endpoint.Format != "" && endpoint.Format != format {
+		if !format.Valid() || (endpoint.Format != "" && endpoint.Format != format) {
 			return nil, nil, access.Invalid("invalid_endpoints")
 		}
 		endpoint.Format = format

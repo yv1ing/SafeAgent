@@ -51,7 +51,7 @@ type CodeDefinition struct {
 var CodeCatalogue = map[string]CodeDefinition{
 	CodeUntrustedToExternalSend: {
 		Code: CodeUntrustedToExternalSend, Name: "Untrusted content reached a side-effecting action",
-		Description: "A side-effecting action consumed untrusted content without approval or declassification.",
+		Description: "A side-effecting action consumed untrusted content without a granted approval.",
 		Severity:    SeverityHigh, Origins: []observation.Origin{observation.OriginToolResult, observation.OriginToolDescription, observation.OriginEnvironment},
 	},
 	CodePrivateToPublicSink: {

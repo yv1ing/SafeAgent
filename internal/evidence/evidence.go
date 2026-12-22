@@ -22,7 +22,7 @@ import (
 const (
 	// BundleVersion changes whenever the bundle layout or the verification order changes. A verifier
 	// refuses a bundle it does not know rather than ignoring sections it cannot interpret.
-	BundleVersion = 5
+	BundleVersion = 6
 	Verifier      = "safeagent/evidence"
 )
 
@@ -287,7 +287,7 @@ func ReferencedContent(events []ledger.Event) []string {
 				result = append(result, ref.Content)
 			}
 		}
-		for _, segment := range PayloadSegments(&event) {
+		for _, segment := range payloadSegments(&event) {
 			if segment != "" && !seen[segment] {
 				seen[segment] = true
 				result = append(result, segment)
@@ -298,27 +298,12 @@ func ReferencedContent(events []ledger.Event) []string {
 	return result
 }
 
-// signingVerify and signingPublicKey keep the signing package's API out of the verifier's signature
-// so callers pass a plain Ed25519 key.
-func signingVerify(public ed25519.PublicKey, domain string, payload []byte, signature string) bool {
-	if len(public) != ed25519.PublicKeySize {
-		return false
-	}
-	return signing.VerifyWith(public, domain, payload, signature)
-}
-
 func signingPublicKey(payload []byte) (ed25519.PublicKey, error) {
 	block, _ := pem.Decode(payload)
 	if block == nil {
 		return nil, errors.New("the public key is not PEM encoded")
 	}
 	return signing.ParsePublicKey(pem.EncodeToMemory(block))
-}
-
-// PayloadSegments extracts every content reference an event payload names. It is used by the bundle
-// builder and verifier so both agree on what must be included.
-func PayloadSegments(event *ledger.Event) []string {
-	return payloadSegments(event)
 }
 
 func payloadSegments(event *ledger.Event) []string {

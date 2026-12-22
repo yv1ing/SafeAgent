@@ -129,6 +129,38 @@ type TaskDetail struct {
 	Annotations []entity.Annotation
 	Corrected   bool
 	Integrity   []InstanceIntegrity
+	Authority   ledger.ChainReport
+}
+
+func (service *TaskService) verifyAuthorities(ctx context.Context, projectID string, taskIDs ...string) ledger.ChainReport {
+	report := ledger.ChainReport{Status: ledger.StatusVerified}
+	seen := map[string]bool{}
+	for _, taskID := range taskIDs {
+		if taskID == "" || seen[taskID] {
+			continue
+		}
+		seen[taskID] = true
+		current, err := service.store.VerifyAuthority(ctx, projectID, taskID)
+		if err != nil {
+			report.Status = ledger.StatusUnavailable
+			report.Error = err.Error()
+			return report
+		}
+		report.Events += current.Events
+		if current.Head != "" {
+			report.Head = current.Head
+		}
+		if current.Status == ledger.StatusBroken || current.Status == ledger.StatusIncomplete || current.Status == ledger.StatusUnavailable {
+			report.Status = current.Status
+			report.BrokenAt = current.BrokenAt
+			report.Error = current.Error
+			return report
+		}
+		if current.Status == ledger.StatusInProgress {
+			report.Status = ledger.StatusInProgress
+		}
+	}
+	return report
 }
 
 func (service *TaskService) Get(ctx context.Context, actor access.Actor, projectID, taskID string) (*TaskDetail, error) {
@@ -206,11 +238,12 @@ func (service *TaskService) Get(ctx context.Context, actor access.Actor, project
 		}
 		integrity = append(integrity, InstanceIntegrity{InstanceID: instance.ID, Report: report})
 	}
+	authority := service.verifyAuthorities(ctx, projectID, taskID)
 	return &TaskDetail{
 		Task: task, Turns: turns, Instances: instances, Calls: calls, Events: events,
 		Findings: findings, Content: content, Edges: edges, ToolCalls: toolCalls,
 		ToolResults: toolResults, Decisions: decisions, Approvals: approvals,
-		Assignments: assignments, Integrity: integrity,
+		Assignments: assignments, Integrity: integrity, Authority: authority,
 	}, nil
 }
 
@@ -276,7 +309,11 @@ func (service *TaskService) Content(ctx context.Context, actor access.Actor, pro
 	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return nil, nil, err
 	}
-	return service.store.ContentRef(ctx, projectID, contentID)
+	reference, content, err := service.store.ContentRef(ctx, projectID, contentID)
+	if err != nil {
+		return nil, nil, access.Translate(err)
+	}
+	return reference, content, nil
 }
 
 func (service *TaskService) Bundle(ctx context.Context, actor access.Actor, projectID, taskID string) (evidence.Bundle, error) {
@@ -331,7 +368,7 @@ func (service *TaskService) Approve(ctx context.Context, actor access.Actor, pro
 	if errors.Is(err, repository.ErrTaskNotOpen) {
 		return access.Conflict("task_not_open")
 	}
-	return err
+	return access.Translate(err)
 }
 
 func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projectID, taskID, approvalID, reason string) error {
@@ -358,7 +395,7 @@ func (service *TaskService) Deny(ctx context.Context, actor access.Actor, projec
 	if errors.Is(err, repository.ErrTaskNotOpen) {
 		return access.Conflict("task_not_open")
 	}
-	return err
+	return access.Translate(err)
 }
 
 func (service *TaskService) Close(ctx context.Context, actor access.Actor, projectID, taskID string) error {
@@ -372,14 +409,14 @@ func (service *TaskService) Close(ctx context.Context, actor access.Actor, proje
 	case errors.Is(err, repository.ErrTaskBusy):
 		return access.Conflict("task_busy")
 	}
-	return err
+	return access.Translate(err)
 }
 
 func (service *TaskService) Rebuild(ctx context.Context, actor access.Actor, projectID, taskID string) error {
 	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
 		return err
 	}
-	return service.store.RebuildTask(ctx, projectID, taskID)
+	return access.Translate(service.store.RebuildTask(ctx, projectID, taskID))
 }
 
 type AgentService struct {

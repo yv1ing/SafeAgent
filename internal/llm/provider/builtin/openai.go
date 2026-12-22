@@ -53,10 +53,9 @@ func OpenAI() provider.ProviderSpec {
 				Capability: model.Capability{
 					Format: model.Responses,
 					Media: model.MediaCapability{
-						ImageURL: true, ImageData: true,
+						ImageURL: true, ImageData: true, ImageFileID: true,
 						DocumentData: true, DocumentFileID: true,
 						DocumentMIME: []string{"application/pdf"},
-						AudioInput:   true,
 					},
 					Tools: model.ToolCapability{
 						Custom: true, CustomGrammar: true, Strict: true, Parallel: true,

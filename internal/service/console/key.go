@@ -30,25 +30,51 @@ type KeyInput struct {
 	Enabled           bool
 }
 
-func (input KeyInput) normalize() (KeyInput, error) {
-	label, err := access.RequireName(input.Label, "invalid_label")
+type KeyUpdateInput struct {
+	Label             string
+	RequestsPerMinute int
+	Concurrency       int
+	TrustLevel        int
+	Role              string
+	Enabled           *bool
+}
+
+func normalizeKeyFields(label string, requestsPerMinute, concurrency, trustLevel int, role string) (KeyInput, error) {
+	name, err := access.RequireName(label, "invalid_label")
 	if err != nil {
-		return input, err
+		return KeyInput{}, err
 	}
-	input.Label = label
-	if input.RequestsPerMinute < 0 || input.RequestsPerMinute > MaximumKeyRequestsPerMinute || input.Concurrency < 0 || input.Concurrency > MaximumKeyConcurrency {
-		return input, access.Invalid("invalid_limit")
+	if requestsPerMinute < 0 || requestsPerMinute > MaximumKeyRequestsPerMinute || concurrency < 0 || concurrency > MaximumKeyConcurrency {
+		return KeyInput{}, access.Invalid("invalid_limit")
 	}
-	if input.Role == "" {
-		input.Role = "agent"
+	if role == "" {
+		role = "agent"
 	}
-	if input.Role != "agent" && input.Role != "user" && input.Role != "service" {
-		return input, access.Invalid("invalid_role")
+	if role != "agent" && role != "user" && role != "service" {
+		return KeyInput{}, access.Invalid("invalid_role")
 	}
-	if input.TrustLevel < 0 || input.TrustLevel > 100 {
-		return input, access.Invalid("invalid_limit")
+	if trustLevel < 0 || trustLevel > 100 {
+		return KeyInput{}, access.Invalid("invalid_limit")
 	}
-	return input, nil
+	return KeyInput{Label: name, RequestsPerMinute: requestsPerMinute, Concurrency: concurrency, TrustLevel: trustLevel, Role: role}, nil
+}
+
+func (input KeyInput) normalize() (KeyInput, error) {
+	normalized, err := normalizeKeyFields(input.Label, input.RequestsPerMinute, input.Concurrency, input.TrustLevel, input.Role)
+	normalized.Enabled = input.Enabled
+	return normalized, err
+}
+
+func (input KeyUpdateInput) normalize(existing *entity.AgentKey) (KeyInput, error) {
+	normalized, err := normalizeKeyFields(input.Label, input.RequestsPerMinute, input.Concurrency, input.TrustLevel, input.Role)
+	if err != nil {
+		return KeyInput{}, err
+	}
+	normalized.Enabled = existing.Enabled
+	if input.Enabled != nil {
+		normalized.Enabled = *input.Enabled
+	}
+	return normalized, nil
 }
 
 type KeyResult struct {
@@ -82,17 +108,17 @@ func (service *KeyService) CreateKey(ctx context.Context, actor access.Actor, pr
 	return &KeyResult{Key: key, Secret: secret}, nil
 }
 
-func (service *KeyService) UpdateKey(ctx context.Context, actor access.Actor, projectID, keyID string, input KeyInput) (*entity.AgentKey, error) {
+func (service *KeyService) UpdateKey(ctx context.Context, actor access.Actor, projectID, keyID string, input KeyUpdateInput) (*entity.AgentKey, error) {
 	if err := actor.RequireProjectRole(ctx, service.store, projectID, access.Admin); err != nil {
-		return nil, err
-	}
-	normalized, err := input.normalize()
-	if err != nil {
 		return nil, err
 	}
 	existing, err := service.store.AgentKey(ctx, projectID, keyID)
 	if err != nil {
 		return nil, access.Translate(err)
+	}
+	normalized, err := input.normalize(existing)
+	if err != nil {
+		return nil, err
 	}
 	if !actor.Administrator && (existing.TrustLevel != normalized.TrustLevel || existing.Role != normalized.Role) {
 		return nil, access.Forbidden()

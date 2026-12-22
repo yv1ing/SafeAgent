@@ -214,9 +214,10 @@ CREATE TABLE IF NOT EXISTS policy_versions (
     state text NOT NULL DEFAULT 'active',
     created_at timestamptz NOT NULL,
     UNIQUE (project_id, version),
-    CONSTRAINT policy_versions_state CHECK (state IN ('pending','active','rejected'))
+    CONSTRAINT policy_versions_state CHECK (state IN ('pending','active','rejected','superseded'))
 );
 CREATE INDEX IF NOT EXISTS policy_versions_project ON policy_versions (project_id, version DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS policy_versions_one_active ON policy_versions (project_id) WHERE state = 'active';
 
 -- Task graph. tasks, turns and agent_instances are projections over agent_events and lineage
 -- evidence. Only agent_events is the write model; the rest is rebuilt from it.
@@ -732,8 +733,7 @@ CREATE TABLE IF NOT EXISTS capability_grants (
     expires_at timestamptz,
     used bigint NOT NULL DEFAULT 0,
     revoked_at timestamptz,
-    created_at timestamptz NOT NULL,
-    UNIQUE (task_id, instance_id, capability)
+    created_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS capability_grants_task ON capability_grants (task_id, created_at);
 CREATE INDEX IF NOT EXISTS capability_grants_instance ON capability_grants (instance_id);

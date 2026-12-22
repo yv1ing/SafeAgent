@@ -32,6 +32,14 @@ func init() {
 	threat.MustRegister(&detector{id: "flow", evaluate: evaluateFlow})
 }
 
+func incompleteFinding(detectorID, path, detail string) threat.Finding {
+	return threat.NewFinding(
+		threat.DetectorRef{ID: detectorID, Version: version}, threat.CodeAnalysisIncomplete,
+		observation.OriginEnvironment, observation.SinkNone, "", 1, "run/"+path, 0,
+		threat.Evidence{Section: "run", Path: path, View: string(observation.ViewRedacted), Quote: detail},
+	)
+}
+
 func makeFinding(detectorID, code string, ref observation.ItemRef, origin observation.Origin, sink observation.Sink, section, path string, value observation.Value, start, end, ordinal int) threat.Finding {
 	finding := threat.NewFinding(
 		threat.DetectorRef{ID: detectorID, Version: version}, code, origin, sink, "", confidenceFor(code),

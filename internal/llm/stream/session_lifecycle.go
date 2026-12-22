@@ -150,22 +150,30 @@ func (session *Session) StageFailure(failure *model.Error) {
 	session.stagedFailure = buffer.Bytes()
 }
 
-func (session *Session) WriteStaged() {
+// WriteStaged writes terminal frames that were encoded before settlement. The audit record is
+// already durable; a write failure means the client went away and is returned for logging.
+func (session *Session) WriteStaged() error {
 	defer session.Close()
+	var firstErr error
 	if len(session.staged) > 0 {
 		if !session.committed {
 			session.commit()
 		}
-		_ = session.send(session.staged, nil)
+		if err := session.send(session.staged, nil); err != nil {
+			firstErr = err
+		}
 		session.staged = nil
 	}
 	if len(session.stagedFailure) > 0 {
 		if !session.committed {
 			session.commit()
 		}
-		_ = session.send(session.stagedFailure, nil)
+		if err := session.send(session.stagedFailure, nil); err != nil && firstErr == nil {
+			firstErr = err
+		}
 		session.stagedFailure = nil
 	}
+	return firstErr
 }
 
 func (session *Session) Close() {

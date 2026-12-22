@@ -36,6 +36,8 @@ var ErrNotBuiltinProvider = errors.New("only built-in providers can be reset")
 
 var ErrAnnotationLimit = errors.New("the project has more corrections than one read can apply")
 
+var ErrLastProjectAdmin = errors.New("the project must keep at least one active administrator")
+
 // ModelNameConflictError says which upstream name the provider catalog already holds, so a batch
 // import can report the offending row instead of the whole transaction.
 type ModelNameConflictError struct {

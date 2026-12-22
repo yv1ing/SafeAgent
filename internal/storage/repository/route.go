@@ -40,6 +40,12 @@ func (store *Store) CreateRoute(ctx context.Context, route *entity.Route, target
 	route.UpdatedAt = route.CreatedAt
 	route.DeletedAt = nil
 	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+		if err := lockModelNames(ctx, transaction, route.ProjectID); err != nil {
+			return err
+		}
+		if err := ensureModelNameFree(ctx, transaction, route.ProjectID, route.Name, "", false); err != nil {
+			return err
+		}
 		if _, err := transaction.NewInsert().Model(route).Exec(ctx); err != nil {
 			if IsUniqueViolation(err) {
 				return &RouteNameConflictError{Name: route.Name}
@@ -61,6 +67,9 @@ func (store *Store) CreateRoute(ctx context.Context, route *entity.Route, target
 // version-checked transaction, so a stale writer can never bring back a replaced target set.
 func (store *Store) UpdateRoute(ctx context.Context, projectID, routeID, name string, targets []entity.RouteTarget, aliases []string, enabled bool, version int64) (*RouteRecord, error) {
 	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+		if err := lockModelNames(ctx, transaction, projectID); err != nil {
+			return err
+		}
 		existing := new(entity.Route)
 		if err := transaction.NewSelect().Model(existing).
 			Where("id = ? AND project_id = ? AND deleted_at IS NULL", routeID, projectID).
@@ -69,6 +78,9 @@ func (store *Store) UpdateRoute(ctx context.Context, projectID, routeID, name st
 		}
 		if existing.Version != version {
 			return ErrVersionConflict
+		}
+		if err := ensureModelNameFree(ctx, transaction, projectID, name, routeID, true); err != nil {
+			return err
 		}
 		if existing.Name != name {
 			if err := recordRenamedAlias(ctx, transaction, existing.ProjectID, existing.ID, existing.Name); err != nil {
@@ -87,10 +99,23 @@ func (store *Store) UpdateRoute(ctx context.Context, projectID, routeID, name st
 		if affected, _ := result.RowsAffected(); affected == 0 {
 			return ErrVersionConflict
 		}
+		if _, err := transaction.NewDelete().Model((*entity.RouteAlias)(nil)).
+			Where("route_id = ? AND alias = ?", routeID, name).Exec(ctx); err != nil {
+			return err
+		}
 		if err := replaceTargets(ctx, transaction, routeID, targets); err != nil {
 			return err
 		}
-		return replaceManualAliases(ctx, transaction, projectID, routeID, aliases)
+		if err := replaceManualAliases(ctx, transaction, projectID, routeID, aliases); err != nil {
+			return err
+		}
+		if !enabled {
+			_, err = transaction.NewUpdate().Model((*entity.Project)(nil)).
+				Set("default_route_id = ''").
+				Where("id = ? AND default_route_id = ?", projectID, routeID).Exec(ctx)
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -102,6 +127,9 @@ func (store *Store) UpdateRoute(ctx context.Context, projectID, routeID, name st
 // at it. Targets stay so restoring the route restores its failover order.
 func (store *Store) DeleteRoute(ctx context.Context, projectID, routeID string) error {
 	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+		if err := lockModelNames(ctx, transaction, projectID); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		result, err := transaction.NewUpdate().Model((*entity.Route)(nil)).
 			Set("deleted_at = ?, enabled = false, updated_at = ?, version = version + 1", now, now).
@@ -124,22 +152,34 @@ func (store *Store) DeleteRoute(ctx context.Context, projectID, routeID string) 
 }
 
 func (store *Store) RestoreRoute(ctx context.Context, projectID, routeID string) (*RouteRecord, error) {
-	var name string
-	if err := store.DB.NewRaw(`SELECT name FROM model_routes WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL`,
-		routeID, projectID).Scan(ctx, &name); err != nil {
-		return nil, missing(err)
-	}
-	result, err := store.DB.NewUpdate().Model((*entity.Route)(nil)).
-		Set("deleted_at = NULL, enabled = true, updated_at = ?, version = version + 1", time.Now().UTC()).
-		Where("id = ? AND project_id = ? AND deleted_at IS NOT NULL", routeID, projectID).Exec(ctx)
-	if err != nil {
-		if IsUniqueViolation(err) {
-			return nil, &RouteNameConflictError{Name: name}
+	err := store.DB.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+		if err := lockModelNames(ctx, transaction, projectID); err != nil {
+			return err
 		}
+		var name string
+		if err := transaction.NewRaw(`SELECT name FROM model_routes WHERE id = ? AND project_id = ? AND deleted_at IS NOT NULL`,
+			routeID, projectID).Scan(ctx, &name); err != nil {
+			return missing(err)
+		}
+		if err := ensureModelNameFree(ctx, transaction, projectID, name, routeID, false); err != nil {
+			return err
+		}
+		result, err := transaction.NewUpdate().Model((*entity.Route)(nil)).
+			Set("deleted_at = NULL, enabled = true, updated_at = ?, version = version + 1", time.Now().UTC()).
+			Where("id = ? AND project_id = ? AND deleted_at IS NOT NULL", routeID, projectID).Exec(ctx)
+		if err != nil {
+			if IsUniqueViolation(err) {
+				return &RouteNameConflictError{Name: name}
+			}
+			return err
+		}
+		if affected, _ := result.RowsAffected(); affected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return nil, ErrNotFound
 	}
 	return store.Route(ctx, projectID, routeID)
 }

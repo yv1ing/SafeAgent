@@ -78,25 +78,49 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 		if !admitted {
 			continue
 		}
+		settled := false
+		settle := func(failure *model.Error, unhealthy bool) {
+			if settled {
+				return
+			}
+			settled = true
+			if failure == nil {
+				pipeline.selector.RecordSuccess("", admission)
+			} else if unhealthy && failure.Class != model.ClassCancelled {
+				pipeline.selector.RecordFailure(admission)
+			} else {
+				pipeline.selector.RecordNeutral(admission)
+			}
+		}
 		forwarded, err := rewriteAuxiliaryModel(body, candidate.Target.UpstreamModel)
 		if err != nil {
-			pipeline.selector.RecordNeutral(admission)
+			settle(internal("invalid_request_body", "The auxiliary request could not be prepared."), false)
 			attempt++
 			auxiliary.recorder.AttemptExecuted(recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt), attempt, classify.OutcomeInternalError, "prepare_failed")
 			return nil, pipeline.endAuxiliary(ctx, auxiliary, internal("invalid_request_body", "The auxiliary request could not be prepared."))
 		}
+		candidateLast := (*model.Error)(nil)
+		unhealthy := false
 		for _, key := range candidate.Keys {
+			if ctx.Err() != nil {
+				candidateLast = cancelled()
+				break
+			}
 			attempt++
 			attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt)
 			payload, failure := pipeline.forwardAuxiliary(ctx, forwarded, endpoint, auxiliaryEndpoint, baseURL, candidate, key)
 			if failure != nil && failure.Code == "upstream_unreachable" && ctx.Err() == nil {
 				// A pooled connection the peer already closed surfaces here as unreachable. One retry
-				// opens a fresh connection, matching what the completion path does.
+				// opens a fresh connection, matching what the completion path does; both calls stay
+				// visible as separate provider attempts.
+				auxiliary.recorder.AttemptExecuted(attemptAction, attempt, settlementFor(failure, classify.LaneAuxiliary).outcome, failure.Code)
+				attempt++
+				attemptAction = recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt)
 				payload, failure = pipeline.forwardAuxiliary(ctx, forwarded, endpoint, auxiliaryEndpoint, baseURL, candidate, key)
 			}
 			if failure == nil {
 				auxiliary.recorder.AttemptExecuted(attemptAction, attempt, classify.OutcomeOK, "")
-				pipeline.selector.RecordSuccess("", admission)
+				settle(nil, false)
 				auxiliary.recordResponse(payload)
 				if refusal := pipeline.endAuxiliary(ctx, auxiliary, nil); refusal != nil {
 					return nil, refusal
@@ -104,17 +128,27 @@ func (pipeline *Pipeline) Passthrough(ctx context.Context, input Request, kind p
 				return payload, nil
 			}
 			auxiliary.recorder.AttemptExecuted(attemptAction, attempt, settlementFor(failure, classify.LaneAuxiliary).outcome, failure.Code)
-			last = failure
 			if failure.Class == model.ClassTransient {
-				pipeline.selector.RecordFailure(admission)
-			} else {
-				pipeline.selector.RecordNeutral(admission)
+				unhealthy = true
 			}
-			if !failsOver(failure) {
+			last = failure
+			candidateLast = failure
+			if failure.Class != model.ClassAuth && failure.Class != model.ClassRateLimit {
 				break
 			}
 		}
-		if last == nil || !failsOver(last) {
+		if candidateLast == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			candidateLast, unhealthy = cancelled(), false
+		}
+		settle(candidateLast, unhealthy)
+		if candidateLast.Class == model.ClassCancelled {
+			last = candidateLast
+			break
+		}
+		if !failsOver(candidateLast) {
 			break
 		}
 	}
@@ -178,6 +212,9 @@ func (pipeline *Pipeline) forwardAuxiliary(ctx context.Context, body []byte, end
 	applyHeaders(httpRequest, endpoint.channel, nil)
 	response, err := pipeline.clients.get(endpoint.channel).Do(httpRequest)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, cancelled()
+		}
 		return nil, transient("upstream_unreachable", "The upstream could not be reached.")
 	}
 	defer response.Body.Close()
@@ -187,6 +224,9 @@ func (pipeline *Pipeline) forwardAuxiliary(ctx context.Context, body []byte, end
 	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, pipeline.settings.MaxResponseBytes+1))
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, cancelled()
+		}
 		return nil, transient("upstream_response_failed", "The upstream response could not be read.")
 	}
 	if int64(len(payload)) > pipeline.settings.MaxResponseBytes {

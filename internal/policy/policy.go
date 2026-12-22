@@ -251,9 +251,6 @@ func Compile(document Document) (*Compiled, error) {
 		if rule.Action == ActionBlock && rule.Enabled {
 			compiled.hasBlock[rule.Phase] = true
 		}
-		if !rule.Enabled {
-			continue
-		}
 		ast, issues := environment.Compile(rule.When)
 		if issues != nil && issues.Err() != nil {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, issues.Err())
@@ -265,7 +262,9 @@ func Compile(document Document) (*Compiled, error) {
 		if err != nil {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}
-		compiled.rules = append(compiled.rules, compiledRule{rule: rule, condition: program})
+		if rule.Enabled {
+			compiled.rules = append(compiled.rules, compiledRule{rule: rule, condition: program})
+		}
 	}
 	sort.SliceStable(compiled.rules, func(left, right int) bool {
 		if compiled.rules[left].rule.Priority != compiled.rules[right].rule.Priority {
@@ -311,6 +310,9 @@ func (compiled *Compiled) Evaluate(ctx context.Context, input Input) (Outcome, e
 	defer cancel()
 	activation := activationFor(input)
 	outcome := Outcome{Decisions: []DecisionResult{}}
+	if err := ctx.Err(); err != nil {
+		return Outcome{}, err
+	}
 	for _, rule := range compiled.rules {
 		if rule.rule.Phase != input.Phase {
 			continue

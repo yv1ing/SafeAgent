@@ -55,7 +55,7 @@ export function useUpdateProvider(providerId: string) {
 export function useDeleteProvider() {
   const { t } = useLocale();
   return useConsoleMutation<string, void>({
-    mutationFn: (providerId) => deleteProvider(providerId),
+    mutationFn: (providerId) => deleteProvider(providerId, { acknowledge: true }),
     invalidates: [...controlKeys, getGetConfigurationHealthQueryKey()],
     success: t.common.deleted,
   });

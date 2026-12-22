@@ -25,7 +25,8 @@ The process reads one TOML file, `config.toml` by default, selected with `-confi
 | `signing_public_file` | required | PEM Ed25519 public key; must match the private key |
 | `signing_key_id` | required | identifier written into every checkpoint and manifest |
 | `listen` | `127.0.0.1:8080` | HTTP listen address |
-| `metrics_listen` | empty | optional expvar metrics listener on its own address; empty disables it. The lab enables it on `127.0.0.1:19090` |
+| `metrics_listen` | empty | optional expvar metrics listener on its own address; empty disables it. A non-loopback address requires `metrics_token`. The lab enables it on `127.0.0.1:19090` |
+| `metrics_token` | empty | bearer token for the metrics listener; required when `metrics_listen` binds a non-loopback address |
 | `secure_cookies` | `true` | mark the console session cookie Secure; disable only for plain-HTTP local work |
 | `public_origin` | empty | absolute HTTP(S) origin behind a reverse proxy, used for the same-origin check |
 | `trusted_proxies` | empty | IP addresses or CIDR ranges whose `X-Forwarded-For` is trusted |
@@ -46,13 +47,13 @@ The build example below generates both keys. Back up the encryption key and sign
 
 | Command | Behavior |
 | --- | --- |
-| `make deps` | `go mod download` and `npm ci` for the console |
+| `make deps` | `go mod download` and `npm ci --ignore-scripts` for the console |
 | `make generate` | regenerate `web/openapi.json`, the generated frontend client, and the `docs/agent/reference` tables |
 | `make format` | gofmt, console Prettier, lab JavaScript Prettier, and documentation Prettier |
 | `make check` | contract freshness, the `request<` hand-written client guard, staticcheck, gofmt, `go vet`, frontend types, and formatting; fails when the contract, the client, or a reference table is stale |
 | `make contract` | render the OpenAPI document into `build/`, regenerate the client, and check the `docs/agent/reference` tables, then fail when any differs from the committed copy |
 | `make staticcheck` | run staticcheck v0.8.2 |
-| `make test` | race tests, console unit tests, protocol and agent parsers, agent runner and report tests |
+| `make test` | Go race tests, frontend unit tests, and `testenv` tests for protocol clients, agent events, scripts, call accounting and reports |
 | `make integration` | repository and pipeline integration tests against `SAFEAGENT_TEST_DATABASE` |
 | `make verify` | `make check` followed by `make test` |
 | `make build` | build `build/bin/safeagent` with the console embedded |
@@ -126,7 +127,7 @@ The console is embedded only with the `embedded` build tag. `web/dist` is not co
 
 ## Contract
 
-The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output web/openapi.json openapi` renders the OpenAPI document, `npm --prefix web run generate` runs Orval to produce the typed client under `web/src/api/generated`, and `go run ./cmd/docsgen` renders the reference tables under `docs/agent/reference` for events, findings and detectors, gateway routes, console errors, and the console API. The generator reads the ledger registries, the detector registry, the threat catalogue and the gateway route table directly, so the reference cannot drift from the code. The console never uses a hand-written API client; `make check` fails when `web/src/features`, `web/src/app`, or `web/src/components` contains a hand-written `request<` call.
+The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output web/openapi.json openapi` renders the OpenAPI document, `npm --prefix web run generate` runs Orval to produce the typed client under `web/src/api/generated`, and `go run ./cmd/docsgen` renders the reference tables under `docs/agent/reference` for events, findings and detectors, gateway routes, console errors, and the console API. The generator builds the reference from the ledger and detector registries, the threat catalogue, the gateway route table, and the console specification built from the transport DTOs, so the reference cannot drift from the code. The console never uses a hand-written API client; `make check` fails when `web/src/features`, `web/src/app`, or `web/src/components` contains a hand-written `request<` call.
 
 `make generate` runs all three generators. `make contract` renders the OpenAPI document into `build/`, regenerates the client in the working tree, runs `go run ./cmd/docsgen -check`, and compares both against the committed copies. A mismatch means the code changed and the generated files were not regenerated; the fix is `make generate`, not editing the generated files. `make check` depends on `make contract`, so both fail when `web/openapi.json`, the generated client, or any `docs/agent/reference/*.md` file is stale.
 
@@ -136,11 +137,11 @@ The Go transport DTOs are the source of truth. `go run ./cmd/safeagent -output w
 | --- | --- | --- |
 | unit | beside each package | hashing, lineage resolution, reducer, invariants, detectors, evidence, policy, approval transitions, codecs, streaming, routing, redaction, limits, console services, transports |
 | integration | `internal/storage/repository`, `internal/pipeline` | append transaction, receipt replay, projections, checkpoint finality, payload tampering, interrupted-call recovery and reconciliation, traffic-series totals, end-to-end lineage assignment, recorded assignment evidence, the content index, and administrator annotation records |
-| frontend | `web/tests` | pure functions and contract validation, run with `node --test` |
+| frontend | `web/tests` | pure helpers for calls, providers, routes, redaction, formatting, highlighting, i18n, navigation and task views, run with `node --test` |
 | browser | `testenv/browser` | rendered console pages and flows with Playwright |
 | acceptance | `testenv` | real clients, real upstreams, agent CLIs, faults, and benchmarks |
 
-`make test` runs Go tests with the race detector, the console unit tests, and the lab tests for protocol parsing, CLI execution and report calculations. It needs no database or network. `make integration` requires `SAFEAGENT_TEST_DATABASE` and uses the `integration` build tag; it recreates the public schema, so never point it at data that matters. `make check` runs only static checks and does not execute tests. `make verify` runs both.
+`make test` runs Go tests with the race detector, the frontend unit tests, and the `testenv` unit tests for protocol client parsing, agent event parsing, script rendering, call accounting, and report formulas and criteria. It needs no database or network. `make integration` requires `SAFEAGENT_TEST_DATABASE` and uses the `integration` build tag; it recreates the public schema, so never point it at data that matters. `make check` runs only static checks and does not execute tests. `make verify` runs both.
 
 Unit tests sit beside the package that owns the behavior; run one package with `go test ./internal/pipeline`. Integration tests use the build tag and a real database. Console behavior that must render belongs in the Playwright suite, and end-to-end gateway behavior belongs in the acceptance lab; do not duplicate those layers in unit tests. Cross-package fixtures live in `internal/testkit` and may be imported only from `_test.go` files, which the architecture test enforces.
 

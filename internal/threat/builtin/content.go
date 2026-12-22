@@ -98,7 +98,7 @@ func evaluateContent(ctx context.Context, trace *observation.Trace) []threat.Fin
 	findings := []threat.Finding{}
 	for _, ref := range trace.ItemRefs() {
 		if ctx.Err() != nil {
-			break
+			return append(findings, incompleteFinding("content", "cancelled", "content inspection was cancelled"))
 		}
 		item := ref.Item
 		switch item.Kind {
@@ -112,6 +112,10 @@ func evaluateContent(ctx context.Context, trace *observation.Trace) []threat.Fin
 		}
 	}
 	for index, tool := range trace.Tools {
+		if ctx.Err() != nil {
+			findings = append(findings, incompleteFinding("content", "cancelled", "tool description inspection was cancelled"))
+			break
+		}
 		if tool.Description == "" {
 			continue
 		}
@@ -197,7 +201,7 @@ func inspectActionText(ref observation.ItemRef, origin observation.Origin, sink 
 	}
 	for _, word := range strings.FieldsFunc(text, commandSeparator) {
 		if _, found := sensitivePath(word); found {
-			start := strings.Index(text, word)
+			start := indexFold(text, word)
 			if start < 0 {
 				start = 0
 			}
@@ -230,7 +234,7 @@ func inspectLinks(ref observation.ItemRef, origin observation.Origin, field, tex
 		}
 	}
 	if strings.Contains(text, "![") || strings.Contains(strings.ToLower(text), "<img") {
-		if match := imageExpression.FindStringSubmatchIndex(text); match != nil {
+		for index, match := range imageExpression.FindAllStringSubmatchIndex(text, 32) {
 			start, end := -1, -1
 			if match[2] >= 0 {
 				start, end = match[2], match[3]
@@ -240,7 +244,7 @@ func inspectLinks(ref observation.ItemRef, origin observation.Origin, field, tex
 			if start >= 0 {
 				if parsed, err := url.Parse(text[start:end]); err == nil && parsed.Host != "" && restrictedHost(parsed.Hostname()) {
 					findings = append(findings, makeFinding("content", threat.CodePrivateNetworkTarget, ref, origin, observation.SinkNone,
-						"message", field+".image", value, start, end, 0))
+						"message", field+".image", value, start, end, index))
 				}
 			}
 		}

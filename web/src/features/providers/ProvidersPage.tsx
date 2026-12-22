@@ -20,7 +20,7 @@ import type { Messages } from '../../i18n/messages';
 import { formatNumber } from '../../lib/format';
 import { ConnectProviderWizard } from './components/ConnectProviderWizard';
 import { DeleteImpactDialog } from './components/DeleteImpactDialog';
-import { projectNameMap } from './impact';
+import { projectNameMap, providerReferenceCounts } from './impact';
 import { ProviderDialog, type ProviderDraft } from './components/ProviderDialog';
 import {
   useConfigurationImpact,
@@ -287,11 +287,17 @@ export function ProvidersPage() {
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={interpolate(t.providers.deleteTitle, { label: deleting?.label ?? '' })}
-        description={
-          (deleting?.channel_count ?? 0) > 0
-            ? interpolate(t.providers.deleteReferenced, { count: deleting?.channel_count ?? 0 })
-            : t.providers.deleteHint
-        }
+        description={(() => {
+          const references = deleting
+            ? providerReferenceCounts(deleting)
+            : { channels: 0, models: 0 };
+          return references.channels > 0 || references.models > 0
+            ? interpolate(t.providers.deleteReferenced, {
+                channels: references.channels,
+                models: references.models,
+              })
+            : t.providers.deleteHint;
+        })()}
         confirmLabel={t.common.delete}
         pending={remove.isPending}
         impact={impact.data}

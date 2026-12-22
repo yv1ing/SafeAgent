@@ -78,14 +78,18 @@ func (state *call) completeStream(session *stream.Session, upstream *upstreamCal
 		failure := internal("audit_unavailable", "The response could not be recorded.")
 		if session.Committed() {
 			session.StageFailure(failure)
-			session.WriteStaged()
+			if writeErr := session.WriteStaged(); writeErr != nil {
+				state.pipeline.logger.Warn("failed stream terminal frames could not be sent", "call", state.recorder.Call().ID, "error", writeErr)
+			}
 		} else {
 			session.Close()
 			state.reply(failure)
 		}
 		return attemptEnded, failure
 	}
-	session.WriteStaged()
+	if writeErr := session.WriteStaged(); writeErr != nil {
+		state.pipeline.logger.Warn("stream terminal frames could not be sent", "call", state.recorder.Call().ID, "error", writeErr)
+	}
 	return attemptCompleted, nil
 }
 
@@ -109,7 +113,9 @@ func (state *call) finishStream(session *stream.Session, upstream *upstreamCall,
 		failure = internal("audit_unavailable", "The call could not be recorded.")
 		session.StageFailure(failure)
 	}
-	session.WriteStaged()
+	if writeErr := session.WriteStaged(); writeErr != nil {
+		state.pipeline.logger.Warn("failed stream terminal frames could not be sent", "call", state.recorder.Call().ID, "error", writeErr)
+	}
 }
 
 func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, candidate routing.Candidate) (attemptResult, *model.Error) {
@@ -122,7 +128,11 @@ func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, 
 		state.normalizeCustomTools(response)
 		state.restoreResponse(response)
 		if failure := state.gateResponse(response); failure != nil {
-			return attemptFailed, failure
+			if failure.Class != model.ClassPolicy {
+				return attemptFailed, failure
+			}
+			ledger := model.Ledger{Losses: mergeLosses(state.failureLedger.Losses, nil), Repairs: mergeRepairs(state.failureLedger.Repairs, nil)}
+			return attemptEnded, state.recordBlockedResponse(response, ledger, failure, upstream)
 		}
 	} else {
 		collector := stream.New(stream.Options{
@@ -134,6 +144,11 @@ func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, 
 		})
 		if failure := state.consume(ctx, upstream, collector); failure != nil {
 			collector.Close()
+			if failure.Class == model.ClassPolicy {
+				blockedResponse := collector.Journal().Response(state.kind)
+				state.decorate(blockedResponse)
+				return attemptEnded, state.recordBlockedResponse(blockedResponse, state.ledger(collector.Journal()), failure, upstream)
+			}
 			return attemptFailed, failure
 		}
 		collector.Close()
@@ -179,8 +194,10 @@ func (state *call) collectResponse(ctx context.Context, upstream *upstreamCall, 
 // the preview's status is in_progress because its finish is not known yet.
 func (state *call) reviewStream(input stream.ReviewInput) *model.Error {
 	shown := state.redactor()(input.Text, "response.preview").Shown
+	truncated := false
 	if len(shown) > maxPolicyTextBytes {
 		shown = truncatePolicyText(shown, maxPolicyTextBytes)
+		truncated = true
 		state.policyTruncated = true
 	}
 	trace := state.baseTrace()
@@ -194,7 +211,7 @@ func (state *call) reviewStream(input stream.ReviewInput) *model.Error {
 	}
 	adapter.AppendResponse(trace, preview, state.observeOptions())
 	failure := state.evaluateResponse(trace, policy.Response{
-		Status: "in_progress", Text: shown, ItemCount: input.Items, ToolCalls: input.ToolCalls,
+		Status: "in_progress", Text: shown, ItemCount: input.Items, ToolCalls: input.ToolCalls, Truncated: truncated,
 	})
 	if failure != nil {
 		state.reviewBlocked = true

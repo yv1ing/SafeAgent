@@ -111,10 +111,6 @@ func upstreamStream(clientStream bool, mode provider.TransportMode) bool {
 	return clientStream
 }
 
-func customToolSchema() []byte {
-	return []byte(`{"type":"object","properties":{"input":{"type":"string"}},"required":["input"]}`)
-}
-
 func resolveMaxOutputTokens(request *model.Request, endpoint endpoint, routeDefault int, project *entity.Project) (model.Loss, bool) {
 	if !endpoint.endpoint.Compat.RequireMaxTokens || request.MaxOutputTokens != nil {
 		return model.Loss{}, false
@@ -140,6 +136,9 @@ func resolveMaxOutputTokens(request *model.Request, endpoint endpoint, routeDefa
 // be verified.
 func unsealRequest(peer codec.Peer, request *model.Request) []model.Loss {
 	var losses []model.Loss
+	for index := range request.System {
+		losses = append(losses, peer.Unseal(&request.System[index])...)
+	}
 	for index := range request.Items {
 		losses = append(losses, peer.Unseal(&request.Items[index])...)
 	}

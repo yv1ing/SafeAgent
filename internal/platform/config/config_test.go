@@ -114,3 +114,13 @@ func TestMetricsListenMustBeAnAddress(t *testing.T) {
 		t.Fatal("an invalid metrics address was accepted")
 	}
 }
+
+func TestMetricsRemoteRequiresToken(t *testing.T) {
+	if _, err := config.Load(writeConfig(t, fixture(t)+"metrics_listen = \"0.0.0.0:9090\"\n")); err == nil {
+		t.Fatal("a remote metrics listener without a token was accepted")
+	}
+	configuration, err := config.Load(writeConfig(t, fixture(t)+"metrics_listen = \"0.0.0.0:9090\"\nmetrics_token = \"secret\"\n"))
+	if err != nil || configuration.MetricsToken != "secret" {
+		t.Fatalf("remote metrics listener with token: %+v %v", configuration, err)
+	}
+}

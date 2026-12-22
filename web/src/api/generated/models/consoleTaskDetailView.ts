@@ -12,6 +12,7 @@ import type { ConsoleCallView } from './consoleCallView.ts';
 import type { ConsoleDecisionView } from './consoleDecisionView.ts';
 import type { ConsoleFindingView } from './consoleFindingView.ts';
 import type { ConsoleInstanceIntegrityView } from './consoleInstanceIntegrityView.ts';
+import type { ConsoleIntegrityView } from './consoleIntegrityView.ts';
 import type { ConsoleLineageAssignmentView } from './consoleLineageAssignmentView.ts';
 import type { ConsoleTaskContentRefView } from './consoleTaskContentRefView.ts';
 import type { ConsoleTaskEdgeView } from './consoleTaskEdgeView.ts';
@@ -26,6 +27,7 @@ export interface ConsoleTaskDetailView {
   annotations: ConsoleAnnotationView[];
   approvals: ConsoleApprovalView[];
   assignments: ConsoleLineageAssignmentView[];
+  authority: ConsoleIntegrityView;
   calls: ConsoleCallView[];
   content: ConsoleTaskContentRefView[];
   corrected: boolean;

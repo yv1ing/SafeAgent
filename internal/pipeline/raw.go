@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yv1ing/SafeAgent/internal/llm/codec"
 	"github.com/yv1ing/SafeAgent/internal/llm/model"
 )
 
@@ -222,7 +223,7 @@ func downgradeCustomTools(request *model.Request) []model.Loss {
 			continue
 		}
 		tool.Kind = model.ToolFunction
-		tool.Parameters = customToolSchema()
+		tool.Parameters = codec.CustomToolSchema()
 		tool.Format = nil
 		losses = append(losses, model.Loss{Path: "tools[" + strconv.Itoa(index) + "]", Code: model.LossToolKindMapped, Class: model.LossDegraded, Detail: "the endpoint has no custom tool type; the tool became a function taking one string input", To: request.Source})
 	}

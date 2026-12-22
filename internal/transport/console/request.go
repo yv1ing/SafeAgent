@@ -1,6 +1,7 @@
 package console
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,13 +18,36 @@ const maximumBodyBytes = 1 << 20
 // decode reads one JSON object into target and refuses unknown fields, trailing data and bodies
 // above maximumBodyBytes.
 func decode(ctx *gin.Context, target any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(ctx.Writer, ctx.Request.Body, maximumBodyBytes))
+	return decodeRequired(ctx, target)
+}
+
+// decodeRequired enforces the presence of the named fields. Pointer and integer fields alone cannot
+// distinguish an omitted field from an explicit zero, so handlers that replace limits use this.
+func decodeRequired(ctx *gin.Context, target any, required ...string) error {
+	body, err := io.ReadAll(http.MaxBytesReader(ctx.Writer, ctx.Request.Body, maximumBodyBytes))
+	if err != nil {
+		return errInvalidRequest
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return errInvalidRequest
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return errInvalidRequest
+	}
+	if len(required) == 0 {
+		return nil
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return errInvalidRequest
+	}
+	for _, name := range required {
+		value, found := fields[name]
+		if !found || string(bytes.TrimSpace(value)) == "null" {
+			return errInvalidRequest
+		}
 	}
 	return nil
 }

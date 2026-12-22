@@ -99,6 +99,7 @@ function DecisionModelForm({ projectId }: { projectId: string }) {
   const update = useUpdateDecisionModel();
   const [draft, setDraft] = useState<ConsoleDecisionModelView | null>(null);
   const [apiKey, setApiKey] = useState('');
+  const [clearApiKey, setClearApiKey] = useState(false);
   const current = draft ?? query.data;
   if (query.isPending) {
     return (
@@ -185,6 +186,16 @@ function DecisionModelForm({ projectId }: { projectId: string }) {
             />
           )}
         </Field>
+        {current.api_key_set && !apiKey && (
+          <label className="flex items-center justify-between gap-3 text-sm sm:col-span-2">
+            <span>{t.projects.clearApiKey}</span>
+            <Switch
+              aria-label={t.projects.clearApiKey}
+              checked={clearApiKey}
+              onCheckedChange={setClearApiKey}
+            />
+          </label>
+        )}
         <Field label={t.projects.timeout}>
           {(id) => (
             <IntegerInput
@@ -227,6 +238,7 @@ function DecisionModelForm({ projectId }: { projectId: string }) {
                   endpoint: current.endpoint,
                   model: current.model,
                   api_key: apiKey || undefined,
+                  clear_api_key: clearApiKey && !apiKey,
                   timeout_seconds: current.timeout_seconds,
                   allow_private: current.allow_private,
                   daily_token_budget: current.daily_token_budget,
@@ -237,6 +249,7 @@ function DecisionModelForm({ projectId }: { projectId: string }) {
                 onSuccess: async () => {
                   setDraft(null);
                   setApiKey('');
+                  setClearApiKey(false);
                   toast.success(t.projects.decisionModelSaved);
                   await query.refetch();
                 },

@@ -147,33 +147,11 @@ func (stream *Assembler) StopAll() ([]Event, error) {
 	return events, nil
 }
 
-func (stream *Assembler) Item(index int) *Item {
-	if state := stream.item(index); state != nil {
-		return &state.item
-	}
-	return nil
-}
-
-func (stream *Assembler) Part(itemIndex, partIndex int) *Part {
-	if part := stream.part(itemIndex, partIndex); part != nil {
-		return &part.part
-	}
-	return nil
-}
-
 func (stream *Assembler) Streamed(itemIndex, partIndex int) string {
 	if part := stream.part(itemIndex, partIndex); part != nil {
 		return part.build.String()
 	}
 	return ""
-}
-
-func (stream *Assembler) Items() []Item {
-	items := make([]Item, 0, len(stream.items))
-	for _, state := range stream.items {
-		items = append(items, state.item.Clone())
-	}
-	return items
 }
 
 func (stream *Assembler) HasToolCall() bool {

@@ -1210,7 +1210,9 @@ async function cleanup() {
   await attempt('model', () =>
     modelId ? api(`/models/${modelId}?acknowledge=true&detach_targets=true`, 'DELETE') : null,
   );
-  await attempt('provider', () => (providerId ? api(`/providers/${providerId}`, 'DELETE') : null));
+  await attempt('provider', () =>
+    providerId ? api(`/providers/${providerId}?acknowledge=true`, 'DELETE') : null,
+  );
 }
 
 let suiteProjectName = `UI Acceptance ${stamp}`;

@@ -8,7 +8,7 @@ import (
 	"github.com/yv1ing/SafeAgent/internal/storage/entity"
 )
 
-var errNegativeTokens = errors.New("token counts must not be negative")
+var ErrNegativeTokens = errors.New("token counts must not be negative")
 
 // ReserveTokens holds estimate tokens of today's quota until SettleTokens replaces the reservation
 // with the actual use. A limit of zero or less means unlimited: the row is still written, so usage
@@ -17,7 +17,7 @@ func (store *Store) ReserveTokens(ctx context.Context, projectID string, estimat
 	now := time.Now().UTC()
 	day := now.Format("2006-01-02")
 	if estimate < 0 {
-		return false, now, errNegativeTokens
+		return false, now, ErrNegativeTokens
 	}
 	if limit > 0 && estimate > limit {
 		return false, now, nil
@@ -46,7 +46,7 @@ func (store *Store) ReserveTokens(ctx context.Context, projectID string, estimat
 
 func (store *Store) SettleTokens(ctx context.Context, projectID string, day time.Time, estimate, actual int64) error {
 	if estimate < 0 || actual < 0 {
-		return errNegativeTokens
+		return ErrNegativeTokens
 	}
 	_, err := store.DB.NewRaw(
 		`INSERT INTO quota_usage (project_id, day, used, reserved) VALUES (?, ?, ?, 0)

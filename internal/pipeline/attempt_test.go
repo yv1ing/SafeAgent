@@ -94,3 +94,37 @@ func TestClientCancellationClosesItsAttemptAsCancelled(t *testing.T) {
 		t.Fatalf("call state=%s outcome=%s", call.State, call.Outcome)
 	}
 }
+
+func TestNonStreamReadCancellationDoesNotFailTheAttempt(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusOK)
+		if flusher, ok := writer.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		close(started)
+		<-request.Context().Done()
+	}))
+	defer server.Close()
+	rig := newRig(t, func(testkit.Received) testkit.Reply {
+		return testkit.Reply{Frames: testkit.ChatText("unused")}
+	})
+	rig.store.Channel[0].BaseURL = server.URL
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-started
+		cancel()
+	}()
+	rig.chatWith(ctx, `{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+	if len(rig.store.Calls) != 1 {
+		t.Fatalf("calls = %+v", rig.store.Calls)
+	}
+	call := rig.store.Calls[0]
+	if call.State != "cancelled" || call.Outcome != "cancelled" {
+		t.Fatalf("cancelled read call = %+v", call)
+	}
+	if health := rig.selector.Health("channel_1", "model_1", "openai_chat"); health.State != "closed" || health.Failures != 0 {
+		t.Fatalf("client cancellation affected the breaker: %+v", health)
+	}
+}

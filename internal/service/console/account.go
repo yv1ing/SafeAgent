@@ -219,6 +219,9 @@ func (service *AccountService) UpdateMemberRole(ctx context.Context, actor acces
 		return nil, err
 	}
 	if err := service.store.UpdateMemberRole(ctx, projectID, userID, string(parsed)); err != nil {
+		if errors.Is(err, repository.ErrLastProjectAdmin) {
+			return nil, access.Conflict("last_project_admin")
+		}
 		return nil, access.Translate(err)
 	}
 	return service.member(ctx, projectID, userID)
@@ -233,6 +236,9 @@ func (service *AccountService) RemoveMember(ctx context.Context, actor access.Ac
 		return nil, access.Translate(err)
 	}
 	if err := service.store.RemoveMember(ctx, projectID, userID); err != nil {
+		if errors.Is(err, repository.ErrLastProjectAdmin) {
+			return nil, access.Conflict("last_project_admin")
+		}
 		return nil, access.Translate(err)
 	}
 	return user, nil

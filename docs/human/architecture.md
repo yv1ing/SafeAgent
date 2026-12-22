@@ -18,7 +18,7 @@ Four principles shape the design:
 
 - **The ledger is the only authoritative record.** Calls, findings, states and summaries are generated from events; the console and the evidence tools do not keep a second set of conclusions.
 - **Control stays inside the gateway boundary.** Policy internals remain hidden from the agent and independent of any agent framework.
-- **Security judgments rest on explicit state transfers.** Content origin, capabilities, obligations and approval relations are written into events rather than inferred from timestamps or log text.
+- **Security judgments rest on explicit state transfers.** Content origin, capabilities and approval relations are written into events rather than inferred from timestamps or log text.
 - **Deterministic checks produce reproducible conclusions.** The optional decision model may add restrictions but never remove an existing block; when policy or a detector is unavailable, the system fails closed or records a gap according to whether a blocking rule exists.
 
 ## System components
@@ -37,9 +37,9 @@ flowchart LR
 - The **gateway** is the data plane. It authenticates and classifies requests, performs reversible redaction, runs checks at ingress, action, and release, resolves routes, and forwards requests using the target channel protocol; streaming responses, tool holding, termination, and cancellation are also handled here. The gateway appends the events of each call to the task ledger.
 - The **console** is the control plane. It maintains providers, channels, models, routes, agent keys, policy, approvals, and members, shows calls, tasks, findings, and risk, and gives every project member a viewer, approver, or administrator role. Policy edits, approval actions, and configuration changes leave an operation record.
 - The **task ledger** is the main part of the evidence plane. It appends one hash-linked chain per agent instance for observations, context changes, model and tool actions, delegation and tool results, and one authority chain per task for approvals, capability grants and delegations. Instance state, the task aggregate, coverage and checkpoints are derived from both chains.
-- The **evidence tools** export task events, content references, relations, policy versions, approvals and checkpoints. Offline verification recomputes event hashes and Merkle roots and checks signatures against a public key.
+- The **evidence tools** export task events, content references, relations, policy versions, approvals and checkpoints. Offline verification confirms that the exported record is complete and internally consistent, and that it came from a trusted gateway.
 
-The gateway, console and ledger writer run in one service process, with PostgreSQL as the only durable store; console assets ship with the binary, which reduces the number of components to operate.
+The gateway, console and ledger writer run in one service process over a single persistent store. The console assets ship with the binary, so there is no separate console server to deploy.
 
 ## Trust boundary
 
@@ -104,7 +104,7 @@ flowchart LR
 
 Streaming conversion has to decide when the first content may be sent, when review is required, how a tool call is held, and how termination and cancellation are handled. Before the first forwardable content appears, a failed upstream request can still switch to another target; after that point, a failure can only become a protocol error returned to the client. Text and reasoning are streamed normally, while a complete tool call is released or discarded as a whole after the policy decision. When stream review is enabled, the leading text passes the response check before it is sent to the client; content after that window is not release-reviewed, so policy must be designed with that bound in mind.
 
-Cross-protocol conversion inevitably loses information. When the target protocol lacks core semantics, the gateway rejects the request before calling the upstream; when only secondary information is lost, the call records a degraded item. Traffic already in the target format is forwarded as is. Redaction, history expansion, or compatibility rewriting returns the request to the intermediate encoding. Protocol capability differences are described by provider endpoints and model types, and routing prefers a target that supports the client protocol instead of guessing capability on the request path.
+Cross-protocol conversion inevitably loses information. When the target protocol lacks core semantics, the gateway rejects the request before calling the upstream; when only secondary information is lost, the call records a degraded item. Traffic already in the target format is forwarded as is. When redaction, history expansion or compatibility rewriting is needed, the request is processed by the intermediate model. Protocol capability differences are described by provider endpoints and model types, and routing prefers a target that supports the client protocol instead of guessing capability on the request path.
 
 ## Model supply and routing
 
@@ -120,7 +120,7 @@ flowchart LR
     Target --> Model
 ```
 
-Targets are tried in ascending priority, preferring one that supports the client protocol and otherwise selecting by weight. A failure before the upstream returns anything is retried within the attempt budget and then switches targets; a policy block does not. Authentication failures and rate limits cool down the affected credential, and conversion failures may try a target compatible with another protocol. Before a channel or model is deleted, the system shows the affected routes; routes that depend on the object enter a degraded state and continue to serve requests instead of failing immediately.
+Targets are tried in ascending priority, preferring one that supports the client protocol and otherwise selecting by weight. A failure before the upstream returns anything is retried within the attempt budget and then switches targets; a policy block does not. Authentication failures and rate limits cool down the affected credential, and conversion failures may try a target compatible with another protocol. Before a channel, model or provider is deleted, the system shows the affected routes; routes that depend on it degrade, and other affected configuration is only flagged with a warning instead of failing immediately.
 
 The supply graph is kept separate from the task record: configuration changes are written as control events, and model and policy versions are saved with events. Reviewing a task later can therefore show which route and model were used and which policy version constrained the call, instead of reconstructing the past from current configuration.
 
@@ -141,9 +141,9 @@ Within one project and agent key, a continuation of a closed task starts a new t
 | recovery | reserved for a recovery check | no events today; kept as the boundary for recovery actions |
 | control | policy and model changes, response deletion | explain the configuration and collection environment behind a decision |
 
-From these events the system maintains content labels, capabilities, obligations, coverage, and risk, and produces a traceable finding when an event violates an established security constraint. The ingress, action, and release checks review requests entering the gateway, pending tool calls, and responses about to leave the gateway, respectively; delegated task results and unobserved tool calls are recorded by the event chain itself. Coverage is computed from observed boundaries, expected boundaries, and capture gaps, and a task below the threshold cannot be judged safe.
+From these events the system maintains content labels, capabilities, coverage, and risk, and produces a traceable finding when an event violates an established security constraint. The ingress, action, and release checks review requests entering the gateway, pending tool calls, and responses about to leave the gateway, respectively; delegated task results and unobserved tool calls are recorded by the event chain itself. Coverage is computed from observed boundaries, expected boundaries, and capture gaps, and a task below the threshold cannot be judged safe.
 
-The event chain is hashed in order, each checkpoint signs a Merkle root over an event range, and chained checkpoints let a verifier detect whether the task was rewritten. The console reads task state, coverage and gaps, the event timeline, calls, findings, and content references from the ledger; every finding points to a specific event and its input content references, so a risk judgment can be traced back to one state transfer. The evidence tools build a bundle from the same ledger and verify it without the gateway database.
+The event chain is hashed in order. Each checkpoint covers an event range, is signed and links to the previous one, so a verifier can detect whether the task was rewritten. The console reads task state, coverage and gaps, the event timeline, calls, findings, and content references from the ledger; every finding points to a specific event and its input content references, so a risk judgment can be traced back to one state transfer. The evidence tools build a bundle from the same ledger and verify it without the gateway database.
 
 ## Operational behavior
 
@@ -171,5 +171,5 @@ The gateway guarantees that behavior within the boundary is recorded, verifiable
 | Observation coverage | only traffic through the gateway | a labeled lineage benchmark, recorder identity and signatures, coverage attestation | tasks cover more state transfers |
 | Policy engineering | rules are written by people and expansion is hard to verify | policy templates, diff and impact analysis, solver checks, approval for high-risk expansion | lower maintenance cost and prevent silent expansion |
 | Semantic capability | deterministic checks cover known patterns; a model can only add a veto | bounded semantic checks, annotated tasks, confidence calibration | better detection of unknown risk |
-| Scale and operations | single database for storage and query; long tasks are costly | partitioned storage, streaming projection, retention and archiving, SIEM export | support longer tasks and external audit integration |
+| Scale and operations | single database for storage and query; long tasks are costly | more efficient storage and long-task querying, data retention and archiving, and external audit integration | support longer tasks and external audit integration |
 | Evaluation | mostly internal acceptance runs, with few cross-system or long-horizon adversarial benchmarks | a reproducible task-level benchmark, adversarial scenarios, published methods and raw results | compare security benefit against overhead |

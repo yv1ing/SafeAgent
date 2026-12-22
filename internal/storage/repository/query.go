@@ -416,6 +416,16 @@ func (store *Store) verifyInstance(ctx context.Context, db bun.IDB, projectID, i
 	if !verification.Valid {
 		return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: verification.Failures[0]}, nil
 	}
+	var taskState string
+	if err := db.NewRaw(`SELECT state FROM tasks WHERE id = ? AND project_id = ?`, instance.TaskID, projectID).Scan(ctx, &taskState); err != nil {
+		return ledger.ChainReport{Status: ledger.StatusUnavailable, Events: int64(len(events)), Error: "task_unavailable"}, missing(err)
+	}
+	if taskState == "ended" {
+		last := checkpoints[len(checkpoints)-1]
+		if !last.Final || last.ToSeq != int64(len(events)) {
+			return ledger.ChainReport{Status: ledger.StatusBroken, Events: int64(len(events)), Error: "checkpoint_not_final"}, nil
+		}
+	}
 	report := ledger.ChainReport{Status: ledger.StatusVerified, Events: int64(len(events)), Head: events[len(events)-1].Hash}
 	if instance.State == "open" {
 		report.Status = ledger.StatusInProgress
@@ -885,12 +895,17 @@ func (store *Store) VerifyTasks(ctx context.Context, projectID, taskID string, l
 			return nil, err
 		}
 		report := ledger.ChainReport{Status: ledger.StatusVerified}
-		if authorityReport, err := store.verifyAuthority(ctx, task.ProjectID, task.ID); err != nil {
+		if authorityReport, err := store.VerifyAuthority(ctx, task.ProjectID, task.ID); err != nil {
 			report = ledger.ChainReport{Status: ledger.StatusUnavailable, Error: err.Error()}
 		} else {
 			report.Events += authorityReport.Events
+			if authorityReport.Head != "" {
+				report.Head = authorityReport.Head
+			}
 			if authorityReport.Status == ledger.StatusBroken || authorityReport.Status == ledger.StatusIncomplete || authorityReport.Status == ledger.StatusUnavailable {
 				report = authorityReport
+			} else if authorityReport.Status == ledger.StatusInProgress {
+				report.Status = ledger.StatusInProgress
 			}
 		}
 		for _, instance := range instances {

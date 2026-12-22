@@ -85,9 +85,17 @@ export function providerFormats(catalog: EndpointCatalog) {
   return sortFormats(Object.keys(catalog));
 }
 
+const auxiliaryKind: Record<string, string> = {
+  embedding: 'embeddings',
+  moderation: 'moderations',
+};
+
 export function endpointSupportsKind(endpoint: EndpointDefinition, kind: string) {
   if (kind === 'generation') return true;
-  return (endpoint.Auxiliary ?? []).some((auxiliary) => auxiliary.Kind === kind);
+  const expected = auxiliaryKind[kind] ?? kind;
+  return (endpoint.Auxiliary ?? []).some(
+    (auxiliary) => auxiliary.Kind === expected || auxiliary.Kind === kind,
+  );
 }
 
 export function formatsForKind(
@@ -116,7 +124,12 @@ export function endpointHosts(catalog: EndpointCatalog) {
   return [...hosts];
 }
 
+const maximumEndpointLength = 2048;
+
 function validBaseURL(value: string) {
+  if (value === '' || value.length > maximumEndpointLength || /[ \r\n\t]/.test(value)) {
+    return false;
+  }
   try {
     const parsed = new URL(value);
     return (
@@ -133,7 +146,7 @@ function validBaseURL(value: string) {
 }
 
 function validPath(value: string) {
-  return value.startsWith('/') && !/[\s]/.test(value);
+  return value.length <= maximumEndpointLength && value.startsWith('/') && !/[\s]/.test(value);
 }
 
 export function validateEndpointCatalog(text: string): EndpointParse {
@@ -147,7 +160,7 @@ export function validateEndpointCatalog(text: string): EndpointParse {
   const entries = Object.entries(value);
   if (entries.length === 0) return { problem: 'empty' };
   for (const [format, raw] of entries) {
-    if (format.trim() === '') return { problem: 'format' };
+    if (format.trim() === '' || !formatOrder.includes(format)) return { problem: 'format' };
     if (!isRecord(raw)) return { problem: 'endpoint' };
     const endpoint = raw as EndpointDefinition;
     if (endpoint.Format !== undefined && endpoint.Format !== '' && endpoint.Format !== format) {

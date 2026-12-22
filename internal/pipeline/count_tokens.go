@@ -73,17 +73,69 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 		if !found || endpoint.endpoint.CountTokensPath == "" || !endpoint.endpoint.Capability.NativeCount || len(candidate.Keys) == 0 {
 			continue
 		}
-		attempt++
-		attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt)
-		if counted, ok := pipeline.forwardCount(ctx, request, endpoint, candidate); ok {
-			auxiliary.recorder.AttemptExecuted(attemptAction, attempt, classify.OutcomeOK, "")
-			auxiliary.recordResponse([]byte(strconv.FormatInt(counted, 10)))
-			if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
-				return 0, false, failure
-			}
-			return counted, false, nil
+		admission, admitted := pipeline.selector.Admit(candidate)
+		if !admitted {
+			continue
 		}
-		auxiliary.recorder.AttemptExecuted(attemptAction, attempt, classify.OutcomeUpstreamError, "count_failed")
+		settled := false
+		settle := func(failure *model.Error, unhealthy bool) {
+			if settled {
+				return
+			}
+			settled = true
+			switch {
+			case failure == nil:
+				pipeline.selector.RecordSuccess("", admission)
+			case unhealthy && failure.Class != model.ClassCancelled:
+				pipeline.selector.RecordFailure(admission)
+			default:
+				pipeline.selector.RecordNeutral(admission)
+			}
+		}
+		var candidateFailure *model.Error
+		unhealthy := false
+		for _, key := range candidate.Keys {
+			if ctx.Err() != nil {
+				candidateFailure = cancelled()
+				break
+			}
+			attempt++
+			attemptAction := recordAuxiliaryTarget(auxiliary.recorder, candidate, attempt)
+			counted, failure := pipeline.forwardCount(ctx, request, endpoint, candidate, key)
+			if failure == nil {
+				auxiliary.recorder.AttemptExecuted(attemptAction, attempt, classify.OutcomeOK, "")
+				settle(nil, false)
+				auxiliary.recordResponse([]byte(strconv.FormatInt(counted, 10)))
+				if refusal := pipeline.endAuxiliary(ctx, auxiliary, nil); refusal != nil {
+					return 0, false, refusal
+				}
+				return counted, false, nil
+			}
+			auxiliary.recorder.AttemptExecuted(attemptAction, attempt, settlementFor(failure, classify.LaneAuxiliary).outcome, failure.Code)
+			if failure.Class == model.ClassTransient {
+				unhealthy = true
+			}
+			candidateFailure = failure
+			if failure.Class != model.ClassAuth && failure.Class != model.ClassRateLimit {
+				break
+			}
+		}
+		if candidateFailure == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			candidateFailure, unhealthy = cancelled(), false
+		}
+		settle(candidateFailure, unhealthy)
+		if candidateFailure.Class == model.ClassCancelled {
+			return 0, false, pipeline.endAuxiliary(ctx, auxiliary, candidateFailure)
+		}
+		if !failsOver(candidateFailure) {
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		return 0, false, pipeline.endAuxiliary(ctx, auxiliary, cancelled())
 	}
 	if failure := pipeline.endAuxiliary(ctx, auxiliary, nil); failure != nil {
 		return 0, false, failure
@@ -92,18 +144,17 @@ func (pipeline *Pipeline) CountTokens(ctx context.Context, input Request) (int64
 }
 
 // forwardCount asks one candidate's native counting endpoint for the input token count.
-func (pipeline *Pipeline) forwardCount(ctx context.Context, request *model.Request, endpoint endpoint, candidate routing.Candidate) (int64, bool) {
+func (pipeline *Pipeline) forwardCount(ctx context.Context, request *model.Request, endpoint endpoint, candidate routing.Candidate, key routing.Key) (int64, *model.Error) {
 	peer := codec.Peer{Side: codec.Upstream, Vendor: endpoint.format.DefaultVendor(), Model: candidate.Target.UpstreamModel, Profile: model.Profile{Capability: endpoint.endpoint.Capability, Compat: endpoint.endpoint.Compat}, IncludeUsage: false}
 	body, header, _, err := coderOf(pipeline, endpoint.format).EncodeRequest(model.CloneRequest(request), peer)
 	if err != nil {
-		return 0, false
+		return 0, failure("invalid_request", model.ClassInvalid, "conversion_failed", sentence("The request cannot be represented for token counting: "+err.Error()), http.StatusUnprocessableEntity)
 	}
-	key := candidate.Keys[0]
 	url := endpoint.endpoint.CountTokensURL(endpoint.endpoint.BaseURL, candidate.Target.UpstreamModel)
 	url = endpoint.endpoint.ApplyQuery(url, key.Secret)
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return 0, false
+		return 0, internal("invalid_endpoint", "The channel endpoint is invalid.")
 	}
 	credentials := map[string]string{}
 	endpoint.endpoint.ApplyAuth(credentials, key.Secret)
@@ -115,18 +166,31 @@ func (pipeline *Pipeline) forwardCount(ctx context.Context, request *model.Reque
 	applyHeaders(httpRequest, endpoint.channel, header)
 	response, err := pipeline.clients.get(endpoint.channel).Do(httpRequest)
 	if err != nil {
-		return 0, false
+		if ctx.Err() != nil {
+			return 0, cancelled()
+		}
+		return 0, transient("upstream_unreachable", "The upstream could not be reached.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return 0, false
+		refusal, _ := pipeline.upstreamFailure(response, endpoint.channel, key)
+		return 0, refusal
 	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, pipeline.settings.MaxResponseBytes+1))
-	if err != nil || int64(len(payload)) > pipeline.settings.MaxResponseBytes {
-		return 0, false
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, cancelled()
+		}
+		return 0, transient("upstream_response_failed", "The upstream response could not be read.")
+	}
+	if int64(len(payload)) > pipeline.settings.MaxResponseBytes {
+		return 0, transient("response_too_large", "The upstream response exceeded the size limit.")
 	}
 	count, err := parseCount(payload)
-	return count, err == nil
+	if err != nil {
+		return 0, transient("invalid_count_response", "The upstream token count response was invalid.")
+	}
+	return count, nil
 }
 
 func parseCount(payload []byte) (int64, error) {
@@ -136,6 +200,9 @@ func parseCount(payload []byte) (int64, error) {
 	}
 	for _, key := range []string{"input_tokens", "totalTokens", "total_tokens", "count", "prompt_tokens"} {
 		if number, ok := model.Integer(root[key]); ok {
+			if number < 0 {
+				return 0, errors.New("count endpoint returned a negative token count")
+			}
 			return number, nil
 		}
 	}

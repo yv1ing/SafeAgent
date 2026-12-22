@@ -14,12 +14,13 @@ codes listed in [architecture](../architecture.md#http-surface).
 | `annotation_same_task` | The source and target tasks are the same. |
 | `annotation_subject_invalid` | The correction subject type is not supported. |
 | `approval_expired` | The approval has expired. |
+| `approval_hash_mismatch` | The approval does not match the policy version it is linked to. |
 | `approval_not_pending` | The approval is not pending. |
 | `builtin_provider` | A built-in provider cannot be deleted. |
 | `cannot_demote_self` | An account cannot disable or demote itself. |
 | `channel_name_taken` | A channel with this name already exists for the provider. |
 | `forbidden` | The action is not permitted. |
-| `impact_requires_acknowledge` | Routes still reference this record. Review the impact and confirm the deletion. |
+| `impact_requires_acknowledge` | Routes, channels or catalog models still reference this record. Review the impact and confirm the deletion. |
 | `internal_error` | The server cannot complete the request. |
 | `invalid_aliases` | An alias is empty, duplicated, equal to the route name or over the limit. |
 | `invalid_bucket` | The bucket does not fit the window. |
@@ -58,6 +59,7 @@ codes listed in [architecture](../architecture.md#http-surface).
 | `invalid_timeout` | A timeout is outside its permitted range. |
 | `invalid_username` | The username must contain 1 to 64 letters, digits, dots, underscores or hyphens. |
 | `invalid_window` | The window must be 24h, 7d or 30d. |
+| `last_project_admin` | A project must keep at least one administrator. |
 | `model_name_taken` | A model with this upstream name already exists for the provider. |
 | `not_builtin_provider` | Only a built-in provider can be reset to its catalog definition. |
 | `not_found` | The resource does not exist. |
@@ -69,6 +71,7 @@ codes listed in [architecture](../architecture.md#http-surface).
 | `task_busy` | A call is still running on this task. |
 | `task_not_open` | The task is not open. |
 | `unauthenticated` | The session is missing or has expired. |
+| `upstream_listing_incomplete` | The upstream model listing did not terminate cleanly. |
 | `upstream_rejected` | The upstream refused the discovery request. |
 | `upstream_unreachable` | The upstream could not be reached. |
 | `username_taken` | The username is already in use. |

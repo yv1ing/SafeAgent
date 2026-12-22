@@ -10,6 +10,15 @@ import (
 // the upstream reject otherwise valid conversations.
 func RepairRequest(request *Request, target Format) []Repair {
 	var repairs []Repair
+	system := make([]Item, 0, len(request.System))
+	for index, item := range request.System {
+		if item.Empty() && !replayableContainer(item, target) {
+			repairs = append(repairs, Repair{Kind: "dropped_empty_item", Path: "system[" + strconv.Itoa(index) + "]", ItemKey: item.ID})
+			continue
+		}
+		system = append(system, item)
+	}
+	request.System = system
 	items := make([]Item, 0, len(request.Items))
 	for index, item := range request.Items {
 		if item.Empty() && !replayableContainer(item, target) {

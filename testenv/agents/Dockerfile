@@ -1,10 +1,10 @@
-FROM node:24-bookworm-slim
+FROM node:22-bookworm-slim
 
 ARG NPM_REGISTRY=https://registry.npmjs.org
-ARG CLAUDE_CODE_VERSION=2.1.346
-ARG CODEX_VERSION=0.177.4
-ARG PI_VERSION=1.10.0
-ARG AGY_VERSION=1.5.30
+ARG CLAUDE_CODE_VERSION=2.1.355
+ARG CODEX_VERSION=0.179.0
+ARG PI_VERSION=1.11.0
+ARG AGY_VERSION=1.6.2
 ARG AGY_MANIFEST_BASE=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app
 
 RUN apt-get update \

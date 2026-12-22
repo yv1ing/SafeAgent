@@ -94,3 +94,10 @@ func TestSpansKeepOnlyProvenanceWorthyValues(t *testing.T) {
 		t.Fatalf("ordinary words produced spans: %v", spans)
 	}
 }
+
+func TestValidRejectsUnknownTaint(t *testing.T) {
+	label := ifc.Label{Integrity: ifc.Trusted, Confidentiality: ifc.Public, Taint: []ifc.Taint{"invented"}}
+	if label.Valid() {
+		t.Fatal("an unknown taint value was accepted")
+	}
+}

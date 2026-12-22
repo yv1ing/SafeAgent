@@ -34,14 +34,14 @@ At instance start the recorder writes a `capability.granted` declaration for eac
 
 `capability.NewIssuer(keys).Issue` fills the id and a 24-hour default expiry when absent, requires the project, task, instance and capability, rejects an expiry that is not after issuance, and signs the canonical token payload with the `SafeAgent/capability` domain. The signature is base64url Ed25519 over the domain-prefixed payload.
 
-`capability.Verify(token, public)` checks that signature with the public key. `capability.Authorize(token, request, now)` checks the subject, the capability name, expiry, every constraint, and for a sensitive capability requires a non-empty intent hash that matches the request. A verifier with only the public key can therefore check a token after the signing host is gone; online and offline verifiers call `authority.VerifyTokens` over a task chain before reducing it.
+`capability.Verify(token, public)` checks that signature with the public key. `capability.Authorize(token, request, now)` checks the subject, capability name, expiry and every constraint. For a sensitive capability it requires a non-empty intent hash, and whenever the token carries an intent hash the request must match it. A verifier with only the public key can therefore check a token after the signing host is gone; online and offline verifiers call `authority.VerifyTokens` over a task chain before reducing it.
 
 ## Where tokens live
 
 | Place | What it stores |
 | --- | --- |
 | `task_events` | the `capability.granted` payload carries the token or a declaration grant, and `capability.consumed` names the token, action, tool, sink and use count |
-| `capability_grants` | the projected grant row with its constraints, encoded token, intent hash, approval id, parent token, key id and validity window |
+| `capability_grants` | projected declaration rows and per-call token grants, with their constraints, encoded token, intent hash, approval id, parent token, key id, validity window and recorded use count |
 | `task_authority_states.state` | the reduced token map, each with its token and recorded uses, plus the capability list |
 | evidence bundle `task_authority` | the same reduced authority state for offline verification |
 | `tool.call.authorized` | the effect name and approval id, not the token itself |
@@ -78,7 +78,7 @@ A token that cannot be issued because the process has no signer fails the tool c
 | `ErrForeign` | the token names another capability, project, task or instance |
 | `ErrBadTarget` | a constrained tool, sink or label does not match |
 | `ErrExhausted` | the requested use count has reached `max_uses` |
-| `ErrBadIntent` | a sensitive token is spent without its intent, or a present intent differs from the token's |
+| `ErrBadIntent` | a sensitive token is spent without an intent, or the request intent differs from the token's |
 | `ErrUnknown` | the signature does not verify or no public key is usable |
 | `ErrEscalation` | a child widens its parent or a token names another subject |
 | `ErrUnapproved` | a token that names an approval is spent while that approval is not granted |

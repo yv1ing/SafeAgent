@@ -23,6 +23,10 @@ const emptySchema = `{"type":"object","properties":{}}`
 
 const customToolSchema = `{"type":"object","properties":{"input":{"type":"string"}},"required":["input"]}`
 
+// CustomToolSchema is the canonical function schema used when a custom tool is exposed as a
+// function to a target that has no custom tool type.
+func CustomToolSchema() []byte { return []byte(customToolSchema) }
+
 var (
 	functionToolKeys = map[model.Format][]string{
 		model.Chat:      {"type", "function.name", "function.description", "function.parameters", "function.strict"},

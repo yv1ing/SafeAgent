@@ -17,7 +17,8 @@ import { Empty } from '../../components/ui/empty';
 import { Select } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { errorMessage, interpolate, useLocale } from '../../i18n';
-import { RuleDialog, ruleInput } from './components/RuleDialog';
+import { RuleDialog } from './components/RuleDialog';
+import { ruleInput } from './rule';
 import { RuleTester } from './components/RuleTester';
 import { useRuleMutations } from './hooks';
 
@@ -45,7 +46,11 @@ export function RedactionPage() {
         title={t.redaction.title}
         description={t.redaction.description}
         actions={
-          <Button variant="primary" disabled={!detectors.data} onClick={() => setEditing('new')}>
+          <Button
+            variant="primary"
+            disabled={!admin || !detectors.data}
+            onClick={() => setEditing('new')}
+          >
             <Plus aria-hidden />
             {t.redaction.add}
           </Button>
@@ -105,7 +110,7 @@ export function RedactionPage() {
                       <Switch
                         aria-label={`${t.common.enabled}: ${row.label}`}
                         checked={row.enabled}
-                        disabled={(!admin && row.action === 'block') || mutations.update.isPending}
+                        disabled={!admin || mutations.update.isPending}
                         onCheckedChange={(enabled) =>
                           mutations.update.mutate({
                             ruleId: row.id,
@@ -124,7 +129,7 @@ export function RedactionPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={!admin && row.action === 'block'}
+                          disabled={!admin}
                           onClick={() => setEditing(row)}
                         >
                           <Pencil aria-hidden />
@@ -134,7 +139,7 @@ export function RedactionPage() {
                           size="sm"
                           variant="ghost"
                           className="text-danger"
-                          disabled={!admin && row.action === 'block'}
+                          disabled={!admin}
                           onClick={() => setDeleting(row)}
                         >
                           {t.common.delete}
@@ -174,7 +179,6 @@ export function RedactionPage() {
           projectId={projectId}
           rule={editing === 'new' ? null : editing}
           detectors={detectors.data}
-          administrator={admin}
           pending={mutations.create.isPending || mutations.update.isPending}
           onClose={close}
           onSubmit={(input) =>

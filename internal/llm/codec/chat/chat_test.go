@@ -323,3 +323,18 @@ func TestDoneFrameIsATerminalFrameEvenWithoutFinishReason(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamFailureIsATopLevelErrorFrame(t *testing.T) {
+	encoder := chat.New().NewStreamEncoder(model.ResponseMeta{ID: "c1", Model: "m"}, client)
+	frames, _, err := encoder.Fail(&model.Error{Kind: "blocked", Class: model.ClassPolicy, Code: "response_blocked", Message: "blocked", Status: 403})
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("failure frames: %v %+v", err, frames)
+	}
+	if string(frames[0].Data) == "[DONE]" || strings.Contains(string(frames[0].Data), `"choices"`) {
+		t.Fatalf("a stream failure must be a top-level error object: %s", frames[0].Data)
+	}
+	testkit.AssertJSON(t, frames[0].Data, "error.code", "response_blocked")
+	if _, _, err := chat.New().NewStreamDecoder(upstream).Feed(frames[0]); err == nil {
+		t.Fatal("the error frame was not recognized by the decoder")
+	}
+}

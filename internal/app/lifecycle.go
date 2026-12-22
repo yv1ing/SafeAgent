@@ -69,7 +69,7 @@ func Run(ctx context.Context, configuration config.Config, database *repository.
 	if err := validatePolicies(ctx, database); err != nil {
 		return err
 	}
-	metricsServer, err := startMetrics(configuration.MetricsListen)
+	metricsServer, err := startMetrics(configuration.MetricsListen, configuration.MetricsToken)
 	if err != nil {
 		return err
 	}

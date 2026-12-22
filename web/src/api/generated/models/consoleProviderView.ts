@@ -17,6 +17,7 @@ export interface ConsoleProviderView {
   formats: string[];
   id: string;
   label: string;
+  model_count: number;
   seed_version: number;
   source: ConsoleProviderViewSource;
   updated_at: string;

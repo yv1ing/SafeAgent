@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -94,9 +95,11 @@ func ValidateRequestCapability(request *Request, cap Capability) []Loss {
 	loss := func(path string, code LossCode, class LossClass, detail string) {
 		losses = append(losses, Loss{Path: path, Code: code, Class: class, Detail: detail, From: source, To: cap.Format})
 	}
-	for index := range request.Items {
-		item := &request.Items[index]
-		path := "items[" + strconv.Itoa(index) + "]"
+	validateItem := func(path string, item *Item, system bool) {
+		if system && item.Kind != ItemMessage {
+			loss(path, LossFieldDropped, LossFatal, "system context carries messages only")
+			return
+		}
 		switch item.Kind {
 		case ItemToolResult, ItemServerToolResult:
 			for partIndex := range item.Parts {
@@ -145,6 +148,20 @@ func ValidateRequestCapability(request *Request, cap Capability) []Loss {
 			loss(path+".reasoning.signature", LossSignatureStripped, LossDegraded,
 				"a reasoning signature is meaningful only to the provider that issued it; the text is retained")
 		}
+		if system && cap.Format == Responses {
+			for partIndex := range item.Parts {
+				if item.Parts[partIndex].Kind != PartText {
+					loss(path+".parts["+strconv.Itoa(partIndex)+"]", LossFieldDropped, LossFatal,
+						"Responses instructions carry only text; non-text system content cannot be represented")
+				}
+			}
+		}
+	}
+	for index := range request.System {
+		validateItem("system["+strconv.Itoa(index)+"]", &request.System[index], true)
+	}
+	for index := range request.Items {
+		validateItem("items["+strconv.Itoa(index)+"]", &request.Items[index], false)
 	}
 	for index, tool := range request.Tools {
 		path := "tools[" + strconv.Itoa(index) + "]"
@@ -242,16 +259,25 @@ func mediaSupported(media *Media, cap Capability) (bool, string) {
 		}
 		return carrierSupported(media, cap.Media.ImageURL, cap.Media.ImageData, cap.Media.ImageFileID)
 	case "document":
+		if media.FileID != "" {
+			if !cap.Media.DocumentFileID {
+				return false, "the target cannot resolve provider file identifiers"
+			}
+			if media.MIMEType != "" && len(cap.Media.DocumentMIME) > 0 && !slices.Contains(cap.Media.DocumentMIME, media.MIMEType) {
+				return false, "the target cannot represent " + media.MIMEType + " documents"
+			}
+			return true, ""
+		}
 		if media.MIMEType == "" {
 			return false, "the document has no MIME type"
 		}
-		if len(cap.Media.DocumentMIME) > 0 && !containsString(cap.Media.DocumentMIME, media.MIMEType) {
+		if len(cap.Media.DocumentMIME) > 0 && !slices.Contains(cap.Media.DocumentMIME, media.MIMEType) {
 			return false, "the target cannot represent " + media.MIMEType + " documents"
 		}
-		if cap.Format == Messages && media.FileID == "" && media.MIMEType != "application/pdf" && media.MIMEType != "text/plain" {
+		if cap.Format == Messages && media.MIMEType != "application/pdf" && media.MIMEType != "text/plain" {
 			return false, "Messages document input accepts PDF or plain text"
 		}
-		return carrierSupported(media, cap.Media.DocumentURL, cap.Media.DocumentData, cap.Media.DocumentFileID)
+		return carrierSupported(media, cap.Media.DocumentURL, cap.Media.DocumentData, false)
 	case "audio":
 		if !cap.Media.AudioInput {
 			return false, "the target accepts no audio input"
@@ -292,13 +318,4 @@ func carrierSupported(media *Media, url, data, fileID bool) (bool, string) {
 		return false, "the target accepts no media URLs"
 	}
 	return true, ""
-}
-
-func containsString(values []string, value string) bool {
-	for _, entry := range values {
-		if entry == value {
-			return true
-		}
-	}
-	return false
 }

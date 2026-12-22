@@ -13,6 +13,7 @@ import (
 type ProviderInfo struct {
 	entity.Provider
 	ChannelCount int
+	ModelCount   int
 	Formats      []string
 }
 
@@ -57,7 +58,7 @@ func providerFormats(endpoints json.RawMessage) []string {
 }
 
 func providerInfo(record repository.ProviderRecord) ProviderInfo {
-	return ProviderInfo{Provider: record.Provider, ChannelCount: record.ChannelCount, Formats: providerFormats(record.Endpoints)}
+	return ProviderInfo{Provider: record.Provider, ChannelCount: record.ChannelCount, ModelCount: record.ModelCount, Formats: providerFormats(record.Endpoints)}
 }
 
 func providerInfoFromEntity(provider entity.Provider) ProviderInfo {

@@ -371,7 +371,11 @@ func (store *Store) putContent(ctx context.Context, tx bun.Tx, batch ledger.Batc
 	references := append([]ledger.ContentRef(nil), batch.ContentRefs...)
 	sort.Slice(references, func(left, right int) bool { return references[left].ID < references[right].ID })
 	for _, reference := range references {
-		if err := validateLabel(reference.Integrity, reference.Confidentiality); err != nil {
+		taints, err := decodeTaint(reference.Taint)
+		if err != nil {
+			return fmt.Errorf("content reference %s taint: %w", reference.ID, err)
+		}
+		if err := validateLabel(reference.Integrity, reference.Confidentiality, taints); err != nil {
 			return fmt.Errorf("content reference %s: %w", reference.ID, err)
 		}
 		if reference.ProjectID == "" {
@@ -491,6 +495,32 @@ func taskRoot(ctx context.Context, tx bun.Tx, instance *entity.AgentInstance) (b
 	return root == instance.ID, nil
 }
 
+// ValidateAgentDraft exposes the instance-chain validation rules to the in-memory test store.
+func ValidateAgentDraft(_ ledger.Batch, draft ledger.Draft) error {
+	if !ledger.Known(draft.Kind) {
+		return fmt.Errorf("%s is not a registered event kind", draft.Kind)
+	}
+	if taskAuthorityKinds[draft.Kind] {
+		return fmt.Errorf("%s belongs to the task authority chain", draft.Kind)
+	}
+	if draft.Boundary == "" || draft.Actor == "" {
+		return fmt.Errorf("ledger event is missing kind, boundary or actor")
+	}
+	if err := validateDraftActor(draft); err != nil {
+		return err
+	}
+	return validateDraftLabels(draft)
+}
+
+// ValidateContentRefLabel exposes the content reference label rule to the in-memory test store.
+func ValidateContentRefLabel(integrity, confidentiality string, taint []byte) error {
+	taints, err := decodeTaint(taint)
+	if err != nil {
+		return err
+	}
+	return validateLabel(integrity, confidentiality, taints)
+}
+
 // protectedActors restricts event kinds that grant authority or decide an action.
 var protectedActors = map[ledger.Kind]map[ledger.Actor]bool{
 	ledger.KindTaskStarted:        {ledger.ActorGateway: true},
@@ -522,7 +552,7 @@ func validateDraftActor(draft ledger.Draft) error {
 func validateDraftLabels(draft ledger.Draft) error {
 	switch payload := draft.Payload.(type) {
 	case ledger.ContentObserved:
-		if err := validateLabel(payload.Integrity, payload.Confidentiality); err != nil {
+		if err := validateLabel(payload.Integrity, payload.Confidentiality, payload.Taint); err != nil {
 			return err
 		}
 		return validateLabelRefs(payload.Labels)
@@ -530,7 +560,7 @@ func validateDraftLabels(draft ledger.Draft) error {
 		if payload == nil {
 			return nil
 		}
-		if err := validateLabel(payload.Integrity, payload.Confidentiality); err != nil {
+		if err := validateLabel(payload.Integrity, payload.Confidentiality, payload.Taint); err != nil {
 			return err
 		}
 		return validateLabelRefs(payload.Labels)
@@ -541,30 +571,58 @@ func validateDraftLabels(draft ledger.Draft) error {
 			return nil
 		}
 		return validateLabelRefs(payload.Labels)
+	case ledger.DelegationSpawn:
+		return validateLabelRefs(payload.Labels)
+	case *ledger.DelegationSpawn:
+		if payload == nil {
+			return nil
+		}
+		return validateLabelRefs(payload.Labels)
+	case ledger.DelegationReturn:
+		return validateLabelRefs(payload.Labels)
+	case *ledger.DelegationReturn:
+		if payload == nil {
+			return nil
+		}
+		return validateLabelRefs(payload.Labels)
 	}
 	return nil
 }
 
 func validateLabelRefs(labels []ledger.LabelRef) error {
 	for _, label := range labels {
-		if err := validateLabel(label.Integrity, label.Confidentiality); err != nil {
+		if err := validateLabel(label.Integrity, label.Confidentiality, label.Taint); err != nil {
 			return fmt.Errorf("content %s: %w", label.Content, err)
 		}
 	}
 	return nil
 }
 
-func validateLabel(integrity, confidentiality string) error {
-	if integrity == "" && confidentiality == "" {
+func decodeTaint(raw []byte) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var values []string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func validateLabel(integrity, confidentiality string, taint []string) error {
+	if integrity == "" && confidentiality == "" && len(taint) == 0 {
 		// An observation that declares no content carries no label. A half-written or unknown label
 		// is still a defect: it would rank as the weakest value when reduced.
 		return nil
 	}
 	label := ifc.Label{Integrity: ifc.Integrity(integrity), Confidentiality: ifc.Confidentiality(confidentiality)}
+	for _, value := range taint {
+		label.Taint = append(label.Taint, ifc.Taint(value))
+	}
 	if label.Valid() {
 		return nil
 	}
-	return fmt.Errorf("invalid label %q/%q", integrity, confidentiality)
+	return fmt.Errorf("invalid label %q/%q taint %v", integrity, confidentiality, taint)
 }
 
 func projectToolEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) error {
@@ -718,7 +776,6 @@ func projectDecisionEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) e
 	return nil
 }
 
-// Unused import guard: lineage ids are used by the assignment path.
 func projectAttemptEvent(ctx context.Context, tx bun.Tx, event *ledger.Event) error {
 	if event.Kind != ledger.KindModelAttempt {
 		return nil

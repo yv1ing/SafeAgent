@@ -526,17 +526,24 @@ func signatureBlob(state *outputItemState) string {
 }
 
 func (state *outputItemState) reasoningText() string {
-	var text strings.Builder
+	var full, summary strings.Builder
 	for _, partIndex := range state.order {
 		part := state.parts[partIndex]
-		if part != nil && (part.kind == model.PartReasoningText || part.kind == model.PartReasoningSummary) {
-			text.WriteString(part.text.String())
+		if part == nil {
+			continue
+		}
+		switch part.kind {
+		case model.PartReasoningText:
+			full.WriteString(part.text.String())
+		case model.PartReasoningSummary:
+			summary.WriteString(part.text.String())
 		}
 	}
-	if text.Len() == 0 {
-		return state.item.Text()
+	text := full.String() + summary.String()
+	if text == "" {
+		return model.ReasoningSignatureText(state.item)
 	}
-	return text.String()
+	return text
 }
 
 func encodeAnnotations(citations []model.Citation) ([]any, []model.Loss) {

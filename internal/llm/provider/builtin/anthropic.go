@@ -20,8 +20,8 @@ func Anthropic() provider.ProviderSpec {
 				Capability: model.Capability{
 					Format: model.Messages,
 					Media: model.MediaCapability{
-						ImageURL: true, ImageData: true,
-						DocumentURL: true, DocumentData: true,
+						ImageURL: true, ImageData: true, ImageFileID: true,
+						DocumentURL: true, DocumentData: true, DocumentFileID: true,
 						DocumentMIME:    []string{"application/pdf", "text/plain"},
 						ToolResultMedia: true,
 					},

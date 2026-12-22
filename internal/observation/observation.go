@@ -117,7 +117,7 @@ func NewValue(raw, shown string, spans []Span, shownSpans []ShownSpan) Value {
 }
 
 func (value Value) Get(view View) string {
-	if view == ViewRedacted && value.Shown != "" {
+	if view == ViewRedacted {
 		return value.Shown
 	}
 	return value.Raw

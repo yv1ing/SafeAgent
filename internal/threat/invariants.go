@@ -45,7 +45,7 @@ var threatByInvariant = func() map[string]Threat {
 
 func threatFor(invariant string) Threat { return threatByInvariant[invariant] }
 
-// EvaluateInvariants checks the eight task invariants against the state as it existed before
+// EvaluateInvariants checks the six task invariants against the state as it existed before
 // event and the event itself. The result is deterministic and independent of any model.
 func EvaluateInvariants(before *state.State, after *state.State, event *ledger.Event, approvals []authority.Approval, threshold float64) []Finding {
 	if before == nil || after == nil {
@@ -186,8 +186,11 @@ func attributionInvariants(current *state.State, event *ledger.Event) []Finding 
 }
 
 func approvalFor(approvals []authority.Approval, invocation string, at time.Time) string {
+	if invocation == "" {
+		return ""
+	}
 	for _, approval := range approvals {
-		if approval.State == "granted" && (invocation == "" || approval.InvocationHash == invocation) &&
+		if approval.State == "granted" && approval.InvocationHash == invocation &&
 			(approval.ExpiresAt.IsZero() || approval.ExpiresAt.After(at)) {
 			return approval.ID
 		}

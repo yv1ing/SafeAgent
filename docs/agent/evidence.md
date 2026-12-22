@@ -20,7 +20,7 @@ The signature is Ed25519 over the checkpoint payload with the `SafeAgent/checkpo
 
 ## Bundle
 
-`export-bundle` reads one repeatable-read, read-only snapshot and builds a bundle with version `5`. It contains:
+`export-bundle` requires an output path (`-output`), reads one repeatable-read, read-only snapshot and builds a bundle with version `6`. It contains:
 
 - the task and project ids and every agent instance id;
 - every event of every instance chain;
@@ -47,7 +47,7 @@ A bundle carries its own public key. `verify-bundle -public-key signing.pub` pin
 4. bundle structure and bundle hash;
 5. task and project identity of every event;
 6. the bundled events grouped by instance, each chain through `VerifyChain`;
-7. every instance checkpoint range;
+7. every instance checkpoint range, and confirmation that no task checkpoints exist without task authority events;
 8. the task authority chain and its checkpoint ranges, when the bundle carries authority events or state;
 9. the Ed25519 signature of every capability token in the task authority chain;
 10. the re-derived authority state;
@@ -65,7 +65,7 @@ A state check re-runs the reducer over the bundled chain and compares the result
 
 | Code | Meaning |
 | --- | --- |
-| `manifest_version` | the bundle version is not `5` |
+| `manifest_version` | the bundle version is not `6` |
 | `manifest_verifier` | the manifest names another verifier |
 | `manifest_algorithm` | the signature algorithm is not Ed25519 |
 | `manifest_signature` | the manifest signature does not verify |
@@ -75,7 +75,10 @@ A state check re-runs the reducer over the bundled chain and compares the result
 | `task_mismatch` | an event names another task or project, or a checkpoint scope and the chains differ in number |
 | `chain:<instance>:sequence_gap`, `chain:<instance>:previous_hash_mismatch`, `chain:<instance>:invalid_payload`, `chain:<instance>:unknown_schema`, `chain:<instance>:hash_mismatch` | one instance chain fails its sequence, previous hash, payload, schema version or recomputed hash check |
 | `instance_checkpoints_missing`, `task_checkpoints_missing` | a scope has no checkpoint |
+| `task_checkpoints_unexpected` | the bundle carries task checkpoints without task authority events |
 | `checkpoint_scope` | a checkpoint names the wrong scope |
+| `checkpoint_project:<key>` | a checkpoint names a project that differs from its chain |
+| `checkpoint_task:<key>` | a checkpoint names a task that differs from its chain |
 | `instance_scope_missing`, `task_scope_missing` | a checkpoint has no instance or task key |
 | `instance_mismatch`, `task_mismatch` | the checkpoint scopes and the chains differ in number |
 | `checkpoint_missing:<key>` | a chain has no checkpoint |
@@ -87,12 +90,11 @@ A state check re-runs the reducer over the bundled chain and compares the result
 | `checkpoint_signature:<key>` | the Ed25519 signature does not verify |
 | `checkpoint_algorithm:<key>` | the checkpoint names an unknown signature or Merkle algorithm |
 | `checkpoint_key:<key>` | one chain uses more than one key id |
-| `checkpoint_truncated:<key>` | a final checkpoint stops before the chain head |
 | `checkpoint_final_early:<key>` | a final checkpoint is followed by another range |
 | `checkpoint_not_final:<key>`, `task_checkpoint_not_final` | an ended task lacks a final checkpoint at a chain head |
 | `capability_signature` | a capability token in the task authority chain fails its Ed25519 check |
 | `authority_events_missing`, `authority_state_missing` | the task authority section is incomplete |
-| `task_authority_mismatch` | a task authority event names another task |
+| `task_authority_mismatch` | a task authority event names another task or project |
 | `task_chain:<error>` | the task authority chain fails the same sequence or hash checks |
 | `authority_reduce`, `authority_state_mismatch` | the authority state cannot be re-derived or differs |
 | `state_missing:<id>`, `state_reduce:<id>`, `state_mismatch:<id>` | an instance state is missing, cannot be re-derived or differs |

@@ -52,18 +52,18 @@ type ProjectCreate struct {
 }
 
 type ProjectUpdate struct {
-	Name                   string  `json:"name" required:"true"`
-	RetentionDays          int     `json:"retention_days" required:"true"`
-	AuxiliaryRetentionDays *int    `json:"auxiliary_retention_days,omitempty" description:"Days auxiliary calls are kept; 0 keeps them as long as the project retention; omitted keeps the stored value"`
-	DefaultRouteID         *string `json:"default_route_id,omitempty" description:"Route that serves side and auxiliary calls whose model has no route; empty clears it; omitted keeps the stored value"`
-	RequestsPerMinute      int     `json:"requests_per_minute" required:"true"`
-	Concurrency            int     `json:"concurrency" required:"true"`
-	DailyTokenQuota        int64   `json:"daily_token_quota" required:"true"`
-	DefaultMaxOutputTokens int     `json:"default_max_output_tokens" description:"Applied when an upstream requires an output limit and the client omits one"`
-	StreamReviewBytes      int     `json:"stream_review_bytes" description:"Leading streaming text bytes reviewed before the first byte; 0 disables review"`
-	StreamReviewTimeoutMS  int     `json:"stream_review_timeout_ms" description:"Delay before a partially filled review window is checked on the next frame"`
-	CoverageThreshold      float64 `json:"coverage_threshold" description:"Minimum observed-boundary coverage for a safe verdict"`
-	Version                int64   `json:"version" required:"true"`
+	Name                   string   `json:"name" required:"true"`
+	RetentionDays          int      `json:"retention_days" required:"true"`
+	AuxiliaryRetentionDays *int     `json:"auxiliary_retention_days,omitempty" description:"Days auxiliary calls are kept; 0 keeps them as long as the project retention; omitted keeps the stored value"`
+	DefaultRouteID         *string  `json:"default_route_id,omitempty" description:"Route that serves side and auxiliary calls whose model has no route; empty clears it; omitted keeps the stored value"`
+	RequestsPerMinute      int      `json:"requests_per_minute" required:"true"`
+	Concurrency            int      `json:"concurrency" required:"true"`
+	DailyTokenQuota        int64    `json:"daily_token_quota" required:"true"`
+	DefaultMaxOutputTokens *int     `json:"default_max_output_tokens,omitempty" description:"Applied when an upstream requires an output limit and the client omits one; omitted keeps the stored value"`
+	StreamReviewBytes      *int     `json:"stream_review_bytes,omitempty" description:"Leading streaming text bytes reviewed before the first byte; 0 disables review; omitted keeps the stored value"`
+	StreamReviewTimeoutMS  *int     `json:"stream_review_timeout_ms,omitempty" description:"Delay before a partially filled review window is checked on the next frame; omitted keeps the stored value"`
+	CoverageThreshold      *float64 `json:"coverage_threshold,omitempty" description:"Minimum observed-boundary coverage for a safe verdict; omitted keeps the stored value"`
+	Version                int64    `json:"version" required:"true"`
 }
 
 type updateProjectInput struct {
@@ -196,10 +196,10 @@ func (console *Console) registerProjects() {
 	})
 	console.add("PUT", "/projects/{project_id}", "updateProject", updateProjectInput{}, ProjectView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
 		var input ProjectUpdate
-		if err := decode(ctx, &input); err != nil {
+		if err := decodeRequired(ctx, &input, "name", "retention_days", "requests_per_minute", "concurrency", "daily_token_quota", "version"); err != nil {
 			return nil, err
 		}
-		updated, err := console.Project.Update(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), service.ProjectInput{
+		updated, err := console.Project.Update(ctx.Request.Context(), identity.actor(), ctx.Param("project_id"), service.ProjectUpdateInput{
 			Name: input.Name, RetentionDays: input.RetentionDays, AuxiliaryRetentionDays: input.AuxiliaryRetentionDays, DefaultRouteID: input.DefaultRouteID,
 			RequestsPerMinute: input.RequestsPerMinute, Concurrency: input.Concurrency,
 			DailyTokenQuota: input.DailyTokenQuota, DefaultMaxOutputTokens: input.DefaultMaxOutputTokens,

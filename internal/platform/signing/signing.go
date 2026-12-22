@@ -125,6 +125,9 @@ func (keys *KeySet) Verify(domain string, payload []byte, signature string) bool
 // VerifyWith checks a signature using only the public key, so a verifier can validate a bundle
 // without holding the private key.
 func VerifyWith(public ed25519.PublicKey, domain string, payload []byte, signature string) bool {
+	if len(public) != ed25519.PublicKeySize {
+		return false
+	}
 	raw, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil {
 		return false

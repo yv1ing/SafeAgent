@@ -102,6 +102,7 @@ func TestAttenuateOnlyNarrows(t *testing.T) {
 	signed, _ := issuer(t)
 	now := time.Now().UTC()
 	parent := issue(t, signed, ExternalSend, now)
+	parent.ApprovalID = "ap_1"
 	child := parent
 	child.InstanceID = "child"
 	child.ExpiresAt = now.Add(30 * time.Minute)
@@ -153,6 +154,16 @@ func TestAttenuateOnlyNarrows(t *testing.T) {
 	if _, err := Attenuate(parent, wide); err != ErrEscalation {
 		t.Fatalf("a child that never expires was accepted: %v", err)
 	}
+	wide = child
+	wide.ApprovalID = ""
+	if _, err := Attenuate(parent, wide); err != ErrEscalation {
+		t.Fatalf("a child that dropped its approval binding was accepted: %v", err)
+	}
+	wide = child
+	wide.ApprovalID = "ap_other"
+	if _, err := Attenuate(parent, wide); err != ErrEscalation {
+		t.Fatalf("a child that replaced its approval binding was accepted: %v", err)
+	}
 }
 
 func TestAuthorizeBindsSensitiveTokensToAnIntent(t *testing.T) {
@@ -190,5 +201,16 @@ func TestSensitive(t *testing.T) {
 	}
 	if Sensitive(FileRead) {
 		t.Fatal("a read capability is marked sensitive")
+	}
+}
+
+func TestAuthorizeBindsAnyTokenWithAnIntent(t *testing.T) {
+	signed, _ := issuer(t)
+	now := time.Now().UTC()
+	token := issue(t, signed, FileRead, now)
+	request := Request{ProjectID: "p", TaskID: "t", InstanceID: "i", Capability: FileRead,
+		Tool: "send", Sink: "external_send", IntentHash: "other"}
+	if err := Authorize(token, request, now); err != ErrBadIntent {
+		t.Fatalf("a non-sensitive token issued for another intent was accepted: %v", err)
 	}
 }

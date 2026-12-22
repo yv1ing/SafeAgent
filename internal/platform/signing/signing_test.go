@@ -69,6 +69,9 @@ func TestParseRejectsForeignKeys(t *testing.T) {
 	if VerifyWith(ed25519.PublicKey(make([]byte, 32)), DomainEvent, nil, "%%%") {
 		t.Fatal("an invalid signature decoded")
 	}
+	if VerifyWith(ed25519.PublicKey(make([]byte, 3)), DomainEvent, nil, "AA") {
+		t.Fatal("a malformed public key verified")
+	}
 }
 
 func write(t *testing.T, payload []byte, mode os.FileMode) string {

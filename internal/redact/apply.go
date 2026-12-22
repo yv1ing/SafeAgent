@@ -230,7 +230,7 @@ func (applier *applier) item(item *model.Item, path string) error {
 	}
 	originalReasoning := ""
 	if item.Kind == model.ItemReasoning {
-		originalReasoning = item.Text()
+		originalReasoning = model.ReasoningSignatureText(*item)
 	}
 	for index := range item.Parts {
 		if err := applier.part(&item.Parts[index], path+".parts["+strconv.Itoa(index)+"]"); err != nil {
@@ -289,7 +289,10 @@ func (applier *applier) part(part *model.Part, path string) error {
 // issued for the text the client was shown, which is the restored form of what the provider
 // produced; the text stays either way.
 func (applier *applier) reasoningSignature(item *model.Item, original string) {
-	if item.Text() == original || item.Reasoning == nil || item.Reasoning.Signature == nil {
+	if item.Reasoning == nil || item.Reasoning.Signature == nil {
+		return
+	}
+	if model.ReasoningSignatureText(*item) == original {
 		return
 	}
 	if item.Reasoning.Signature.TextDigest != model.TextDigest(original) {

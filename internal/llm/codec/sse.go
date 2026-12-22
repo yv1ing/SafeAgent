@@ -134,8 +134,17 @@ func encodeFrame(event string, value any) ([]byte, error) {
 		}
 		payload = encoded
 	}
+	var builder strings.Builder
 	if event != "" {
-		return []byte("event: " + event + "\ndata: " + string(payload) + "\n\n"), nil
+		builder.WriteString("event: ")
+		builder.WriteString(event)
+		builder.WriteByte('\n')
 	}
-	return []byte("data: " + string(payload) + "\n\n"), nil
+	for _, line := range strings.Split(strings.ReplaceAll(string(payload), "\r\n", "\n"), "\n") {
+		builder.WriteString("data: ")
+		builder.WriteString(line)
+		builder.WriteByte('\n')
+	}
+	builder.WriteByte('\n')
+	return []byte(builder.String()), nil
 }

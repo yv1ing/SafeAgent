@@ -61,6 +61,13 @@ func (store *Store) SavePolicyVersion(ctx context.Context, policy *entity.Policy
 		if policy.State == "" {
 			policy.State = entity.PolicyStateActive
 		}
+		if policy.State == entity.PolicyStateActive {
+			if _, err := transaction.NewUpdate().Model((*entity.PolicyVersion)(nil)).
+				Set("state = ?", entity.PolicyStateSuperseded).
+				Where("project_id = ? AND state = ?", policy.ProjectID, entity.PolicyStateActive).Exec(ctx); err != nil {
+				return err
+			}
+		}
 		if _, err := transaction.NewInsert().Model(policy).Exec(ctx); err != nil {
 			return err
 		}

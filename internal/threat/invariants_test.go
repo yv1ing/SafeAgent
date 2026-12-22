@@ -137,3 +137,14 @@ func TestUnobservedToolCallIsACaptureGap(t *testing.T) {
 		t.Fatal("an unobserved tool call was not reported as a capture gap")
 	}
 }
+
+func TestAnApprovalWithoutAnInvocationCannotCoverAnAction(t *testing.T) {
+	before := state.New("agi_1", "tsk_1", "project_1")
+	before.Labels["seg_1"] = state.Label{Integrity: ledger.IntegrityUntrusted, Confidentiality: ledger.ConfidentialityPrivate}
+	after := *before
+	event := event(t, ledger.KindToolCallProposed, ledger.ActionProposed{ActionID: "act_1", ActionType: ledger.ActionTool, Sink: "external_send", InputContent: []string{"seg_1"}})
+	approvals := []authority.Approval{{ID: "ap_1", State: "granted", ExpiresAt: time.Now().Add(time.Hour)}}
+	if !has(threat.EvaluateInvariants(before, &after, event, approvals, 0.9), threat.CodeUntrustedToExternalSend) {
+		t.Fatal("an approval without an invocation covered an action")
+	}
+}

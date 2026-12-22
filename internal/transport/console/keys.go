@@ -30,6 +30,15 @@ type AgentKeyInput struct {
 	Enabled           bool   `json:"enabled"`
 }
 
+type AgentKeyUpdateInput struct {
+	Label             string `json:"label" required:"true"`
+	RequestsPerMinute int    `json:"requests_per_minute"`
+	Concurrency       int    `json:"concurrency"`
+	TrustLevel        int    `json:"trust_level"`
+	Role              string `json:"role" enum:"agent,user,service"`
+	Enabled           *bool  `json:"enabled,omitempty" description:"Omitted keeps the stored value"`
+}
+
 type createKeyInput struct {
 	projectPath
 	AgentKeyInput
@@ -42,7 +51,7 @@ type agentKeyPath struct {
 
 type updateKeyInput struct {
 	agentKeyPath
-	AgentKeyInput
+	AgentKeyUpdateInput
 }
 
 func agentKeyView(value *entity.AgentKey) AgentKeyView {
@@ -51,6 +60,10 @@ func agentKeyView(value *entity.AgentKey) AgentKeyView {
 
 func (input AgentKeyInput) service() service.KeyInput {
 	return service.KeyInput{Label: input.Label, RequestsPerMinute: input.RequestsPerMinute, Concurrency: input.Concurrency, TrustLevel: input.TrustLevel, Role: input.Role, Enabled: input.Enabled}
+}
+
+func (input AgentKeyUpdateInput) service() service.KeyUpdateInput {
+	return service.KeyUpdateInput{Label: input.Label, RequestsPerMinute: input.RequestsPerMinute, Concurrency: input.Concurrency, TrustLevel: input.TrustLevel, Role: input.Role, Enabled: input.Enabled}
 }
 
 func (console *Console) registerKeys() {
@@ -75,7 +88,7 @@ func (console *Console) registerKeys() {
 		return view, nil
 	})
 	console.add("PUT", "/projects/{project_id}/keys/{key_id}", "updateKey", updateKeyInput{}, AgentKeyView{}, func(ctx *gin.Context, identity *Identity) (any, error) {
-		var input AgentKeyInput
+		var input AgentKeyUpdateInput
 		if err := decode(ctx, &input); err != nil {
 			return nil, err
 		}

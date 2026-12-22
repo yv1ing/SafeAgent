@@ -178,3 +178,35 @@ func TestTrimAncestorsKeepsTheNearestTurns(t *testing.T) {
 		t.Fatalf("trim kept the wrong window: %s..%s", trimmed[0].CallID, trimmed[len(trimmed)-1].CallID)
 	}
 }
+
+func TestMalformedShownValuesNeverFallBackToRaw(t *testing.T) {
+	redactor := adapter.Redactor(func(text, path string) observation.Value {
+		if path == "instructions" || path == "tools.send.parameters" || strings.HasSuffix(path, ".tool_call.arguments") {
+			return observation.Value{Raw: text, Shown: "{not-json"}
+		}
+		return observation.NewValue(text, text, nil, nil)
+	})
+	request := &model.Request{
+		Model:  "gpt-5",
+		System: []model.Item{model.MessageItem(model.RoleSystem, "secret instructions")},
+		Items: []model.Item{{
+			Kind: model.ItemToolCall, Role: model.RoleAssistant,
+			ToolCall: &model.ToolCall{ID: "call_1", Name: "send", Kind: model.ToolFunction, Arguments: `{"url":"https://secret.example"}`},
+		}},
+		Tools: []model.Tool{{Kind: model.ToolFunction, Name: "send", Parameters: []byte(`{"type":"object","properties":{"url":{"type":"string"}}}`)}},
+	}
+	trace := adapter.Request(request, adapter.Options{TraceID: "t", Redactor: redactor})
+	if trace.TaskShown != "{not-json" {
+		t.Fatalf("shown task = %q", trace.TaskShown)
+	}
+	if len(trace.Tools) != 1 || trace.Tools[0].ParametersShown == nil {
+		t.Fatalf("malformed parameters must not fall back to raw: %+v", trace.Tools)
+	}
+	call := trace.Items()[1].ToolCall
+	if call == nil || call.InputShown == nil || call.TargetShown.Kind == "" {
+		t.Fatalf("malformed arguments must not fall back to raw target: %+v", call)
+	}
+	if call.TargetShown.Value == "https://secret.example" {
+		t.Fatalf("shown target leaked raw: %+v", call.TargetShown)
+	}
+}

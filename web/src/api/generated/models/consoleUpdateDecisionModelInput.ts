@@ -15,6 +15,8 @@ export interface ConsoleUpdateDecisionModelInput {
    * @maximum 1
    */
   authorize_below?: number;
+  /** Remove the stored API key */
+  clear_api_key?: boolean;
   daily_token_budget?: number;
   enabled?: boolean;
   endpoint?: string;

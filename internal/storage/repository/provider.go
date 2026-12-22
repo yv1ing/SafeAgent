@@ -27,9 +27,10 @@ type ProviderSeed struct {
 type ProviderRecord struct {
 	entity.Provider
 	ChannelCount int
+	ModelCount   int
 }
 
-type providerChannelCount struct {
+type providerRowCount struct {
 	ProviderID string `bun:"provider_id"`
 	Count      int    `bun:"count"`
 }
@@ -44,18 +45,27 @@ func (store *Store) Providers(ctx context.Context, includeDeleted bool) ([]Provi
 	if err := query.Scan(ctx); err != nil {
 		return nil, err
 	}
-	counts := map[string]int{}
-	rows := []providerChannelCount{}
+	channelCounts := map[string]int{}
+	channelRows := []providerRowCount{}
 	if err := store.DB.NewRaw(`SELECT provider_id, count(*) AS count FROM channels
-		WHERE deleted_at IS NULL GROUP BY 1`).Scan(ctx, &rows); err != nil {
+		WHERE deleted_at IS NULL GROUP BY 1`).Scan(ctx, &channelRows); err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
-		counts[row.ProviderID] = row.Count
+	for _, row := range channelRows {
+		channelCounts[row.ProviderID] = row.Count
+	}
+	modelCounts := map[string]int{}
+	modelRows := []providerRowCount{}
+	if err := store.DB.NewRaw(`SELECT provider_id, count(*) AS count FROM models
+		WHERE deleted_at IS NULL GROUP BY 1`).Scan(ctx, &modelRows); err != nil {
+		return nil, err
+	}
+	for _, row := range modelRows {
+		modelCounts[row.ProviderID] = row.Count
 	}
 	records := make([]ProviderRecord, 0, len(providers))
 	for _, provider := range providers {
-		records = append(records, ProviderRecord{Provider: provider, ChannelCount: counts[provider.ID]})
+		records = append(records, ProviderRecord{Provider: provider, ChannelCount: channelCounts[provider.ID], ModelCount: modelCounts[provider.ID]})
 	}
 	return records, nil
 }
@@ -68,17 +78,20 @@ func (store *Store) Provider(ctx context.Context, id string) (*entity.Provider, 
 	return provider, nil
 }
 
-// ProviderRecord reads one provider with its live channel count.
+// ProviderRecord reads one provider with its live channel and catalog model counts.
 func (store *Store) ProviderRecord(ctx context.Context, id string) (*ProviderRecord, error) {
 	provider := new(entity.Provider)
 	if err := store.DB.NewSelect().Model(provider).Where("id = ?", id).Scan(ctx); err != nil {
 		return nil, missing(err)
 	}
-	var count int
-	if err := store.DB.NewRaw(`SELECT count(*) FROM channels WHERE provider_id = ? AND deleted_at IS NULL`, id).Scan(ctx, &count); err != nil {
+	var channels, models int
+	if err := store.DB.NewRaw(`SELECT count(*) FROM channels WHERE provider_id = ? AND deleted_at IS NULL`, id).Scan(ctx, &channels); err != nil {
 		return nil, err
 	}
-	return &ProviderRecord{Provider: *provider, ChannelCount: count}, nil
+	if err := store.DB.NewRaw(`SELECT count(*) FROM models WHERE provider_id = ? AND deleted_at IS NULL`, id).Scan(ctx, &models); err != nil {
+		return nil, err
+	}
+	return &ProviderRecord{Provider: *provider, ChannelCount: channels, ModelCount: models}, nil
 }
 
 func (store *Store) CreateProvider(ctx context.Context, provider *entity.Provider) (*entity.Provider, error) {

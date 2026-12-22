@@ -54,7 +54,7 @@ build/bin/safeagent -config config.toml serve
 
 ## 初始化控制台
 
-首次针对空数据库启动时，服务会初始化数据库，并在日志中输出一次管理员账号与密码；使用 Docker 时，可运行 `docker compose -f docker-compose.prod.yml logs safeagent` 查看。控制台地址为 <http://127.0.0.1:8080/console/>。
+首次针对空数据库启动时，服务将初始化数据库，并在标准输出中打印一次管理员账号与密码；使用 Docker 时可运行 `docker compose -f docker-compose.prod.yml logs safeagent` 查看。控制台地址为 <http://127.0.0.1:8080/console/>。
 
 登录后按提示修改密码并创建项目。新项目默认启用全部内置脱敏检测器，策略为空。
 

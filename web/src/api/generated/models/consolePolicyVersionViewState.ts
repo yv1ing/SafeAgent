@@ -13,4 +13,5 @@ export const ConsolePolicyVersionViewState = {
   pending: 'pending',
   active: 'active',
   rejected: 'rejected',
+  superseded: 'superseded',
 } as const;

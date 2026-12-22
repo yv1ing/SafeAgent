@@ -18,6 +18,7 @@ import { Button } from '../../../components/ui/button';
 import { Card, CardHeader } from '../../../components/ui/card';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { interpolate, useLocale } from '../../../i18n';
+import { integrityEventCount, integrityLabel, integrityTone } from '../../tasks/view';
 import { formatDate, formatDuration, formatTokens, shortId } from '../../../lib/format';
 import { OperationBadge, PurposeBadge } from './CallBadges';
 
@@ -92,20 +93,11 @@ export function CallDetail({ projectId, callId }: { projectId: string; callId: s
             <Card>
               <CardHeader title={t.call.integrity} />
               <div className="flex items-center gap-2 p-3 text-xs">
-                <Badge
-                  tone={
-                    detail.integrity.status === 'verified' ||
-                    detail.integrity.status === 'in_progress'
-                      ? 'accent'
-                      : 'warning'
-                  }
-                >
-                  {t.call.integrityStatuses[
-                    detail.integrity.status as keyof typeof t.call.integrityStatuses
-                  ] ?? detail.integrity.status}
+                <Badge tone={integrityTone(detail.integrity.status)}>
+                  {integrityLabel(t, detail.integrity.status)}
                 </Badge>
                 <span className="text-muted">
-                  {interpolate(t.call.eventsCount, { count: String(detail.integrity.events) })}
+                  {integrityEventCount(t, detail.integrity.events)}
                 </span>
                 {detail.integrity.error && (
                   <span className="text-danger">{detail.integrity.error}</span>

@@ -85,19 +85,33 @@ func signatureMAC(secret, payload []byte) []byte {
 	return mac.Sum(nil)[:signatureMACBytes]
 }
 
+// ReasoningSignatureText is the text bound to one reasoning signature. Decoders flatten full
+// reasoning before summaries, regardless of the order the wire delivered them, so encoders and
+// unsealing use the same canonical concatenation.
+func ReasoningSignatureText(item Item) string {
+	var full, summary strings.Builder
+	for _, part := range item.Parts {
+		switch part.Kind {
+		case PartReasoningText:
+			full.WriteString(part.Text)
+		case PartReasoningSummary:
+			summary.WriteString(part.Text)
+		}
+	}
+	return full.String() + summary.String()
+}
+
 // AdaptReasoning removes reasoning that only its issuing vendor can interpret: foreign signatures
 // are stripped (the text stays) and redacted reasoning from another protocol is dropped.
 func AdaptReasoning(request *Request, vendor Vendor, target Format) []Loss {
 	var losses []Loss
-	for index := range request.Items {
-		item := &request.Items[index]
-		path := "items[" + strconv.Itoa(index) + "]"
+	adapt := func(path string, item *Item) {
 		if item.ToolCall != nil && item.ToolCall.Signature != nil && item.ToolCall.Signature.Vendor != vendor {
 			item.ToolCall.Signature = nil
 			losses = append(losses, Loss{Path: path + ".tool_call.signature", Code: LossSignatureStripped, Class: LossDegraded, Detail: "the tool call signature was issued by a different provider; the call is retained without a signature", From: request.Source, To: target})
 		}
 		if item.Kind != ItemReasoning {
-			continue
+			return
 		}
 		if item.Reasoning != nil && item.Reasoning.Signature != nil && item.Reasoning.Signature.Vendor != vendor {
 			item.Reasoning.Signature = nil
@@ -112,6 +126,12 @@ func AdaptReasoning(request *Request, vendor Vendor, target Format) []Loss {
 			parts = append(parts, part)
 		}
 		item.Parts = parts
+	}
+	for index := range request.System {
+		adapt("system["+strconv.Itoa(index)+"]", &request.System[index])
+	}
+	for index := range request.Items {
+		adapt("items["+strconv.Itoa(index)+"]", &request.Items[index])
 	}
 	return losses
 }

@@ -17,7 +17,7 @@ func ProviderRegistryWithTransport(format, baseURL string, transport provider.Tr
 	kind := model.Format(format)
 	endpoint := provider.EndpointSpec{
 		Format: kind, BaseURL: baseURL, Auth: provider.AuthBearer, Transport: transport,
-		Capability: capabilityOf(kind), Compat: model.Compat{},
+		Capability: Capability(kind), Compat: model.Compat{},
 	}
 	switch kind {
 	case model.Chat:
@@ -44,8 +44,6 @@ func ProviderRegistryWithTransport(format, baseURL string, transport provider.Tr
 	spec := provider.ProviderSpec{ID: "test", Label: "Test", Endpoints: map[model.Format]provider.EndpointSpec{kind: endpoint}}
 	return provider.NewRegistry(spec)
 }
-
-func capabilityOf(kind model.Format) model.Capability { return Capability(kind) }
 
 // UseProvider replaces the memory store's single catalog row with the spec of a registry, so a test
 // that pins a transport or a format set changes the routing source too.

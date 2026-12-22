@@ -84,6 +84,12 @@ func (state *call) openUpstream(ctx context.Context, prepared *prepared, key rou
 	payload, err := io.ReadAll(io.LimitReader(response.Body, state.pipeline.settings.MaxResponseBytes+1))
 	response.Body.Close()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, timedOut(), ""
+		}
+		if ctx.Err() != nil {
+			return nil, cancelled(), ""
+		}
 		return nil, transient("upstream_response_failed", "The upstream response could not be read."), ""
 	}
 	if int64(len(payload)) > state.pipeline.settings.MaxResponseBytes {

@@ -185,12 +185,15 @@ func exportBundle(ctx context.Context, database *repository.Store, args []string
 	flags := flag.NewFlagSet("export-bundle", flag.ContinueOnError)
 	projectID := flags.String("project", "", "project id")
 	taskID := flags.String("task", "", "task id")
-	output := flags.String("output", "", "output file; stdout when empty")
+	output := flags.String("output", "", "output file (required)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *projectID == "" || *taskID == "" {
 		return fmt.Errorf("-project and -task are required")
+	}
+	if *output == "" {
+		return fmt.Errorf("-output is required because the bundle contains decrypted content")
 	}
 	if err := database.VerifySchema(ctx); err != nil {
 		return err
@@ -264,6 +267,9 @@ func write(path string, payload []byte) error {
 // writePrivate protects a bundle: it carries decrypted segment content, so a group- or
 // world-readable file would leak what the database keeps encrypted.
 func writePrivate(path string, payload []byte) error {
+	if path == "" {
+		return errors.New("an output path is required")
+	}
 	return writeMode(path, payload, 0o600)
 }
 

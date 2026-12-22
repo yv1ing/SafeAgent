@@ -103,6 +103,7 @@ func createPayload(root map[string]any) []byte {
 type socketWriter struct {
 	conn *websocket.Conn
 	ctx  context.Context
+	mu   sync.Mutex
 }
 
 func (writer *socketWriter) Header() http.Header    { return http.Header{} }
@@ -110,6 +111,8 @@ func (writer *socketWriter) WriteHeader(status int) {}
 func (writer *socketWriter) Flush()                 {}
 
 func (writer *socketWriter) Write(data []byte) (int, error) {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
 	written := 0
 	for _, block := range bytes.Split(data, []byte("\n\n")) {
 		for _, line := range bytes.Split(block, []byte("\n")) {
@@ -140,5 +143,7 @@ func (writer *socketWriter) Write(data []byte) (int, error) {
 
 func (writer *socketWriter) writeError(code, message string) {
 	payload, _ := json.Marshal(map[string]any{"type": "error", "code": code, "message": message})
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
 	_ = writer.conn.Write(writer.ctx, websocket.MessageText, payload)
 }

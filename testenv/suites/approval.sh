@@ -30,7 +30,7 @@ cleanup() {
   local id
   for id in "${channels[@]}"; do api_delete "/channels/$id?acknowledge=true&detach_targets=true"; done
   for id in "${models[@]}"; do api_delete "/models/$id?acknowledge=true&detach_targets=true"; done
-  for id in "${providers[@]}"; do api_delete "/providers/$id"; done
+  for id in "${providers[@]}"; do api_delete "/providers/$id?acknowledge=true"; done
   rm -f "$CONSOLE_JAR"
 }
 cleanup_register cleanup

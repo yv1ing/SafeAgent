@@ -1,5 +1,7 @@
 import type { Tone } from '../../components/ui/badge';
 import type { ConsoleTaskSummaryViewState } from '../../api/generated/models';
+import { interpolate } from '../../i18n/text.ts';
+import type { Messages } from '../../i18n/messages';
 
 export function verdictTone(value: 'safe' | 'unsafe' | 'unknown' | string): Tone {
   if (value === 'safe') return 'accent';
@@ -40,4 +42,17 @@ export function matchedResults<T extends { matched_tool_call_id: string; status:
       matched.set(result.matched_tool_call_id, result);
   }
   return matched;
+}
+
+export function integrityTone(status: string): Tone {
+  return status === 'verified' || status === 'in_progress' ? 'accent' : 'warning';
+}
+
+export function integrityLabel(t: Messages, status: string): string {
+  const labels = t.call.integrityStatuses as Record<string, string>;
+  return labels[status] ?? status;
+}
+
+export function integrityEventCount(t: Messages, count: number): string {
+  return interpolate(t.call.eventsCount, { count });
 }

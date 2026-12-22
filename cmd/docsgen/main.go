@@ -151,7 +151,7 @@ func routeReference() []byte {
 }
 
 func apiReference() ([]byte, error) {
-	payload, err := os.ReadFile("web/openapi.json")
+	payload, err := console.Specification()
 	if err != nil {
 		return nil, err
 	}

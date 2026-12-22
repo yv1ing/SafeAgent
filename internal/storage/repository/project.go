@@ -174,28 +174,81 @@ func (store *Store) AddMember(ctx context.Context, projectID, userID, role strin
 	return err
 }
 
-func (store *Store) UpdateMemberRole(ctx context.Context, projectID, userID, role string) error {
-	result, err := store.DB.NewUpdate().Model((*entity.Member)(nil)).
-		Set("role = ?", role).
-		Where("project_id = ? AND user_id = ?", projectID, userID).Exec(ctx)
+func lockProjectMembers(ctx context.Context, tx bun.Tx, projectID string) error {
+	_, err := tx.NewRaw(`SELECT pg_advisory_xact_lock(hashtext(?))`, "project-members:"+projectID).Exec(ctx)
+	return err
+}
+
+func projectMemberRole(ctx context.Context, tx bun.Tx, projectID, userID string) (string, error) {
+	var role string
+	err := tx.NewRaw(`SELECT role FROM project_members WHERE project_id = ? AND user_id = ?`, projectID, userID).Scan(ctx, &role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return role, err
+}
+
+func requireAnotherActiveAdmin(ctx context.Context, tx bun.Tx, projectID, excludedUserID string) error {
+	var exists bool
+	err := tx.NewRaw(`SELECT EXISTS (
+		SELECT 1 FROM project_members m JOIN users u ON u.id = m.user_id
+		WHERE m.project_id = ? AND m.user_id <> ? AND m.role = 'admin' AND NOT u.disabled
+	)`, projectID, excludedUserID).Scan(ctx, &exists)
 	if err != nil {
 		return err
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return ErrNotFound
+	if !exists {
+		return ErrLastProjectAdmin
 	}
 	return nil
 }
 
+func (store *Store) UpdateMemberRole(ctx context.Context, projectID, userID, role string) error {
+	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := lockProjectMembers(ctx, tx, projectID); err != nil {
+			return err
+		}
+		current, err := projectMemberRole(ctx, tx, projectID, userID)
+		if err != nil {
+			return err
+		}
+		if current == "admin" && role != "admin" {
+			if err := requireAnotherActiveAdmin(ctx, tx, projectID, userID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.NewUpdate().Model((*entity.Member)(nil)).
+			Set("role = ?", role).
+			Where("project_id = ? AND user_id = ?", projectID, userID).Exec(ctx); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
 func (store *Store) RemoveMember(ctx context.Context, projectID, userID string) error {
-	result, err := store.DB.NewDelete().Model((*entity.Member)(nil)).Where("project_id = ? AND user_id = ?", projectID, userID).Exec(ctx)
-	if err != nil {
-		return err
-	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return store.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := lockProjectMembers(ctx, tx, projectID); err != nil {
+			return err
+		}
+		current, err := projectMemberRole(ctx, tx, projectID, userID)
+		if err != nil {
+			return err
+		}
+		if current == "admin" {
+			if err := requireAnotherActiveAdmin(ctx, tx, projectID, userID); err != nil {
+				return err
+			}
+		}
+		result, err := tx.NewDelete().Model((*entity.Member)(nil)).Where("project_id = ? AND user_id = ?", projectID, userID).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		if affected, _ := result.RowsAffected(); affected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 // Prune removes expired rows in bounded batches and returns when nothing is left to remove.

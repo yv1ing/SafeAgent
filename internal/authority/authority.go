@@ -21,6 +21,8 @@ var (
 	ErrUnknownGrant = errors.New("the grant is unknown")
 	ErrExhausted    = errors.New("the capability has no uses left")
 	ErrUnapproved   = errors.New("the capability is not backed by a granted approval")
+	ErrDuplicate    = errors.New("the record already exists")
+	ErrUseCount     = errors.New("the capability use count is not sequential")
 )
 
 type Approval struct {
@@ -116,6 +118,9 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		if payload.ApprovalID == "" || payload.InvocationHash == "" {
 			return nil, errors.New("an approval request needs an id and an invocation hash")
 		}
+		if _, exists := state.Approvals[payload.ApprovalID]; exists {
+			return nil, ErrDuplicate
+		}
 		state.Approvals[payload.ApprovalID] = Approval{
 			ID: payload.ApprovalID, ActionID: payload.ActionID, InstanceID: event.InstanceID,
 			InvocationHash: payload.InvocationHash, State: "pending", ExpiresAt: payload.ExpiresAt,
@@ -131,6 +136,9 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 			return nil, ErrNotPending
 		}
 		if payload.InvocationHash != approval.InvocationHash {
+			return nil, ErrNotPending
+		}
+		if !approval.ExpiresAt.IsZero() && !approval.ExpiresAt.After(event.At) {
 			return nil, ErrNotPending
 		}
 		if !payload.ExpiresAt.IsZero() {
@@ -211,6 +219,9 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		if err := capability.Authorize(recorded.Token, request, event.At); err != nil {
 			return nil, err
 		}
+		if payload.Uses != recorded.Uses+1 {
+			return nil, ErrUseCount
+		}
 		if recorded.Token.ApprovalID != "" {
 			approval, found := state.Approvals[recorded.Token.ApprovalID]
 			if !found || approval.State != "granted" {
@@ -230,26 +241,6 @@ func Reduce(previous *State, event *ledger.Event) (*State, error) {
 		}
 	}
 	return state, nil
-}
-
-func (state *State) Granted(invocationHash string, now time.Time) bool {
-	for _, approval := range state.Approvals {
-		if approval.State == "granted" && approval.InvocationHash == invocationHash &&
-			(approval.ExpiresAt.IsZero() || approval.ExpiresAt.After(now)) {
-			return true
-		}
-	}
-	return false
-}
-
-func (state *State) Pending(invocationHash string, now time.Time) bool {
-	for _, approval := range state.Approvals {
-		if approval.State == "pending" && approval.InvocationHash == invocationHash &&
-			(approval.ExpiresAt.IsZero() || approval.ExpiresAt.After(now)) {
-			return true
-		}
-	}
-	return false
 }
 
 // Attenuate returns the requested capabilities that the parent already holds. Delegation can only
@@ -292,11 +283,8 @@ func recordToken(state *State, event *ledger.Event, payload ledger.CapabilityGra
 	if token.Signature == "" {
 		return ErrUnknownGrant
 	}
-	if recorded, found := state.Tokens[token.ID]; found {
-		if recorded.Token.Capability != token.Capability || recorded.Token.InstanceID != token.InstanceID {
-			return ErrEscalation
-		}
-		return nil
+	if _, found := state.Tokens[token.ID]; found {
+		return ErrDuplicate
 	}
 	if token.ParentToken != "" {
 		parent, found := state.Tokens[token.ParentToken]
