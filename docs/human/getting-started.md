@@ -101,5 +101,6 @@ Find the request under Calls and Tasks. Task details show coverage, findings and
 ## Next steps
 
 - [Architecture design](architecture.md): request processing, protocol conversion, tasks, and evidence.
-- [Related research](landscape.md): related systems, papers, and standards.
+- [Research foundations](research.md): research background, design choices, limitations, and open directions.
+- [Related systems](landscape.md): AxonHub, magpie, Sub2API, and system trade-offs.
 - [Test evaluation](../../README.md): acceptance results and metrics.

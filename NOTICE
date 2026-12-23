@@ -27,8 +27,9 @@ https://arxiv.org/abs/2611.23346. The design borrows the trajectory as the
 unit of analysis, the state-transfer taxonomy, and the signed evidence
 bundle. No code from the paper or a reference implementation is included.
 
-See docs/human/landscape.md for the related systems and papers, including the
-ideas adopted and left out.
+See docs/human/research.md for the research background and the ideas adopted
+and left out, and docs/human/landscape.md for the comparison with related
+systems. The paper-by-paper account is in docs/agent/research.md.
 
 The authoritative inventory of third-party source dependencies, versions and
 licenses is the CycloneDX SBOM written by `make security`

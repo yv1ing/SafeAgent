@@ -18,7 +18,7 @@ Four principles shape the design:
 
 - **The ledger is the only authoritative record.** Calls, findings, states and summaries are generated from events; the console and the evidence tools do not keep a second set of conclusions.
 - **Control stays inside the gateway boundary.** Policy internals remain hidden from the agent and independent of any agent framework.
-- **Security judgments rest on explicit state transfers.** Content origin, capabilities and approval relations are written into events rather than inferred from timestamps or log text.
+- **Security judgments rest on explicit state transfers.** Content origin, capabilities and approval relations are written into events and are not inferred from timestamps or log text.
 - **Deterministic checks produce reproducible conclusions.** The optional decision model may add restrictions but never remove an existing block; when policy or a detector is unavailable, the system fails closed or records a gap according to whether a blocking rule exists.
 
 ## System components
@@ -104,7 +104,7 @@ flowchart LR
 
 Streaming conversion has to decide when the first content may be sent, when review is required, how a tool call is held, and how termination and cancellation are handled. Before the first forwardable content appears, a failed upstream request can still switch to another target; after that point, a failure can only become a protocol error returned to the client. Text and reasoning are streamed normally, while a complete tool call is released or discarded as a whole after the policy decision. When stream review is enabled, the leading text passes the response check before it is sent to the client; content after that window is not release-reviewed, so policy must be designed with that bound in mind.
 
-Cross-protocol conversion inevitably loses information. When the target protocol lacks core semantics, the gateway rejects the request before calling the upstream; when only secondary information is lost, the call records a degraded item. Traffic already in the target format is forwarded as is. When redaction, history expansion or compatibility rewriting is needed, the request is processed by the intermediate model. Protocol capability differences are described by provider endpoints and model types, and routing prefers a target that supports the client protocol instead of guessing capability on the request path.
+Cross-protocol conversion inevitably loses information. When the target protocol lacks core semantics, the gateway rejects the request before calling the upstream; when only secondary information is lost, the call records a degraded item. Traffic already in the target format is forwarded as is. When redaction, history expansion or compatibility rewriting is needed, the request is processed by the intermediate model. Protocol capability differences are described by provider endpoints and model types, and routing prefers a target that supports the client protocol and does not guess capability on the request path.
 
 ## Model supply and routing
 
@@ -120,9 +120,9 @@ flowchart LR
     Target --> Model
 ```
 
-Targets are tried in ascending priority, preferring one that supports the client protocol and otherwise selecting by weight. A failure before the upstream returns anything is retried within the attempt budget and then switches targets; a policy block does not. Authentication failures and rate limits cool down the affected credential, and conversion failures may try a target compatible with another protocol. Before a channel, model or provider is deleted, the system shows the affected routes; routes that depend on it degrade, and other affected configuration is only flagged with a warning instead of failing immediately.
+Targets are tried in ascending priority, preferring one that supports the client protocol and otherwise selecting by weight. A failure before the upstream returns anything is retried within the attempt budget and then switches targets; a policy block does not. Authentication failures and rate limits cool down the affected credential, and conversion failures may try a target compatible with another protocol. Before a channel, model or provider is deleted, the system shows the affected routes; routes that depend on it degrade, and other affected configuration only produces a warning and does not interrupt service.
 
-The supply graph is kept separate from the task record: configuration changes are written as control events, and model and policy versions are saved with events. Reviewing a task later can therefore show which route and model were used and which policy version constrained the call, instead of reconstructing the past from current configuration.
+The supply graph is kept separate from the task record: configuration changes are written as control events, and model and policy versions are saved with events. Reviewing a task later can therefore show which route and model were used and which policy version constrained the call, without reconstructing the past from current configuration.
 
 ## Behavior tasks
 
@@ -173,3 +173,5 @@ The gateway guarantees that behavior within the boundary is recorded, verifiable
 | Semantic capability | deterministic checks cover known patterns; a model can only add a veto | bounded semantic checks, annotated tasks, confidence calibration | better detection of unknown risk |
 | Scale and operations | single database for storage and query; long tasks are costly | more efficient storage and long-task querying, data retention and archiving, and external audit integration | support longer tasks and external audit integration |
 | Evaluation | mostly internal acceptance runs, with few cross-system or long-horizon adversarial benchmarks | a reproducible task-level benchmark, adversarial scenarios, published methods and raw results | compare security benefit against overhead |
+
+The research background and sources behind these directions are in [Research foundations](research.md).

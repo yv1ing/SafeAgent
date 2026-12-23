@@ -101,5 +101,6 @@ curl http://127.0.0.1:8080/v1/chat/completions \
 ## 后续步骤
 
 - [架构设计](architecture_zh.md)：请求处理、协议转换、任务与证据。
-- [同类研究](landscape_zh.md)：相关系统、论文与标准。
+- [研究基础](research_zh.md)：研究背景、设计选择、局限与开放方向。
+- [同类系统](landscape_zh.md)：AxonHub、magpie、Sub2API 与系统取舍。
 - [测试评估](../../README_zh.md)：验收结果与指标。

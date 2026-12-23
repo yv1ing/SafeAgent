@@ -200,7 +200,8 @@ build/bin/safeagent -config config.toml serve
 | -------------------------------------------- | -------------------------------------------- |
 | [快速上手](docs/human/getting-started_zh.md) | 启动网关，配置供应商、路由和 Agent 密钥      |
 | [架构设计](docs/human/architecture_zh.md)    | 信任边界、请求处理、协议转换、模型供给与任务 |
-| [同类研究](docs/human/landscape_zh.md)       | AxonHub、magpie、Sub2API、相关论文与标准     |
+| [研究基础](docs/human/research_zh.md)        | 问题背景、相关研究、项目定位、局限与开放方向 |
+| [同类系统](docs/human/landscape_zh.md)       | AxonHub、magpie、Sub2API 与系统设计取舍      |
 | [开发指南](docs/agent/README.md)             | 代码地图、核心约束与工程流程                 |
 
 ## 致谢

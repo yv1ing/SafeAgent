@@ -200,7 +200,8 @@ In this benchmark, concurrency 8 scaled 3.24 times over concurrency 1. The redac
 | --- | --- |
 | [Getting started](docs/human/getting-started.md) | Start the gateway and configure a provider, route, and agent key |
 | [Architecture design](docs/human/architecture.md) | Trust boundary, request processing, protocol conversion, model supply, and tasks |
-| [Related research](docs/human/landscape.md) | AxonHub, magpie, Sub2API, related papers, and standards |
+| [Research foundations](docs/human/research.md) | Research problem, related work, project position, limitations, and open directions |
+| [Related systems](docs/human/landscape.md) | AxonHub, magpie, Sub2API, and system design trade-offs |
 | [Development guide](docs/agent/README.md) | Code map, core constraints, and engineering workflow |
 
 ## Acknowledgments
